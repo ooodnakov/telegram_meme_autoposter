@@ -134,6 +134,25 @@ Localization files live in `telegram_auto_poster/locales`. To extract and compil
 
 Default language and per-user overrides are configured in `config.ini` under `[I18n]`.
 
+## Telegram Session Setup
+
+To watch source channels via Telethon, you need a `.session` file for your Telegram account.
+
+```bash
+# Set env vars from https://my.telegram.org/apps
+export TELEGRAM_API_ID=111111111
+export TELEGRAM_API_HASH="your_hash_here"
+export TELEGRAM_SESSION_USERNAME="your_username"
+
+# Run the script (enter phone + 2FA code when prompted)
+python scripts/create_session.py
+
+# Mount the session file in docker-compose.yaml volume:
+# volumes:
+#   - ./ooodnakov.session:/app/ooodnakov.session:ro
+```
+
+
 ## Running with Docker
 
 1. Prepare env and config

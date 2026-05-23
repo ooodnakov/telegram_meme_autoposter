@@ -163,11 +163,10 @@ class MinioStorage:
             self._initialized = True
         except Exception as e:
             logger.error(f"Error initializing MinIO client: {e}")
-            asyncio.run(
-                _stats_record_error(
-                    "storage", f"Failed to initialize MinIO client: {e}"
-                )
-            )
+            # Note: _stats_record_error is intentionally omitted here.
+            # Calling valkey during module init (before event loop exists) causes
+            # "RuntimeError: Event loop is closed" on Python 3.12+.
+            # Errors are still logged via logger.error above.
             raise
 
     async def get_presigned_url(self, object_name: str) -> str | None:
@@ -211,9 +210,10 @@ class MinioStorage:
                 logger.info(f"Created new bucket: {bucket_name}")
         except Exception as e:
             logger.error(f"Error creating bucket {bucket_name}: {e}")
-            await _stats_record_error(
-                "storage", f"Failed to create bucket {bucket_name}: {e}"
-            )
+            # Note: _stats_record_error is intentionally omitted here.
+            # Calling valkey during module init (before event loop exists) causes
+            # "RuntimeError: Event loop is closed" on Python 3.12+.
+            # Errors are still logged via logger.error above.
             raise
 
     async def store_submission_metadata(
