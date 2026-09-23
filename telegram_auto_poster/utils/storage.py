@@ -136,7 +136,7 @@ class MinioStorage:
                 _minio_connection_params()
             )
             if client is not None:
-                self.client = client
+                self.client: Minio = client
             else:
                 logger.info(
                     f"Initializing MinIO client for {endpoint} (secure={secure})"
@@ -180,17 +180,15 @@ class MinioStorage:
 
         """
         try:
+            public_url = get_config().minio.public_url
             # Generate a presigned URL that expires in 7 days
             internal_url = await self.client.presigned_get_object(
                 BUCKET_MAIN,
                 object_name,
                 expires=timedelta(days=7),
                 response_headers={"response-content-disposition": "inline"},
+                change_host=public_url,
             )
-
-            public_url = get_config().minio.public_url
-            if public_url and self.internal_base_url:
-                return internal_url.replace(self.internal_base_url, public_url)
 
             return internal_url
         except Exception as e:

@@ -4,38 +4,34 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    # image: python:3.12-slim
-    restart: no
+    image: telegram_meme_autoposter:latest
+    restart: unless-stopped
     networks:
       - proxy
-      - teleg_net
+      - proxy_overlay
     volumes:
       - ./telegram_auto_poster:/workspace/telegram_auto_poster
       - ./pyproject.toml:/workspace/pyproject.toml
-      - ./uv.lock:/workspace/uv.lock
-      - ./videos:/workspace/videos
       - ./photos:/workspace/photos
+      - ./videos:/workspace/videos
       - ./config.ini:/workspace/config.ini
       - ./ooodnakov.session:/workspace/ooodnakov.session
       - ./wm.png:/workspace/wm.png
-      # - ./ooodnakov.session-journal:/workspace/ooodnakov.session-journal
-      # - ./data:/app/data
+      - ./wm.jpg:/workspace/wm.jpg
     env_file: .env
-    deploy:
-      resources:
-        limits:
-          cpus: '0.5'
-          memory: 512M
+    command: sh -c "sleep infinity"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
 networks:
   proxy:
     external: true
     name: proxy
-  teleg_net:
+  proxy_overlay:
     external: true
-    driver: bridge
-
-volumes:
-  minio_data:
-    driver: local
+    name: proxy_overlay
 
