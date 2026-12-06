@@ -90,3 +90,34 @@ def test_generate_caption_translation_prompt(monkeypatch):
     monkeypatch.setattr(CONFIG.gemini, "api_key", SecretStr("k"))
     generate_caption("dummy.jpg", "fr")
     assert "fr" in holder["model"].prompt
+
+
+def test_generate_caption_configures_gemini_lazily_and_on_key_change(monkeypatch):
+    import telegram_auto_poster.utils.caption as caption_module
+
+    configured_keys: list[str] = []
+
+    class FakeModel:
+        def __init__(self, name):
+            self.name = name
+
+        def generate_content(self, prompt):
+            return types.SimpleNamespace(text="caption")
+
+    fake_genai = types.SimpleNamespace(
+        configure=lambda api_key: configured_keys.append(api_key),
+        GenerativeModel=FakeModel,
+    )
+    monkeypatch.setattr(caption_module, "genai", fake_genai)
+    monkeypatch.setattr(caption_module, "_configured_gemini_state", None)
+
+    monkeypatch.setattr(CONFIG.gemini, "api_key", SecretStr("key-one"))
+    assert caption_module.generate_caption_from_text("hello", "en") == "caption"
+    # Second call with same key should not reconfigure unnecessarily
+    assert caption_module.generate_caption_from_text("hello again", "en") == "caption"
+    assert configured_keys == ["key-one"]
+
+    # Changing API key must reconfigure Gemini
+    monkeypatch.setattr(CONFIG.gemini, "api_key", SecretStr("key-two"))
+    assert caption_module.generate_caption_from_text("hello", "en") == "caption"
+    assert configured_keys == ["key-one", "key-two"]

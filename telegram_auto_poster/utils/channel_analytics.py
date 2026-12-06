@@ -385,10 +385,11 @@ async def get_channel_analytics_history(
     for data exports and returns every recorded snapshot.
     """
 
-    client = get_async_redis_client()
-    end = -1 if limit is None else offset + max(limit, 0) - 1
-    if limit == 0:
+    if offset < 0 or (limit is not None and limit <= 0):
         return []
+
+    client = get_async_redis_client()
+    end = -1 if limit is None else offset + limit - 1
     rows = await client.zrevrange(_history_key(), offset, end)
     snapshots: list[dict[str, object]] = []
     for raw in rows:
@@ -429,14 +430,52 @@ async def get_requested_channel_analytics_refresh() -> str | None:
     return raw if isinstance(raw, str) and raw else None
 
 
+_COMPLETE_REFRESH_SCRIPT = """
+redis.call('SET', KEYS[1], ARGV[1])
+if redis.call('GET', KEYS[2]) == ARGV[1] then
+    redis.call('DEL', KEYS[2])
+end
+return 1
+"""
+
+
+def _is_eval_unsupported(exc: Exception) -> bool:
+    if isinstance(exc, (AttributeError, NotImplementedError)):
+        return True
+    message = str(exc).lower()
+    return "unknown command" in message and "eval" in message
+
+
 async def mark_channel_analytics_refresh_completed(request_id: str) -> None:
-    """Mark one analytics refresh request as completed."""
+    """Mark one analytics refresh request as completed without clobbering newer requests."""
 
     client = get_async_redis_client()
-    pipe = client.pipeline()
-    pipe.set(_refresh_completed_key(), request_id)
-    pipe.delete(_refresh_request_key())
-    await pipe.execute()
+    completed_key = _refresh_completed_key()
+    request_key = _refresh_request_key()
+    try:
+        await client.eval(
+            _COMPLETE_REFRESH_SCRIPT, 2, completed_key, request_key, request_id
+        )
+        return
+    except Exception as exc:
+        if not _is_eval_unsupported(exc):
+            raise
+
+    while True:
+        try:
+            async with client.pipeline(transaction=True) as pipe:
+                await pipe.watch(request_key)
+                current_req = await pipe.get(request_key)
+                pipe.multi()
+                pipe.set(completed_key, request_id)
+                if current_req == request_id:
+                    pipe.delete(request_key)
+                await pipe.execute()
+                return
+        except Exception as exc:
+            if type(exc).__name__ == "WatchError":
+                continue
+            raise
 
 
 async def get_completed_channel_analytics_refresh() -> str | None:
@@ -498,6 +537,12 @@ async def refresh_channel_analytics_cache(
         ).isoformat(),
         "channels": channel_payloads,
     }
+    if channel_payloads and all(bool(item.get("error")) for item in channel_payloads):
+        logger.warning(
+            "All channel analytics fetches failed; skipping cache overwrite and history archival"
+        )
+        return cached if cached is not None else payload
+
     serialized = json.dumps(payload, default=str)
     pipe = cache.pipeline()
     pipe.setex(key, CHANNEL_ANALYTICS_CACHE_TTL_SECONDS, serialized)

@@ -4,6 +4,7 @@ import asyncio
 import os
 import random
 import tempfile
+import time
 from typing import Iterable, List, Optional, Tuple
 
 from loguru import logger
@@ -11,13 +12,25 @@ from telegram import Bot, InputMediaPhoto, InputMediaVideo, Message
 from telegram.error import BadRequest, NetworkError, TimedOut
 from telegram_auto_poster.config import (
     BUCKET_MAIN,
+    CONFIG,
+    DOWNLOADS_PATH,
     PHOTOS_PATH,
-    SUGGESTION_CAPTION,
+    SCHEDULED_PATH,
     TRASH_PATH,
     VIDEOS_PATH,
 )
 from telegram_auto_poster.utils.stats import stats
 from telegram_auto_poster.utils.storage import storage
+
+_MEDIA_PATH_PREFIXES = (
+    f"{PHOTOS_PATH}/",
+    f"{VIDEOS_PATH}/",
+    f"{SCHEDULED_PATH}/",
+    f"{DOWNLOADS_PATH}/",
+    f"{TRASH_PATH}/{PHOTOS_PATH}/",
+    f"{TRASH_PATH}/{VIDEOS_PATH}/",
+)
+_PHOTO_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"})
 
 
 class MinioError(Exception):
@@ -38,40 +51,49 @@ class TelegramMediaError(Exception):
     pass
 
 
-def extract_filename(text: str) -> Optional[str]:
-    r"""Pull a file name from an arbitrary text message.
+def _is_valid_media_path(candidate: str) -> bool:
+    """Return True if ``candidate`` is a well-formed MinIO media object path."""
+    if not candidate or "\\" in candidate or "\n" in candidate or "\r" in candidate:
+        return False
+    if not candidate.startswith(_MEDIA_PATH_PREFIXES):
+        return False
+    parts = candidate.split("/")
+    return len(parts) >= 2 and all(part not in {"", ".", ".."} for part in parts)
 
-    The bot often receives captions that contain the original file name on the
-    last line.  This helper tries to extract such a name by scanning the text
-    from bottom to top.
+
+def _detect_group_media_type(path: str) -> str:
+    """Detect whether ``path`` refers to a photo or video across all prefixes."""
+    if path.startswith((f"{PHOTOS_PATH}/", f"{TRASH_PATH}/{PHOTOS_PATH}/")):
+        return "photo"
+    if path.startswith((f"{VIDEOS_PATH}/", f"{TRASH_PATH}/{VIDEOS_PATH}/")):
+        return "video"
+    if get_file_extension(path).lower() in _PHOTO_EXTENSIONS:
+        return "photo"
+    return "video"
+
+
+def extract_filename(text: str) -> Optional[str]:
+    r"""Pull a valid MinIO media path from an arbitrary text message.
+
+    Scans lines from bottom to top and returns the last line that matches a
+    known media prefix. Returns ``None`` if no valid media path is present.
 
     Args:
-        text: Message text that potentially contains a filename (usually in the
-            format ``"Some text\nfilename.ext"``).
+        text: Message text that potentially contains a media path.
 
     Returns:
-        Extracted filename or ``None`` if no filename could be determined.
+        Extracted media path or ``None`` if no valid media path is found.
 
     """
     if not text or not text.strip():
         return None
 
-    # Try to get the last line, which should contain the path
     lines = text.strip().split("\n")
-
-    # Look for lines containing file paths
-    prefixes = [
-        f"{PHOTOS_PATH}/",
-        f"{VIDEOS_PATH}/",
-        f"{TRASH_PATH}/{PHOTOS_PATH}/",
-        f"{TRASH_PATH}/{VIDEOS_PATH}/",
-    ]
     for line in reversed(lines):
-        if any(path_prefix in line for path_prefix in prefixes):
-            return line.strip()
-
-    # Fall back to the last line if no path was found
-    return lines[-1].strip()
+        candidate = line.strip()
+        if _is_valid_media_path(candidate):
+            return candidate
+    return None
 
 
 def extract_file_paths(text: str) -> List[str]:
@@ -95,17 +117,7 @@ def extract_file_paths(text: str) -> List[str]:
     if not lines:
         return []
 
-    prefixes = [
-        f"{PHOTOS_PATH}/",
-        f"{VIDEOS_PATH}/",
-        f"{TRASH_PATH}/{PHOTOS_PATH}/",
-        f"{TRASH_PATH}/{VIDEOS_PATH}/",
-    ]
-    results: List[str] = []
-    for line in lines:
-        if any(line.startswith(prefix) for prefix in prefixes):
-            results.append(line)
-    return results
+    return [line for line in lines if _is_valid_media_path(line)]
 
 
 def extract_paths_from_message(message: object) -> List[str]:
@@ -181,14 +193,18 @@ class RateLimiter:
         """Initialise the limiter.
 
         Args:
-            rate: Tokens added per second.
-            capacity: Maximum number of tokens.
+            rate: Tokens added per second (must be > 0).
+            capacity: Maximum number of tokens (must be >= 1).
 
         """
+        if rate <= 0:
+            raise ValueError(f"rate must be positive, got {rate}")
+        if capacity < 1:
+            raise ValueError(f"capacity must be at least 1, got {capacity}")
         self.rate = rate
         self.capacity = capacity
         self.tokens: float = float(capacity)
-        self.updated = asyncio.get_running_loop().time()
+        self.updated = time.monotonic()
         self.lock = asyncio.Lock()
 
     async def acquire(self, *, drop: bool = False) -> bool:
@@ -204,8 +220,8 @@ class RateLimiter:
         """
         while True:
             async with self.lock:
-                now = asyncio.get_running_loop().time()
-                elapsed = now - self.updated
+                now = time.monotonic()
+                elapsed = max(0.0, now - self.updated)
                 self.updated = now
                 self.tokens = min(self.capacity, self.tokens + elapsed * self.rate)
                 if self.tokens >= 1:
@@ -261,21 +277,31 @@ async def download_from_minio(
 
         try:
             # Download file from MinIO to temp file
-            await storage.download_file(object_name, bucket, temp_path)
+            downloaded = await storage.download_file(object_name, bucket, temp_path)
+            if not downloaded:
+                cleanup_temp_file(temp_path)
+                raise MinioError(f"Failed to download {object_name} from {bucket}")
             logger.debug(
                 f"Successfully downloaded {object_name} from {bucket} to {temp_path}"
             )
 
             # Determine mime type based on extension
-            mime_type = None
-            if extension.lower() in [".jpg", ".jpeg"]:
-                mime_type = "image/jpeg"
-            elif extension.lower() == ".png":
-                mime_type = "image/png"
-            elif extension.lower() == ".mp4":
-                mime_type = "video/mp4"
+            ext_lower = extension.lower()
+            mime_map = {
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".png": "image/png",
+                ".webp": "image/webp",
+                ".gif": "image/gif",
+                ".mp4": "video/mp4",
+                ".mov": "video/quicktime",
+                ".avi": "video/x-msvideo",
+            }
+            mime_type = mime_map.get(ext_lower)
 
             return temp_path, mime_type
+        except MinioError:
+            raise
         except Exception as e:
             logger.error(f"Error downloading file from MinIO: {e}")
             cleanup_temp_file(temp_path)
@@ -444,51 +470,69 @@ async def prepare_group_items(
     items: List[dict] = []
     caption = ""
 
-    for path in paths:
-        file_name = os.path.basename(path)
-        media_type = "photo" if path.startswith(f"{PHOTOS_PATH}/") else "video"
-        file_prefix = f"{PHOTOS_PATH}/" if media_type == "photo" else f"{VIDEOS_PATH}/"
+    try:
+        for path in paths:
+            file_name = os.path.basename(path)
+            media_type = _detect_group_media_type(path)
+            file_prefix = (
+                f"{PHOTOS_PATH}/" if media_type == "photo" else f"{VIDEOS_PATH}/"
+            )
 
-        meta = await storage.get_submission_metadata(file_name)
-        if include_suggestion_caption and meta and meta.get("user_id"):
-            caption = SUGGESTION_CAPTION
+            meta = await storage.get_submission_metadata(path)
+            if include_suggestion_caption and meta and meta.get("user_id"):
+                caption = CONFIG.branding.suggestion_caption
 
-        temp_path, _ = await download_from_minio(path, BUCKET_MAIN)
-        if temp_path is None:
-            continue
-
-        # Ensure file is not empty; retry once if necessary
-        try:
-            size = os.path.getsize(temp_path)
-        except OSError:
-            size = 0
-        if size == 0:
-            logger.warning(f"Downloaded file appears empty, retrying: {path}")
-            cleanup_temp_file(temp_path)
             temp_path, _ = await download_from_minio(path, BUCKET_MAIN)
             if temp_path is None:
                 continue
+
+            # Ensure file is not empty; retry once if necessary
             try:
                 size = os.path.getsize(temp_path)
             except OSError:
                 size = 0
             if size == 0:
-                logger.error(f"Skipping empty file after retry: {path}")
+                logger.warning(f"Downloaded file appears empty, retrying: {path}")
                 cleanup_temp_file(temp_path)
-                continue
+                temp_path, _ = await download_from_minio(path, BUCKET_MAIN)
+                if temp_path is None:
+                    continue
+                try:
+                    size = os.path.getsize(temp_path)
+                except OSError:
+                    size = 0
+                if size == 0:
+                    logger.error(f"Skipping empty file after retry: {path}")
+                    cleanup_temp_file(temp_path)
+                    continue
 
-        fh = open(temp_path, "rb")
-        items.append(
-            {
-                "file_name": file_name,
-                "media_type": media_type,
-                "file_prefix": file_prefix,
-                "path": path,
-                "temp_path": temp_path,
-                "file_obj": fh,
-                "meta": meta,
-            }
-        )
+            try:
+                fh = open(temp_path, "rb")
+            except Exception:
+                cleanup_temp_file(temp_path)
+                raise
+
+            items.append(
+                {
+                    "file_name": file_name,
+                    "media_type": media_type,
+                    "file_prefix": file_prefix,
+                    "path": path,
+                    "temp_path": temp_path,
+                    "file_obj": fh,
+                    "meta": meta,
+                }
+            )
+    except Exception:
+        for item in items:
+            file_obj = item.get("file_obj")
+            if file_obj is not None:
+                try:
+                    file_obj.close()
+                except Exception:
+                    pass
+            cleanup_temp_file(item.get("temp_path"))
+        raise
 
     return items, caption
 

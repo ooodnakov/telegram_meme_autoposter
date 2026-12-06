@@ -7,6 +7,7 @@ import datetime
 import json
 import mimetypes
 import os
+import uuid
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
@@ -15,6 +16,7 @@ from telegram_auto_poster.config import (
     BUCKET_MAIN,
     CONFIG,
     PHOTOS_PATH,
+    SCHEDULED_PATH,
     TRASH_PATH,
     VIDEOS_PATH,
 )
@@ -24,18 +26,18 @@ from telegram_auto_poster.utils.channel_analytics import (
     get_completed_channel_analytics_refresh,
     request_channel_analytics_refresh,
 )
-from telegram_auto_poster.utils.deduplication import (
-    add_approved_hash,
-    calculate_image_hash,
-    calculate_video_hash,
-)
 from telegram_auto_poster.utils.db import (
-    add_trashed_post,
     _redis_key,
+    add_trashed_post,
     clear_event_history,
     get_async_redis_client,
     get_scheduled_posts,
     remove_scheduled_post,
+)
+from telegram_auto_poster.utils.deduplication import (
+    add_approved_hash,
+    calculate_image_hash,
+    calculate_video_hash,
 )
 from telegram_auto_poster.utils.general import cleanup_temp_file, download_from_minio
 from telegram_auto_poster.utils.stats import stats
@@ -59,6 +61,21 @@ DEFAULT_JOB_STATE: dict[str, Any] = {
     "last_run_stats": {},
     "last_error": None,
 }
+
+
+_RELEASE_LOCK_SCRIPT = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+
+def _is_eval_unsupported(exc: Exception) -> bool:
+    if isinstance(exc, (AttributeError, NotImplementedError)):
+        return True
+    message = str(exc).lower()
+    return "unknown command" in message and "eval" in message
 
 
 def _default_job_state() -> dict[str, Any]:
@@ -185,6 +202,7 @@ class JobManager:
                         "last_error": "Interrupted by application restart",
                     },
                 )
+                await self._release_lock(name)
         except Exception:
             logger.exception("Failed to initialize background job state")
 
@@ -227,7 +245,7 @@ class JobManager:
         return items
 
     async def run_job(self, name: str) -> dict[str, Any]:
-        """Start a registered job unless it is already running."""
+        """Start a registered job unless it is already running or paused."""
 
         definition = self._definitions.get(name)
         if definition is None:
@@ -241,14 +259,39 @@ class JobManager:
             state = await self._read_state(name)
             if state["status"] == "running":
                 raise RuntimeError("Job is already running")
+            if state["status"] == "paused":
+                raise RuntimeError("Job is already paused")
 
-            task = asyncio.create_task(
-                self._execute_job(definition),
-                name=f"telegram-auto-poster-job:{name}",
-            )
-            self._tasks[name] = task
+            lock_token = uuid.uuid4().hex
+            if not await self._acquire_lock(name, lock_token):
+                raise RuntimeError("Job is already running")
 
-        await asyncio.sleep(0)
+            started_at = now_utc().isoformat()
+            try:
+                await self._write_state(
+                    name,
+                    {
+                        "status": "running",
+                        "status_detail": "Preparing run",
+                        "pause_requested": False,
+                        "current_run_started_at": started_at,
+                        "current_stats": {},
+                        "last_error": None,
+                    },
+                )
+                task = asyncio.create_task(
+                    self._execute_job(
+                        definition,
+                        started_at=started_at,
+                        lock_token=lock_token,
+                    ),
+                    name=f"telegram-auto-poster-job:{name}",
+                )
+                self._tasks[name] = task
+            except Exception:
+                await self._release_lock(name, lock_token)
+                raise
+
         return await self.get_job(name)
 
     async def get_job(self, name: str) -> dict[str, Any]:
@@ -301,48 +344,117 @@ class JobManager:
 
         return await self.get_job(name)
 
-    async def _execute_job(self, definition: JobDefinition) -> None:
-        started_at = now_utc().isoformat()
-        await self._write_state(
-            definition.name,
-            {
-                "status": "running",
-                "status_detail": "Preparing run",
-                "pause_requested": False,
-                "current_run_started_at": started_at,
-                "current_stats": {},
-                "last_error": None,
-            },
-        )
+    async def _acquire_lock(self, name: str, token: str) -> bool:
+        try:
+            acquired = await get_async_redis_client().set(
+                _job_lock_key(name),
+                token,
+                nx=True,
+                ex=_JOB_LOCK_TTL_SECONDS,
+            )
+            return bool(acquired)
+        except Exception:
+            logger.exception(
+                "Failed to acquire Valkey lease for background job %s", name
+            )
+            return True
+
+    async def _release_lock(self, name: str, token: str | None = None) -> None:
+        lock_key = _job_lock_key(name)
+        try:
+            client = get_async_redis_client()
+            if token is None:
+                await client.delete(lock_key)
+                return
+            try:
+                await client.eval(_RELEASE_LOCK_SCRIPT, 1, lock_key, token)
+                return
+            except Exception as exc:
+                if not _is_eval_unsupported(exc):
+                    raise
+
+            while True:
+                try:
+                    async with client.pipeline(transaction=True) as pipe:
+                        await pipe.watch(lock_key)
+                        current = await pipe.get(lock_key)
+                        if current != token:
+                            await pipe.unwatch()
+                            return
+                        pipe.multi()
+                        pipe.delete(lock_key)
+                        await pipe.execute()
+                        return
+                except Exception as exc:
+                    if type(exc).__name__ == "WatchError":
+                        continue
+                    raise
+        except Exception:
+            logger.exception(
+                "Failed to release Valkey lease for background job %s", name
+            )
+
+    async def _execute_job(
+        self,
+        definition: JobDefinition,
+        *,
+        started_at: str | None = None,
+        lock_token: str | None = None,
+    ) -> None:
+        if started_at is None:
+            started_at = now_utc().isoformat()
+            await self._write_state(
+                definition.name,
+                {
+                    "status": "running",
+                    "status_detail": "Preparing run",
+                    "pause_requested": False,
+                    "current_run_started_at": started_at,
+                    "current_stats": {},
+                    "last_error": None,
+                },
+            )
         context = JobRunContext(self, definition)
+        final_status = "failed"
+        last_error: str | None = None
         try:
             await definition.runner(context)
             final_status = "succeeded"
             last_error = None
+        except asyncio.CancelledError:
+            logger.warning("Background job %s was cancelled", definition.name)
+            final_status = "failed"
+            last_error = "Job was cancelled"
+            raise
         except Exception as exc:
             logger.exception("Background job %s failed", definition.name)
             final_status = "failed"
             last_error = str(exc)
-
-        finished_at = now_utc().isoformat()
-        state = await self._read_state(definition.name)
-        await self._write_state(
-            definition.name,
-            {
-                "status": final_status,
-                "status_detail": None,
-                "pause_requested": False,
-                "current_run_started_at": None,
-                "current_stats": {},
-                "last_run_started_at": started_at,
-                "last_run_finished_at": finished_at,
-                "last_run_duration_seconds": _duration_seconds(started_at, finished_at),
-                "last_run_status": final_status,
-                "last_run_stats": state.get("current_stats") or {},
-                "last_error": last_error,
-            },
-        )
-        self._tasks.pop(definition.name, None)
+        finally:
+            self._tasks.pop(definition.name, None)
+            finished_at = now_utc().isoformat()
+            try:
+                state = await self._read_state(definition.name)
+                await self._write_state(
+                    definition.name,
+                    {
+                        "status": final_status,
+                        "status_detail": None,
+                        "pause_requested": False,
+                        "current_run_started_at": None,
+                        "current_stats": {},
+                        "last_run_started_at": started_at,
+                        "last_run_finished_at": finished_at,
+                        "last_run_duration_seconds": _duration_seconds(
+                            started_at, finished_at
+                        ),
+                        "last_run_status": final_status,
+                        "last_run_stats": state.get("current_stats") or {},
+                        "last_error": last_error,
+                    },
+                )
+            finally:
+                await self._release_lock(definition.name, lock_token)
 
     async def _read_state(self, name: str) -> dict[str, Any]:
         try:
@@ -376,9 +488,9 @@ class JobManager:
         return state
 
     async def _update_state(self, name: str, **fields: Any) -> None:
-        state = await self._read_state(name)
-        state.update(fields)
-        await self._write_state(name, state)
+        if not fields:
+            return
+        await self._write_state(name, fields)
 
     async def _write_state(self, name: str, state: dict[str, Any]) -> None:
         mapping: dict[str, str] = {}
@@ -397,10 +509,19 @@ class JobManager:
             logger.exception("Failed to write background job state for %s", name)
 
 
+_JOB_LOCK_TTL_SECONDS = 3600
+
+
 def _job_state_key(name: str) -> str:
     """Return the redis key used to store a job state."""
 
     return _redis_key("jobs", name)
+
+
+def _job_lock_key(name: str) -> str:
+    """Return the redis key used to store a distributed job execution lease."""
+
+    return _redis_key("jobs_lock", name)
 
 
 def _json_field_to_dict(value: str | None) -> dict[str, Any]:
@@ -443,11 +564,21 @@ def _is_video_path(path: str) -> bool:
 
 
 def _ocr_lookup_key(path: str) -> str:
-    """Return the metadata lookup key for a stored image path."""
+    """Return the metadata lookup key for a stored media path."""
 
-    if path.startswith(("photos/", "videos/", "downloads/")):
-        return os.path.basename(path)
-    return os.path.basename(path)
+    return path
+
+
+def _is_approved_dedup_path(path: str) -> bool:
+    """Return whether ``path`` belongs to confirmed approved or scheduled media."""
+
+    return path.startswith(
+        (
+            f"{SCHEDULED_PATH}/",
+            f"{PHOTOS_PATH}/batch_",
+            f"{VIDEOS_PATH}/batch_",
+        )
+    )
 
 
 def _needs_ocr(meta: dict[str, Any] | None) -> bool:
@@ -619,6 +750,7 @@ async def _run_refresh_search_text(context: JobRunContext) -> None:
         return
 
     for index, path in enumerate(objects, start=1):
+        await context.wait_if_paused()
         lookup_key = _ocr_lookup_key(path)
         await context.increment("objects_checked")
         meta = await storage.get_submission_metadata(lookup_key)
@@ -825,7 +957,7 @@ async def _run_sync_trash_registry(context: JobRunContext) -> None:
             f"Sync {index}/{total}: {os.path.basename(path)}"
         )
         await context.increment("items_checked")
-        meta = await storage.get_submission_metadata(os.path.basename(path))
+        meta = await storage.get_submission_metadata(path)
         if not meta:
             await context.increment("missing_metadata")
             continue
@@ -836,7 +968,6 @@ async def _run_sync_trash_registry(context: JobRunContext) -> None:
             continue
         if expires_at <= now:
             await context.increment("already_expired")
-            continue
 
         await add_trashed_post(path, int(expires_at.timestamp()))
         await context.increment("registry_synced")
@@ -950,7 +1081,10 @@ async def _run_rebuild_dedup_hashes(context: JobRunContext) -> None:
 
     objects = await storage.list_files(BUCKET_MAIN)
     media_objects = [
-        path for path in objects if _is_image_path(path) or _is_video_path(path)
+        path
+        for path in objects
+        if _is_approved_dedup_path(path)
+        and (_is_image_path(path) or _is_video_path(path))
     ]
     await context.replace_stats(
         {
@@ -960,7 +1094,7 @@ async def _run_rebuild_dedup_hashes(context: JobRunContext) -> None:
             "hashes_from_metadata": 0,
             "hashes_computed": 0,
             "hashes_added": 0,
-            "objects_skipped": 0,
+            "objects_skipped": len(objects) - len(media_objects),
             "failed": 0,
         }
     )
@@ -982,7 +1116,7 @@ async def _run_rebuild_dedup_hashes(context: JobRunContext) -> None:
         media_hash = str(meta.get("hash") or "") if meta else ""
         if media_hash:
             await context.increment("hashes_from_metadata")
-            if add_approved_hash(media_hash):
+            if await asyncio.to_thread(add_approved_hash, media_hash):
                 await context.increment("hashes_added")
             continue
 
@@ -1016,7 +1150,7 @@ async def _run_rebuild_dedup_hashes(context: JobRunContext) -> None:
             continue
 
         await context.increment("hashes_computed")
-        if add_approved_hash(media_hash):
+        if await asyncio.to_thread(add_approved_hash, media_hash):
             await context.increment("hashes_added")
         if meta is not None:
             await storage.update_submission_metadata(lookup_key, hash=media_hash)

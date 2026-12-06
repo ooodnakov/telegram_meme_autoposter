@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from telegram_auto_poster.utils.general import (
     MinioError,
+    RateLimiter,
     cleanup_temp_file,
     download_from_minio,
     extract_file_paths,
@@ -23,11 +24,15 @@ from telegram_auto_poster.utils.storage import storage
     "text, expected",
     [
         ("intro text\nphotos/processed_img.jpg", "photos/processed_img.jpg"),
-        ("line1\nline2", "line2"),
+        ("intro text\nscheduled/post_1.jpg", "scheduled/post_1.jpg"),
+        ("intro text\ntrash/videos/clip.mp4", "trash/videos/clip.mp4"),
+        ("prefix photos/not_at_start.jpg", None),
+        ("photos/../secret.jpg", None),
+        ("line1\nline2", None),
         ("", None),
         ("   ", None),
-        ("single_line", "single_line"),
-        ("  line1\n  line2  ", "line2"),
+        ("single_line", None),
+        ("  line1\n  line2  ", None),
     ],
 )
 def test_extract_filename(text, expected):
@@ -62,7 +67,7 @@ def test_extract_file_paths(text, expected):
         ),
         (
             SimpleNamespace(text="intro\nline2", caption=None),
-            ["line2"],
+            [],
         ),
         (
             SimpleNamespace(text="trash/photos/a.jpg", caption=None),
@@ -297,3 +302,72 @@ async def test_send_group_media_single_video_enables_streaming(mocker):
         caption="Caption",
         supports_streaming=True,
     )
+
+
+@pytest.mark.asyncio
+async def test_download_from_minio_raises_and_cleans_up_when_download_returns_false(
+    monkeypatch,
+):
+    monkeypatch.setattr(storage, "file_exists", AsyncMock(return_value=True))
+    monkeypatch.setattr(storage, "download_file", AsyncMock(return_value=False))
+    unlinked: list[str] = []
+    real_unlink = os.unlink
+
+    def track_unlink(path: str) -> None:
+        unlinked.append(path)
+        real_unlink(path)
+
+    monkeypatch.setattr(os, "unlink", track_unlink)
+
+    with pytest.raises(MinioError, match="Failed to download"):
+        await download_from_minio("photos/empty.jpg", "bucket")
+
+    assert len(unlinked) == 1
+    assert not os.path.exists(unlinked[0])
+
+
+@pytest.mark.asyncio
+async def test_prepare_group_items_detects_media_type_and_cleans_up_on_partial_failure(
+    mocker, tmp_path
+):
+    photo_file = tmp_path / "pic.jpg"
+    photo_file.write_bytes(b"img-bytes")
+    mocker.patch.object(
+        storage, "get_submission_metadata", new=AsyncMock(return_value=None)
+    )
+    mocker.patch(
+        "telegram_auto_poster.utils.general.download_from_minio",
+        new=AsyncMock(return_value=(str(photo_file), "image/jpeg")),
+    )
+
+    items, _ = await prepare_group_items(["scheduled/pic.jpg"])
+    assert len(items) == 1
+    assert items[0]["media_type"] == "photo"
+    items[0]["file_obj"].close()
+
+    # Partial failure on second item closes & deletes first item's temp file
+    first_file = tmp_path / "first.jpg"
+    first_file.write_bytes(b"first-bytes")
+    mocker.patch(
+        "telegram_auto_poster.utils.general.download_from_minio",
+        new=AsyncMock(
+            side_effect=[(str(first_file), "image/jpeg"), MinioError("boom")]
+        ),
+    )
+
+    with pytest.raises(MinioError, match="boom"):
+        await prepare_group_items(["scheduled/first.jpg", "scheduled/second.jpg"])
+
+    assert not first_file.exists()
+
+
+def test_rate_limiter_sync_init_and_validation():
+    limiter = RateLimiter(rate=5.0, capacity=2)
+    assert limiter.tokens == 2.0
+
+    with pytest.raises(ValueError, match="rate"):
+        RateLimiter(rate=0, capacity=2)
+    with pytest.raises(ValueError, match="rate"):
+        RateLimiter(rate=-1.0, capacity=2)
+    with pytest.raises(ValueError, match="capacity"):
+        RateLimiter(rate=1.0, capacity=0)

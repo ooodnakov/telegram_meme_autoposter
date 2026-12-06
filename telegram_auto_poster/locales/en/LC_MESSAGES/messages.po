@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2025-11-20 08:05+0100\n"
+"POT-Creation-Date: 2026-12-06 03:38+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: en\n"
@@ -12,13 +12,13 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Generated-By: Babel 2.17.0\n"
+"Generated-By: Babel 2.19.0\n"
 
-#: telegram_auto_poster/bot/commands.py:56
+#: telegram_auto_poster/bot/commands.py:88
 msgid "Привет! Присылай сюда свои мемы)"
 msgstr "Hello! Send your memes here"
 
-#: telegram_auto_poster/bot/commands.py:72
+#: telegram_auto_poster/bot/commands.py:104
 msgid ""
 "<b>Предложка для @ooodnakov_memes</b>\n"
 "\n"
@@ -31,8 +31,18 @@ msgid ""
 "2. Администраторы проверят ваши отправления\n"
 "3. Вы получите уведомление, когда ваш контент будет одобрен или отклонен"
 msgstr ""
+"<b>Submissions for @ooodnakov_memes</b>\n"
+"\n"
+"<b>User commands:</b>\n"
+"• /start - Start the bot\n"
+"• /help - Show this help message\n"
+"\n"
+"<b>How to use:</b>\n"
+"1. Send a photo or video to this bot\n"
+"2. Administrators will review your submissions\n"
+"3. You will be notified when your content is approved or rejected"
 
-#: telegram_auto_poster/bot/commands.py:86
+#: telegram_auto_poster/bot/commands.py:118
 msgid ""
 "<b>Команды администратора:</b>\n"
 "• /stats - Просмотр статистики обработки медиа\n"
@@ -51,125 +61,143 @@ msgid ""
 "• Push - Немедленно опубликовать медиа в канале\n"
 "• No - Отправить медиа в корзину"
 msgstr ""
+"<b>Admin commands:</b>\n"
+"• /stats - View media processing statistics\n"
+"• /reset_stats - Reset daily statistics\n"
+"• /save_stats - Force save statistics\n"
+"• /sendall - Send all approved media from the batch to the target channel"
+"\n"
+"• /delete_batch - Delete the current media batch\n"
+"• /untrash - Restore media from trash\n"
+"• /get - Get the current chat ID\n"
+"\n"
+"<b>Admin content moderation:</b>\n"
+"When reviewing content, you can use the buttons to:\n"
+"• Send to batch - Add media to the batch for later publishing\n"
+"• Schedule - Add media to the schedule queue\n"
+"• Push - Immediately publish media to the channel\n"
+"• No - Move media to trash"
 
-#: telegram_auto_poster/bot/commands.py:116
+#: telegram_auto_poster/bot/commands.py:148
 #, python-brace-format
 msgid "This chat ID is: {chat_id}"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:132
+#: telegram_auto_poster/bot/commands.py:164
 msgid "No statistics available."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:137
+#: telegram_auto_poster/bot/commands.py:169
 msgid "Sorry, there was an error generating the statistics report."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:155
+#: telegram_auto_poster/bot/commands.py:187
 msgid "Daily statistics have been reset."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:160
+#: telegram_auto_poster/bot/commands.py:192
 msgid "Sorry, there was an error resetting the statistics."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:177
+#: telegram_auto_poster/bot/commands.py:209
 msgid "Stats saved!"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:181
+#: telegram_auto_poster/bot/commands.py:213
 msgid "Sorry, there was an error saving the statistics."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:291
+#: telegram_auto_poster/bot/commands.py:322
 msgid "No media paths found. Reply to a review message or include paths."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:302
+#: telegram_auto_poster/bot/commands.py:333
 #, python-brace-format
 msgid "Failed to move {path} to trash: {error}"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:337
+#: telegram_auto_poster/bot/commands.py:368
 #, python-brace-format
 msgid "Moved to trash until {time}"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:360
+#: telegram_auto_poster/bot/commands.py:391
 msgid "No trashed media paths found. Reply to a trash message or include paths."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:372
+#: telegram_auto_poster/bot/commands.py:403
 #, python-brace-format
 msgid "Failed to restore {path}: {error}"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:376
+#: telegram_auto_poster/bot/commands.py:407
 msgid "Restored for review:"
 msgstr ""
 
-#: telegram_auto_poster/bot/handlers.py:146
+#: telegram_auto_poster/bot/handlers.py:153
 msgid "Этот пост уже есть в канале."
-msgstr ""
+msgstr "This post is already in the channel."
 
-#: telegram_auto_poster/bot/handlers.py:172
+#: telegram_auto_poster/bot/handlers.py:179
 msgid ""
 "Спасибо за вашу предложку! Мы рассмотрим её и сообщим вам, если она будет"
 " одобрена."
 msgstr ""
+"Thank you for your submission! We will review it and let you know if it "
+"is approved."
 
-#: telegram_auto_poster/bot/handlers.py:176
+#: telegram_auto_poster/bot/handlers.py:183
 msgid ""
 "Спасибо за ваше видео! Мы его рассмотрим и сообщим, если оно будет "
 "одобрено."
 msgstr ""
+"Thank you for your video! We will review it and let you know if it is "
+"approved."
 
-#: telegram_auto_poster/bot/handlers.py:186
+#: telegram_auto_poster/bot/handlers.py:193
 msgid "Произошла ошибка при обработке вашего фото. Пожалуйста, попробуйте позже."
-msgstr ""
+msgstr "An error occurred while processing your photo. Please try again later."
 
-#: telegram_auto_poster/bot/handlers.py:190
+#: telegram_auto_poster/bot/handlers.py:197
 msgid "Произошла ошибка при обработке вашего видео. Пожалуйста, попробуйте позже."
-msgstr ""
+msgstr "An error occurred while processing your video. Please try again later."
 
-#: telegram_auto_poster/bot/handlers.py:644
-msgid ""
-"Произошла ошибка при обработке вашего сообщения. Пожалуйста, попробуйте "
-"позже."
-msgstr ""
-
-#: telegram_auto_poster/utils/ui.py:28
+#: telegram_auto_poster/utils/ui.py:49
 #: telegram_auto_poster/web/templates/_post_grid.html:22
 msgid "Send to batch!"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:29
+#: telegram_auto_poster/utils/ui.py:50
 #: telegram_auto_poster/web/templates/_batch_grid.html:31
 #: telegram_auto_poster/web/templates/_post_grid.html:30
 msgid "Schedule"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:38
+#: telegram_auto_poster/utils/ui.py:59
 #, python-brace-format
 msgid "Push to {channel}"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:46
+#: telegram_auto_poster/utils/ui.py:67
 msgid "Push to all"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:48 telegram_auto_poster/utils/ui.py:55
+#: telegram_auto_poster/utils/ui.py:69 telegram_auto_poster/utils/ui.py:76
 #: telegram_auto_poster/web/templates/_post_grid.html:50
 msgid "No!"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:54
+#: telegram_auto_poster/utils/ui.py:75
 #: telegram_auto_poster/web/templates/_batch_grid.html:23
 #: telegram_auto_poster/web/templates/_post_grid.html:38
 msgid "Push!"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:65
+#: telegram_auto_poster/utils/ui.py:83
+msgid "comment"
+msgstr "comment"
+
+#: telegram_auto_poster/utils/ui.py:95
 #: telegram_auto_poster/web/templates/_trash_grid.html:26
 msgid "Restore"
 msgstr ""
@@ -298,78 +326,78 @@ msgstr ""
 msgid "Telegram Autoposter Admin"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:17
+#: telegram_auto_poster/web/templates/base.html:44
 msgid "Telegram Autoposter"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:25
+#: telegram_auto_poster/web/templates/base.html:52
 msgid "Home"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:28
+#: telegram_auto_poster/web/templates/base.html:55
 msgid "Queue"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:31
+#: telegram_auto_poster/web/templates/base.html:58
 #: telegram_auto_poster/web/templates/batch.html:5
 msgid "Batch"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:34
+#: telegram_auto_poster/web/templates/base.html:61
 msgid "Suggestions"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:37
+#: telegram_auto_poster/web/templates/base.html:64
 #: telegram_auto_poster/web/templates/index.html:41
 #: telegram_auto_poster/web/templates/posts.html:4
 msgid "Channel Posts"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:40
+#: telegram_auto_poster/web/templates/base.html:67
 #: telegram_auto_poster/web/templates/index.html:50
 #: telegram_auto_poster/web/templates/trash.html:4
 msgid "Trash"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:43
+#: telegram_auto_poster/web/templates/base.html:70
 msgid "Stats"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:46
+#: telegram_auto_poster/web/templates/base.html:73
 #: telegram_auto_poster/web/templates/leaderboard.html:32
 msgid "Leaderboard"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:49
+#: telegram_auto_poster/web/templates/base.html:76
 msgid "Events"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:54
+#: telegram_auto_poster/web/templates/base.html:81
 msgid "Language:"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:58
+#: telegram_auto_poster/web/templates/base.html:85
 msgid "Change language"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:62
+#: telegram_auto_poster/web/templates/base.html:89
 msgid "Logout"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:64
+#: telegram_auto_poster/web/templates/base.html:91
 #: telegram_auto_poster/web/templates/login.html:4
 msgid "Login"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:91
+#: telegram_auto_poster/web/templates/base.html:121
 msgid "Working..."
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:107
+#: telegram_auto_poster/web/templates/base.html:137
 msgid "Done"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:124
+#: telegram_auto_poster/web/templates/base.html:154
 msgid "Error"
 msgstr ""
 
@@ -747,389 +775,9 @@ msgstr ""
 msgid "No suggestions pending."
 msgstr ""
 
-#~ msgid "Привет"
-#~ msgstr "Hello"
-
-#~ msgid ""
-#~ "\n"
-#~ "<b>Команды администратора:</b>\n"
-#~ "• /stats - Просмотр статистики обработки медиа\n"
-#~ "• /reset_stats - Сбросить ежедневную статистику\n"
-#~ "• /save_stats - Принудительно сохранить статистику\n"
-#~ "• /sendall - Отправить все одобренные"
-#~ " медиафайлы из пакета в целевой канал"
-#~ "\n"
-#~ "• /delete_batch - Удалить текущий пакет медиафайлов\n"
-#~ "• /get - Получить текущий ID чата\n"
-#~ "\n"
-#~ "<b>Проверка контента администратором:</b>\n"
-#~ "При проверке контента вы можете использовать кнопки для:\n"
-#~ "• Send to batch - Добавить медиа в пакет для последующей отправки\n"
-#~ "• Schedule - Добавляет медиа в очередь\n"
-#~ "• Push - Немедленно опубликовать медиа в канале\n"
-#~ "• No - Отклонить медиа"
-#~ msgstr ""
-
-#~ msgid "Leaderboard"
-#~ msgstr "Leaderboard"
-
-#~ msgid "Most Submissions"
-#~ msgstr "Most Submissions"
-
-#~ msgid "Most Approved"
-#~ msgstr "Most Approved"
-
-#~ msgid "Most Rejected"
-#~ msgstr "Most Rejected"
-
-#~ msgid "Source"
-#~ msgstr "Source"
-
-#~ msgid "Submissions"
-#~ msgstr "Submissions"
-
-#~ msgid "Approved"
-#~ msgstr "Approved"
-
-#~ msgid "Rejected"
-#~ msgstr "Rejected"
-
-#~ msgid "Привет! Присылай сюда свои мемы)"
-#~ msgstr "Hello! Send your memes here"
-
-#~ msgid ""
-#~ "<b>Предложка для @ooodnakov_memes</b>\n"
-#~ "\n"
-#~ "<b>Команды пользователя:</b>\n"
-#~ "• /start - Запустить бота\n"
-#~ "• /help - Показать это сообщение помощи\n"
-#~ "\n"
-#~ "<b>Как использовать:</b>\n"
-#~ "1. Отправьте фото или видео этому боту\n"
-#~ "2. Администраторы проверят ваши отправления\n"
-#~ "3. Вы получите уведомление, когда ваш"
-#~ " контент будет одобрен или отклонен"
-#~ msgstr ""
-
-#~ msgid ""
-#~ "<b>Команды администратора:</b>\n"
-#~ "• /stats - Просмотр статистики обработки медиа\n"
-#~ "• /reset_stats - Сбросить ежедневную статистику\n"
-#~ "• /save_stats - Принудительно сохранить статистику\n"
-#~ "• /sendall - Отправить все одобренные"
-#~ " медиафайлы из пакета в целевой канал"
-#~ "\n"
-#~ "• /delete_batch - Удалить текущий пакет медиафайлов\n"
-#~ "• /get - Получить текущий ID чата\n"
-#~ "\n"
-#~ "<b>Проверка контента администратором:</b>\n"
-#~ "При проверке контента вы можете использовать кнопки для:\n"
-#~ "• Send to batch - Добавить медиа в пакет для последующей отправки\n"
-#~ "• Schedule - Добавляет медиа в очередь\n"
-#~ "• Push - Немедленно опубликовать медиа в канале\n"
-#~ "• No - Отклонить медиа"
-#~ msgstr ""
-
-#~ msgid "This chat ID is: {chat_id}"
-#~ msgstr ""
-
-#~ msgid "No statistics available."
-#~ msgstr ""
-
-#~ msgid "Sorry, there was an error generating the statistics report."
-#~ msgstr ""
-
-#~ msgid "Daily statistics have been reset."
-#~ msgstr ""
-
-#~ msgid "Sorry, there was an error resetting the statistics."
-#~ msgstr ""
-
-#~ msgid "Stats saved!"
-#~ msgstr ""
-
-#~ msgid "Sorry, there was an error saving the statistics."
-#~ msgstr ""
-
-#~ msgid "Этот пост уже есть в канале."
-#~ msgstr ""
-
-#~ msgid ""
-#~ "Спасибо за вашу предложку! Мы рассмотрим"
-#~ " её и сообщим вам, если она "
-#~ "будет одобрена."
-#~ msgstr ""
-
-#~ msgid ""
-#~ "Спасибо за ваше видео! Мы его "
-#~ "рассмотрим и сообщим, если оно будет "
-#~ "одобрено."
-#~ msgstr ""
-
-#~ msgid ""
-#~ "Произошла ошибка при обработке вашего "
-#~ "фото. Пожалуйста, попробуйте позже."
-#~ msgstr ""
-
-#~ msgid ""
-#~ "Произошла ошибка при обработке вашего "
-#~ "видео. Пожалуйста, попробуйте позже."
-#~ msgstr ""
-
-#~ msgid ""
-#~ "Произошла ошибка при обработке вашего "
-#~ "сообщения. Пожалуйста, попробуйте позже."
-#~ msgstr ""
-
-#~ msgid "Send to batch!"
-#~ msgstr ""
-
-#~ msgid "Schedule"
-#~ msgstr ""
-
-#~ msgid "Push!"
-#~ msgstr ""
-
-#~ msgid "No!"
-#~ msgstr "No!"
-
-#~ msgid "Group of {n}"
-#~ msgstr ""
-
-#~ msgid "Remove from batch?"
-#~ msgstr ""
-
-#~ msgid "Remove"
-#~ msgstr ""
-
-#~ msgid "Previous"
-#~ msgstr ""
-
-#~ msgid "Page {page} of {total_pages}"
-#~ msgstr ""
-
-#~ msgid "Next"
-#~ msgstr ""
-
-#~ msgid "Reject this item?"
-#~ msgstr ""
-
-#~ msgid "Telegram Autoposter Admin"
-#~ msgstr ""
-
-#~ msgid "Telegram Autoposter"
-#~ msgstr ""
-
-#~ msgid "Home"
-#~ msgstr ""
-
-#~ msgid "Queue"
-#~ msgstr ""
-
-#~ msgid "Batch"
-#~ msgstr ""
-
-#~ msgid "Suggestions"
-#~ msgstr ""
-
-#~ msgid "Channel Posts"
-#~ msgstr ""
-
-#~ msgid "Stats"
-#~ msgstr ""
-
-#~ msgid "Working..."
-#~ msgstr ""
-
-#~ msgid "Done"
-#~ msgstr ""
-
-#~ msgid "Error"
-#~ msgstr ""
-
-#~ msgid "Refresh"
-#~ msgstr ""
-
-#~ msgid "Send whole batch?"
-#~ msgstr ""
-
-#~ msgid "Send Batch"
-#~ msgstr ""
-
-#~ msgid "batch item"
-#~ msgstr ""
-
-#~ msgid "Batch is empty."
-#~ msgstr ""
-
-#~ msgid "Admin Panel"
-#~ msgstr ""
-
-#~ msgid ""
-#~ "Welcome to the Telegram Autoposter admin"
-#~ " panel. Here's a quick overview of"
-#~ " the current status."
-#~ msgstr ""
-
-#~ msgid "Pending Suggestions"
-#~ msgstr ""
-
-#~ msgid "Review Suggestions"
-#~ msgstr ""
-
-#~ msgid "Items in Batch"
-#~ msgstr ""
-
-#~ msgid "View Batch"
-#~ msgstr ""
-
-#~ msgid "Scheduled Posts"
-#~ msgstr ""
-
-#~ msgid "View Queue"
-#~ msgstr ""
-
-#~ msgid "View Posts"
-#~ msgstr ""
-
-#~ msgid "Activity in the Last 24 Hours"
-#~ msgstr ""
-
-#~ msgid "Media Received"
-#~ msgstr ""
-
-#~ msgid "Media Approved"
-#~ msgstr ""
-
-#~ msgid "Media Rejected"
-#~ msgstr ""
-
-#~ msgid "post"
-#~ msgstr ""
-
-#~ msgid "No posts pending."
-#~ msgstr ""
-
-#~ msgid "Queued Media"
-#~ msgstr ""
-
-#~ msgid "File Path"
-#~ msgstr ""
-
-#~ msgid "Caption"
-#~ msgstr ""
-
-#~ msgid "Scheduled Time"
-#~ msgstr ""
-
-#~ msgid "Preview"
-#~ msgstr ""
-
-#~ msgid "Save"
-#~ msgstr ""
-
-#~ msgid "Toggle Preview"
-#~ msgstr ""
-
-#~ msgid "Unschedule this item?"
-#~ msgstr ""
-
-#~ msgid "Unschedule"
-#~ msgstr ""
-
-#~ msgid "Your browser does not support the video tag."
-#~ msgstr ""
-
-#~ msgid "Open"
-#~ msgstr ""
-
-#~ msgid "No media scheduled."
-#~ msgstr ""
-
-#~ msgid "Analytics"
-#~ msgstr ""
-
-#~ msgid "Last 24 Hours"
-#~ msgstr ""
-
-#~ msgid "Photos Processed"
-#~ msgstr ""
-
-#~ msgid "Videos Processed"
-#~ msgstr ""
-
-#~ msgid "Photos Approved"
-#~ msgstr "Most Approved"
-
-#~ msgid "Videos Approved"
-#~ msgstr "Most Approved"
-
-#~ msgid "Photos Rejected"
-#~ msgstr "Most Rejected"
-
-#~ msgid "Videos Rejected"
-#~ msgstr "Most Rejected"
-
-#~ msgid "Batches Sent"
-#~ msgstr ""
-
-#~ msgid "Approval Rate"
-#~ msgstr "Approved"
-
-#~ msgid "Success Rate"
-#~ msgstr ""
-
-#~ msgid "Errors"
-#~ msgstr ""
-
-#~ msgid "Busiest Hour"
-#~ msgstr ""
-
-#~ msgid "{} events"
-#~ msgstr ""
-
-#~ msgid "Performance"
-#~ msgstr ""
-
-#~ msgid "Avg Photo Processing"
-#~ msgstr ""
-
-#~ msgid "Avg Video Processing"
-#~ msgstr ""
-
-#~ msgid "Avg Upload"
-#~ msgstr ""
-
-#~ msgid "Avg Download"
-#~ msgstr ""
-
-#~ msgid "All-Time Totals"
-#~ msgstr ""
-
-#~ msgid "Total Errors"
-#~ msgstr ""
-
-#~ msgid "List Operations"
-#~ msgstr ""
-
-#~ msgid "Daily Approvals vs Rejections (24h)"
-#~ msgstr ""
-
-#~ msgid "Error Breakdown (24h)"
-#~ msgstr ""
-
-#~ msgid "Performance Metrics (Avg Seconds)"
-#~ msgstr ""
-
-#~ msgid "All-Time Activity"
-#~ msgstr ""
-
-#~ msgid "User Suggestions"
-#~ msgstr ""
-
-#~ msgid "suggestion"
-#~ msgstr ""
-
-#~ msgid "No suggestions pending."
-#~ msgstr ""
+#: telegram_auto_poster/bot/handlers.py:50
+msgid ""
+"Произошла ошибка при обработке вашего сообщения. Пожалуйста, попробуйте "
+"позже."
+msgstr "An error occurred while processing your message. Please try again later."
 

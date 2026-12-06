@@ -1,9 +1,18 @@
-import pytest
-from miniopy_async.error import MinioException
-from pytest_mock import MockerFixture
-from telegram_auto_poster.config import BUCKET_MAIN, PHOTOS_PATH
-from telegram_auto_poster.utils.db import _redis_key
 from types import SimpleNamespace
+
+import pytest
+from miniopy_async.error import MinioException, S3Error
+from pytest_mock import MockerFixture
+from telegram_auto_poster.config import (
+    BUCKET_MAIN,
+    DOWNLOADS_PATH,
+    PHOTOS_PATH,
+    SCHEDULED_PATH,
+    TRASH_PATH,
+    VIDEOS_PATH,
+)
+from telegram_auto_poster.utils.db import _redis_key
+from telegram_auto_poster.utils.storage import _object_cache_populated_key
 
 
 @pytest.fixture
@@ -16,6 +25,7 @@ def mock_minio_client(mocker: MockerFixture):
     client.fget_object = mocker.AsyncMock()
     client.stat_object = mocker.AsyncMock()
     client.remove_object = mocker.AsyncMock()
+    client.copy_object = mocker.AsyncMock()
     client.list_objects = mocker.AsyncMock(return_value=[])
     client.get_object = mocker.AsyncMock()
     return client
@@ -25,6 +35,14 @@ class FakeRedis:
     def __init__(self):
         self.hash_store: dict[str, dict[str, str]] = {}
         self.zset_store: dict[str, list[str]] = {}
+        self.kv_store: dict[str, str] = {}
+
+    async def set(self, key, value):
+        self.kv_store[key] = str(value)
+        return True
+
+    async def get(self, key):
+        return self.kv_store.get(key)
 
     async def hset(self, key, field=None, value=None, mapping=None):
         if mapping is not None:
@@ -60,16 +78,21 @@ class FakeRedis:
         def gte_min(item):
             if min_val == "-":
                 return True
-            prefix = min_val[1:]
-            return item >= prefix if min_val.startswith("[") else item > prefix
+            prefix = min_val[1:].encode("utf-8")
+            raw = item.encode("utf-8")
+            return raw >= prefix if min_val.startswith("[") else raw > prefix
 
         def lte_max(item):
             if max_val == "+":
                 return True
-            prefix = max_val[1:]
-            return item <= prefix if max_val.startswith("[") else item < prefix
+            prefix = max_val[1:].encode("utf-8")
+            raw = item.encode("utf-8")
+            return raw <= prefix if max_val.startswith("[") else raw < prefix
 
-        filtered = [i for i in items if gte_min(i) and lte_max(i)]
+        filtered = sorted(
+            (i for i in items if gte_min(i) and lte_max(i)),
+            key=lambda s: s.encode("utf-8"),
+        )
         if start is not None:
             filtered = filtered[start:]
         if num is not None:
@@ -84,10 +107,15 @@ class FakeRedis:
         return len(items)
 
     async def exists(self, key):
-        return int(key in self.zset_store)
+        return int(
+            key in self.zset_store or key in self.hash_store or key in self.kv_store
+        )
 
-    async def delete(self, key):
-        self.zset_store.pop(key, None)
+    async def delete(self, *keys):
+        for key in keys:
+            self.zset_store.pop(key, None)
+            self.hash_store.pop(key, None)
+            self.kv_store.pop(key, None)
 
     def pipeline(self):
         parent = self
@@ -96,24 +124,34 @@ class FakeRedis:
             def __init__(self):
                 self.commands = []
 
-            async def delete(self, key):
-                self.commands.append(("delete", key))
+            def delete(self, *keys):
+                self.commands.append(("delete", keys))
+                return self
 
-            async def zadd(self, key, mapping):
+            def zadd(self, key, mapping):
                 self.commands.append(("zadd", key, mapping))
+                return self
+
+            def set(self, key, value):
+                self.commands.append(("set", key, value))
+                return self
 
             def hset(self, key, mapping):
                 self.commands.append(("hset", key, mapping))
+                return self
 
             def hdel(self, key, field):
                 self.commands.append(("hdel", key, field))
+                return self
 
             async def execute(self):
                 for cmd in self.commands:
                     if cmd[0] == "delete":
-                        await parent.delete(cmd[1])
+                        await parent.delete(*cmd[1])
                     elif cmd[0] == "zadd":
                         await parent.zadd(cmd[1], cmd[2])
+                    elif cmd[0] == "set":
+                        await parent.set(cmd[1], cmd[2])
                     elif cmd[0] == "hset":
                         await parent.hset(cmd[1], mapping=cmd[2])
                     elif cmd[0] == "hdel":
@@ -344,7 +382,9 @@ async def test_mark_notified(storage, mock_redis_client):
 
 @pytest.mark.asyncio
 async def test_upload_file(storage, mock_minio_client, mock_redis_client, tmp_path):
-    """Test uploading a file."""
+    """Uploading updates object cache only when cache is already populated."""
+    cache_key = _redis_key("objects", BUCKET_MAIN)
+    mock_redis_client.kv_store[_object_cache_populated_key(BUCKET_MAIN)] = "1"
     file = tmp_path / "test.jpg"
     file.write_text("content")
     await storage.upload_file(
@@ -359,27 +399,73 @@ async def test_upload_file(storage, mock_minio_client, mock_redis_client, tmp_pa
     assert meta["user_id"] == 123
     assert meta["group_id"] == "g3"
     assert meta["source"] == "src3"
-    cache_key = _redis_key("objects", BUCKET_MAIN)
     assert kwargs["object_name"] in mock_redis_client.zset_store[cache_key]
+
+
+@pytest.mark.asyncio
+async def test_upload_file_does_not_poison_cold_cache(
+    storage, mock_minio_client, mock_redis_client, tmp_path, mocker: MockerFixture
+):
+    """Uploading before a full bucket sync must not poison the Valkey object cache."""
+    cache_key = _redis_key("objects", BUCKET_MAIN)
+    file = tmp_path / "new.jpg"
+    file.write_text("content")
+    assert await storage.upload_file(str(file)) is True
+    assert cache_key not in mock_redis_client.zset_store
+
+    async def gen():
+        for name in ["photos/existing.jpg", "photos/new.jpg"]:
+            yield SimpleNamespace(object_name=name)
+
+    mock_minio_client.list_objects = mocker.Mock(return_value=gen())
+    files = await storage.list_files(BUCKET_MAIN)
+    assert files == ["photos/existing.jpg", "photos/new.jpg"]
+
+
+@pytest.mark.asyncio
+async def test_upload_file_case_insensitive_extensions_and_source_only_metadata(
+    storage, mock_minio_client, tmp_path
+):
+    """Uppercase/webp extensions and source-only metadata should be handled properly."""
+    for filename, expected_prefix in (
+        ("PIC.JPG", f"{PHOTOS_PATH}/"),
+        ("sticker.WEBP", f"{PHOTOS_PATH}/"),
+        ("CLIP.MP4", f"{VIDEOS_PATH}/"),
+    ):
+        f = tmp_path / filename
+        f.write_bytes(b"data")
+        assert await storage.upload_file(str(f), source="@src") is True
+        obj_name = mock_minio_client.fput_object.await_args.kwargs["object_name"]
+        assert obj_name.startswith(expected_prefix)
+        meta = await storage.get_submission_metadata(obj_name)
+        assert meta is not None
+        assert meta["source"] == "@src"
 
 
 @pytest.mark.asyncio
 async def test_download_file(storage, mock_minio_client, tmp_path):
     """Test downloading a file."""
     file = tmp_path / "download.jpg"
-    await storage.download_file("obj1", BUCKET_MAIN, file_path=str(file))
+    assert await storage.download_file("obj1", BUCKET_MAIN, file_path=str(file)) is True
     mock_minio_client.fget_object.assert_awaited_once_with(
         bucket_name=BUCKET_MAIN, object_name="obj1", file_path=str(file)
     )
 
 
 @pytest.mark.asyncio
+async def test_download_file_requires_file_path(storage):
+    """Calling download_file without file_path should fail instead of leaking temp files."""
+    with pytest.raises(ValueError, match="file_path"):
+        await storage.download_file("obj1", BUCKET_MAIN, file_path=None)
+
+
+@pytest.mark.asyncio
 async def test_get_presigned_url_uses_cached_internal_base_url(
     storage, mock_minio_client, mocker: MockerFixture
 ):
-    storage.internal_base_url = "http://internal-minio:9000"
+    """Presigned URLs delegate public host rewriting to miniopy_async change_host."""
     mock_minio_client.presigned_get_object = mocker.AsyncMock(
-        return_value="http://internal-minio:9000/path/to/object"
+        return_value="https://cdn.example.com/path/to/object"
     )
     mocker.patch(
         "telegram_auto_poster.utils.storage.get_config",
@@ -391,6 +477,10 @@ async def test_get_presigned_url_uses_cached_internal_base_url(
     url = await storage.get_presigned_url("path/to/object")
 
     assert url == "https://cdn.example.com/path/to/object"
+    assert (
+        mock_minio_client.presigned_get_object.await_args.kwargs["change_host"]
+        == "https://cdn.example.com"
+    )
 
 
 @pytest.mark.asyncio
@@ -408,6 +498,24 @@ async def test_get_object_data(storage, mock_minio_client, mocker: MockerFixture
 
 
 @pytest.mark.asyncio
+async def test_get_object_data_closes_response_on_read_error(
+    storage, mock_minio_client, mocker: MockerFixture
+):
+    """HTTP response must still be closed and released if read() raises."""
+    mock_response = mocker.MagicMock()
+    mock_response.read = mocker.AsyncMock(side_effect=RuntimeError("read failed"))
+    mock_response.close = mocker.AsyncMock()
+    mock_response.release_conn = mocker.AsyncMock()
+    mock_minio_client.get_object.return_value = mock_response
+
+    with pytest.raises(RuntimeError, match="read failed"):
+        await storage.get_object_data("obj1", BUCKET_MAIN)
+
+    mock_response.close.assert_awaited_once()
+    mock_response.release_conn.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_get_object_data_minio_error(storage, mock_minio_client):
     """Test MinioException is raised when getting object data fails."""
     mock_minio_client.get_object.side_effect = MinioException("Failed to get object")
@@ -417,32 +525,180 @@ async def test_get_object_data_minio_error(storage, mock_minio_client):
 
 @pytest.mark.asyncio
 async def test_delete_file(storage, mock_minio_client, mock_redis_client):
-    """Test deleting a file."""
+    """Permanent deletion removes object, evicts cache, and cleans submission metadata."""
     cache_key = _redis_key("objects", BUCKET_MAIN)
-    mock_redis_client.zset_store[cache_key] = ["obj1"]
-    await storage.delete_file("obj1", BUCKET_MAIN)
+    mock_redis_client.zset_store[cache_key] = ["photos/obj1.jpg"]
+    await storage.store_submission_metadata("photos/obj1.jpg", 1, 2, "photo")
+
+    assert await storage.delete_file("photos/obj1.jpg", BUCKET_MAIN) is True
+
     mock_minio_client.remove_object.assert_awaited_once_with(
-        bucket_name=BUCKET_MAIN, object_name="obj1"
+        bucket_name=BUCKET_MAIN, object_name="photos/obj1.jpg"
     )
-    assert "obj1" not in mock_redis_client.zset_store[cache_key]
+    assert "photos/obj1.jpg" not in mock_redis_client.zset_store[cache_key]
+    assert "photos/obj1.jpg" not in storage.submission_metadata
+    assert (
+        _redis_key("submissions", "photos/obj1.jpg") not in mock_redis_client.hash_store
+    )
+
+
+@pytest.mark.asyncio
+async def test_copy_and_move_file_maintain_cache_and_metadata(
+    storage, mock_minio_client, mock_redis_client
+):
+    """copy_file and move_file keep Valkey cache synchronized and preserve metadata."""
+    cache_key = _redis_key("objects", BUCKET_MAIN)
+    mock_redis_client.kv_store[_object_cache_populated_key(BUCKET_MAIN)] = "1"
+    mock_redis_client.zset_store[cache_key] = [f"{PHOTOS_PATH}/a.jpg"]
+    await storage.store_submission_metadata(f"{PHOTOS_PATH}/a.jpg", 10, 20, "photo")
+
+    assert (
+        await storage.copy_file(
+            f"{PHOTOS_PATH}/a.jpg", f"{SCHEDULED_PATH}/a.jpg", BUCKET_MAIN
+        )
+        is True
+    )
+    assert f"{SCHEDULED_PATH}/a.jpg" in mock_redis_client.zset_store[cache_key]
+
+    assert (
+        await storage.move_file(
+            f"{PHOTOS_PATH}/a.jpg", f"{TRASH_PATH}/{PHOTOS_PATH}/a.jpg", BUCKET_MAIN
+        )
+        is True
+    )
+    assert f"{PHOTOS_PATH}/a.jpg" not in mock_redis_client.zset_store[cache_key]
+    assert (
+        f"{TRASH_PATH}/{PHOTOS_PATH}/a.jpg" in mock_redis_client.zset_store[cache_key]
+    )
+    # Metadata must survive move_file and be resolvable via the new prefixed path
+    meta = await storage.get_submission_metadata(f"{TRASH_PATH}/{PHOTOS_PATH}/a.jpg")
+    assert meta is not None
+    assert meta["user_id"] == 10
+
+
+@pytest.mark.asyncio
+async def test_copy_and_move_file_reject_identical_names(storage):
+    with pytest.raises(ValueError):
+        await storage.copy_file("photos/a.jpg", "photos/a.jpg")
+    with pytest.raises(ValueError):
+        await storage.move_file("photos/a.jpg", "photos/a.jpg")
+
+
+@pytest.mark.asyncio
+async def test_move_file_rolls_back_when_source_delete_fails(
+    storage, mock_minio_client, mock_redis_client
+):
+    cache_key = _redis_key("objects", BUCKET_MAIN)
+    mock_redis_client.kv_store[_object_cache_populated_key(BUCKET_MAIN)] = "1"
+    mock_redis_client.zset_store[cache_key] = ["photos/a.jpg"]
+    # First remove_object (source) fails; second (rollback dest) succeeds
+    mock_minio_client.remove_object.side_effect = [
+        MinioException("delete failed"),
+        None,
+    ]
+
+    moved = await storage.move_file("photos/a.jpg", "scheduled/a.jpg", BUCKET_MAIN)
+
+    assert moved is False
+    assert "photos/a.jpg" in mock_redis_client.zset_store[cache_key]
+    assert "scheduled/a.jpg" not in mock_redis_client.zset_store[cache_key]
 
 
 @pytest.mark.asyncio
 async def test_file_exists(storage, mock_minio_client):
     """Test checking if a file exists."""
-    await storage.file_exists("obj1", BUCKET_MAIN)
+    assert await storage.file_exists("obj1", BUCKET_MAIN) is True
     mock_minio_client.stat_object.assert_awaited_once_with(
         bucket_name=BUCKET_MAIN, object_name="obj1"
     )
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["NoSuchKey", "NoSuchObject", "NoSuchBucket"])
+async def test_file_exists_returns_false_only_on_not_found_s3_errors(
+    storage, mock_minio_client, code
+):
+    err = S3Error(code)
+    err.code = code
+    mock_minio_client.stat_object.side_effect = err
+
+    assert await storage.file_exists("missing.jpg", BUCKET_MAIN) is False
+
+
+@pytest.mark.asyncio
+async def test_file_exists_reraises_non_not_found_errors(storage, mock_minio_client):
+    err = S3Error("InternalError")
+    err.code = "InternalError"
+    mock_minio_client.stat_object.side_effect = err
+    with pytest.raises(S3Error):
+        await storage.file_exists("obj1", BUCKET_MAIN)
+
+    mock_minio_client.stat_object.side_effect = MinioException("timeout")
+    with pytest.raises(MinioException):
+        await storage.file_exists("obj1", BUCKET_MAIN)
+
+
+@pytest.mark.asyncio
+async def test_mark_notified_and_store_review_message_resolve_prefixed_key(
+    storage, mock_redis_client
+):
+    """Basename calls should update the existing prefixed metadata key without shadow hashes."""
+    prefixed = f"{PHOTOS_PATH}/meme.jpg"
+    await storage.store_submission_metadata(
+        prefixed, 111, 222, "photo", caption="funny", source="@chan"
+    )
+
+    assert await storage.mark_notified("meme.jpg") is True
+    await storage.store_review_message("meme.jpg", 999, 888)
+
+    assert _redis_key("submissions", "meme.jpg") not in mock_redis_client.hash_store
+    meta = await storage.get_submission_metadata("meme.jpg")
+    assert meta is not None
+    assert meta["user_id"] == 111
+    assert meta["notified"] is True
+    assert meta["review_chat_id"] == 999
+    assert meta["review_message_id"] == 888
+    assert await storage.get_review_message("meme.jpg") == (999, 888)
+
+
+@pytest.mark.asyncio
+async def test_metadata_lookup_resolves_across_prefixes_and_sees_cross_process_updates(
+    storage, mock_redis_client
+):
+    """Prefixed paths find metadata and always observe updates written directly in Valkey."""
+    prefixed = f"{PHOTOS_PATH}/cross.jpg"
+    await storage.store_submission_metadata(prefixed, 1, 2, "photo", caption="v1")
+
+    # Simulate another process updating caption directly in Valkey
+    await mock_redis_client.hset(
+        _redis_key("submissions", prefixed), "caption", "v2-from-web"
+    )
+
+    for lookup in (
+        f"{TRASH_PATH}/{PHOTOS_PATH}/cross.jpg",
+        f"{SCHEDULED_PATH}/cross.jpg",
+        f"{DOWNLOADS_PATH}/cross.jpg",
+        "cross.jpg",
+    ):
+        meta = await storage.get_submission_metadata(lookup)
+        assert meta is not None
+        assert meta["caption"] == "v2-from-web"
+
+
+@pytest.mark.asyncio
 async def test_list_files_from_cache(storage, mock_minio_client, mock_redis_client):
-    """Listing uses cached entries when available."""
+    """Listing uses cached entries when populated, including UTF-8 Cyrillic & emoji names."""
     cache_key = _redis_key("objects", BUCKET_MAIN)
-    mock_redis_client.zset_store[cache_key] = ["a.jpg", "b.jpg"]
-    files = await storage.list_files(BUCKET_MAIN, prefix="a")
-    assert files == ["a.jpg"]
+    mock_redis_client.kv_store[_object_cache_populated_key(BUCKET_MAIN)] = "1"
+    mock_redis_client.zset_store[cache_key] = [
+        "photos/a.jpg",
+        "photos/мем.jpg",
+        "photos/🔥.jpg",
+        "videos/b.mp4",
+    ]
+    files = await storage.list_files(BUCKET_MAIN, prefix="photos/")
+    assert files == ["photos/a.jpg", "photos/мем.jpg", "photos/🔥.jpg"]
+    assert await storage.count_files(BUCKET_MAIN, prefix="photos/") == 3
     mock_minio_client.list_objects.assert_not_called()
 
 
@@ -450,7 +706,7 @@ async def test_list_files_from_cache(storage, mock_minio_client, mock_redis_clie
 async def test_list_files_populates_cache(
     storage, mock_minio_client, mock_redis_client, mocker: MockerFixture
 ):
-    """Listing populates cache when missing."""
+    """Listing populates cache and sentinel when missing."""
     cache_key = _redis_key("objects", BUCKET_MAIN)
 
     async def gen():
@@ -465,6 +721,7 @@ async def test_list_files_populates_cache(
         BUCKET_MAIN, prefix=None, recursive=True
     )
     assert mock_redis_client.zset_store[cache_key] == ["a.jpg", "b.jpg"]
+    assert _object_cache_populated_key(BUCKET_MAIN) in mock_redis_client.kv_store
 
 
 @pytest.mark.asyncio
@@ -497,8 +754,9 @@ async def test_list_files_with_prefix_does_not_cache(
 
 @pytest.mark.asyncio
 async def test_count_files_uses_cache(storage, mock_minio_client, mock_redis_client):
-    """Counting uses Valkey's sorted set when available."""
+    """Counting uses Valkey's sorted set when populated."""
     cache_key = _redis_key("objects", BUCKET_MAIN)
+    mock_redis_client.kv_store[_object_cache_populated_key(BUCKET_MAIN)] = "1"
     mock_redis_client.zset_store[cache_key] = ["a.jpg", "b.jpg"]
     assert await storage.count_files(BUCKET_MAIN) == 2
     assert await storage.count_files(BUCKET_MAIN, prefix="a") == 1

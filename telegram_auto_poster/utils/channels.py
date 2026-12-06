@@ -54,26 +54,39 @@ def _parse_raw_channels(raw: str | list[str] | None) -> list[str] | None:
 def get_selected_chats_cache_key() -> str:
     """Return the Valkey key used for the runtime source channel list."""
 
-    return SELECTED_CHATS_KEY
+    return _redis_key("config", "selected_chats")
 
 
 def ensure_selected_chats_cached(default_channels: Iterable[str | int]) -> list[str]:
     """Ensure selected chats exist in Valkey and return the current value."""
 
     channels = _normalize_channels(default_channels)
+    key = get_selected_chats_cache_key()
     client = get_redis_client()
     try:
-        raw = client.get(SELECTED_CHATS_KEY)
+        raw = client.get(key)
         stored = _parse_raw_channels(raw)
         if stored is not None:
             logger.info("Loaded selected chats from Valkey cache")
             return stored
 
-        client.set(SELECTED_CHATS_KEY, json.dumps(channels))
-        logger.info("Initialized Valkey cache for selected chats")
+        created = client.set(key, json.dumps(channels), nx=True)
+        if created:
+            logger.info("Initialized Valkey cache for selected chats")
+            return channels
+
+        concurrent_raw = client.get(key)
+        concurrent_stored = _parse_raw_channels(concurrent_raw)
+        if concurrent_stored is not None:
+            return concurrent_stored
     except ValueError as exc:
         logger.warning(f"Invalid selected chats cache, resetting to defaults: {exc}")
-        client.set(SELECTED_CHATS_KEY, json.dumps(channels))
+        try:
+            client.set(key, json.dumps(channels))
+        except ValkeyError as reset_exc:
+            logger.warning(
+                f"Failed to reset invalid selected chats cache in Valkey: {reset_exc}"
+            )
     except ValkeyError as exc:
         logger.warning(
             f"Failed to read selected chats from Valkey, using defaults: {exc}"
@@ -86,9 +99,10 @@ async def fetch_selected_chats(
 ) -> list[str]:
     """Fetch selected chats from Valkey, falling back only when the key is absent."""
 
+    key = get_selected_chats_cache_key()
     try:
         client = get_async_redis_client()
-        raw = await client.get(SELECTED_CHATS_KEY)
+        raw = await client.get(key)
         stored = _parse_raw_channels(raw)
         if stored is not None:
             return stored
@@ -107,5 +121,5 @@ async def store_selected_chats(channels: Iterable[str | int]) -> list[str]:
 
     normalized = _normalize_channels(channels)
     client = get_async_redis_client()
-    await client.set(SELECTED_CHATS_KEY, json.dumps(normalized))
+    await client.set(get_selected_chats_cache_key(), json.dumps(normalized))
     return normalized

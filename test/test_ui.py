@@ -1,11 +1,25 @@
 from types import SimpleNamespace
 
+import pytest
+from telegram_auto_poster.utils import i18n
 from telegram_auto_poster.utils.ui import (
     CALLBACK_COMMENT,
     CALLBACK_PUSH,
     approval_keyboard,
     comment_enabled_from_message,
+    trashed_keyboard,
 )
+
+
+@pytest.fixture(autouse=True)
+def english_locale():
+    """Run UI tests with deterministic English locale and restore afterwards."""
+    token = i18n._translator.set(None)
+    i18n.set_locale("en")
+    try:
+        yield
+    finally:
+        i18n._translator.reset(token)
 
 
 def test_approval_keyboard_default_push():
@@ -14,6 +28,15 @@ def test_approval_keyboard_default_push():
     assert CALLBACK_PUSH in callbacks
     assert f"{CALLBACK_COMMENT}:1" in callbacks
     assert markup.inline_keyboard[-1][0].text == "comment ✔️"
+
+
+def test_approval_keyboard_localized_in_russian():
+    i18n.set_locale("ru")
+    markup = approval_keyboard(comment_enabled=False)
+    assert markup.inline_keyboard[0][0].text == "В пакет!"
+    assert markup.inline_keyboard[1][1].text == "Нет!"
+    assert markup.inline_keyboard[-1][0].text == "комментарий ✖️"
+    assert trashed_keyboard().inline_keyboard[0][0].text == "Восстановить"
 
 
 def test_approval_keyboard_can_disable_comment():

@@ -164,8 +164,16 @@ async def test_refresh_channel_analytics_cache_uses_existing_cache(analytics_red
 
 
 @pytest.mark.asyncio
-async def test_refresh_channel_analytics_cache_uses_snapshot_age(analytics_redis):
+async def test_refresh_channel_analytics_cache_uses_snapshot_age(
+    analytics_redis, mocker
+):
     client = DummyTelethonClient(_build_broadcast_stats())
+    t1 = datetime.datetime(2026, 3, 8, 12, 0, 0, tzinfo=datetime.UTC)
+    t2 = datetime.datetime(2026, 3, 8, 12, 0, 5, tzinfo=datetime.UTC)
+    mocker.patch(
+        "telegram_auto_poster.utils.channel_analytics.now_utc",
+        side_effect=[t1, t2, t2],
+    )
 
     await refresh_channel_analytics_cache(client, ["@mychannel"], force=True)
     await refresh_channel_analytics_cache(client, ["@mychannel"], max_age_seconds=0)
@@ -175,8 +183,14 @@ async def test_refresh_channel_analytics_cache_uses_snapshot_age(analytics_redis
 
 
 @pytest.mark.asyncio
-async def test_forced_refresh_appends_permanent_history(analytics_redis):
+async def test_forced_refresh_appends_permanent_history(analytics_redis, mocker):
     client = DummyTelethonClient(_build_broadcast_stats())
+    t1 = datetime.datetime(2026, 3, 8, 12, 0, 0, tzinfo=datetime.UTC)
+    t2 = datetime.datetime(2026, 3, 8, 12, 0, 5, tzinfo=datetime.UTC)
+    mocker.patch(
+        "telegram_auto_poster.utils.channel_analytics.now_utc",
+        side_effect=[t1, t2],
+    )
 
     await refresh_channel_analytics_cache(client, ["@mychannel"], force=True)
     await refresh_channel_analytics_cache(client, ["@mychannel"], force=True)
@@ -202,3 +216,51 @@ async def test_channel_analytics_refresh_request_round_trip(analytics_redis):
 
     assert await get_requested_channel_analytics_refresh() is None
     assert await get_completed_channel_analytics_refresh() == request_id
+
+
+@pytest.mark.asyncio
+async def test_all_channel_failures_do_not_overwrite_cache_or_history(analytics_redis):
+    good_client = DummyTelethonClient(_build_broadcast_stats())
+    healthy = await refresh_channel_analytics_cache(
+        good_client, ["@mychannel"], force=True
+    )
+    assert healthy is not None
+    assert await get_channel_analytics_history_count() == 1
+
+    class FailingClient:
+        async def get_entity(self, channel: str):
+            raise RuntimeError("Telegram outage")
+
+    result = await refresh_channel_analytics_cache(
+        FailingClient(), ["@mychannel"], force=True
+    )
+    assert result == healthy
+    assert await get_cached_channel_analytics() == healthy
+    assert await get_channel_analytics_history_count() == 1
+
+
+@pytest.mark.asyncio
+async def test_mark_refresh_completed_does_not_delete_newer_request(analytics_redis):
+    t1 = await request_channel_analytics_refresh()
+    # A newer refresh request T2 arrives before T1 finishes
+    t2 = f"{t1}-newer"
+    await analytics_redis.set(
+        "telegram_auto_poster:cache:telegram_channel_analytics_refresh_request", t2
+    )
+
+    await mark_channel_analytics_refresh_completed(t1)
+
+    assert await get_completed_channel_analytics_refresh() == t1
+    assert await get_requested_channel_analytics_refresh() == t2
+
+
+@pytest.mark.asyncio
+async def test_get_channel_analytics_history_guards_non_positive_limit_and_negative_offset(
+    analytics_redis,
+):
+    client = DummyTelethonClient(_build_broadcast_stats())
+    await refresh_channel_analytics_cache(client, ["@mychannel"], force=True)
+
+    assert await get_channel_analytics_history(limit=-1) == []
+    assert await get_channel_analytics_history(limit=0) == []
+    assert await get_channel_analytics_history(offset=-1, limit=5) == []

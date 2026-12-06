@@ -1,37 +1,40 @@
-import importlib
-
-import fakeredis
 import fakeredis.aioredis
 import pytest
-import valkey
+import pytest_asyncio
+from telegram_auto_poster import config as cfg
+from telegram_auto_poster.utils import db
+from telegram_auto_poster.utils import stats as stats_mod
 
 
-@pytest.fixture
-def stats_module(monkeypatch, mocker):
-    """Prepare test environment with fake Redis."""
+@pytest_asyncio.fixture
+async def stats_module(monkeypatch):
+    """Prepare isolated test environment with fake Redis and clean teardown."""
 
-    monkeypatch.setattr(
-        valkey, "Valkey", lambda *a, **k: fakeredis.FakeRedis(decode_responses=True)
-    )
-    monkeypatch.setattr(
-        valkey.asyncio,
-        "Valkey",
-        lambda *a, **k: fakeredis.aioredis.FakeRedis(decode_responses=True),
-    )
-    monkeypatch.setenv("VALKEY_HOST", "localhost")
-    monkeypatch.setenv("VALKEY_PORT", "6379")
-    monkeypatch.setenv("VALKEY_PASS", "redis")
+    orig_config_cache = cfg._CONFIG_CACHE
+    orig_sync_client = db._redis_client
+    orig_async_client = db._async_redis_client
+    orig_async_loop = db._async_redis_client_loop
+    orig_stats_instance = stats_mod.MediaStats._instance
+
+    fake_async = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setenv("REDIS_PREFIX", "telegram_auto_poster_test")
+    monkeypatch.setattr(stats_mod, "get_async_redis_client", lambda: fake_async)
 
-    import telegram_auto_poster.config as cfg
+    cfg.get_config(refresh=True)
+    stats_mod.MediaStats._instance = None
+    stats_mod.stats = stats_mod.MediaStats()
+    await stats_mod.stats.initialize()
 
-    importlib.reload(cfg)
-    import telegram_auto_poster.utils.stats as stats_module
-    import telegram_auto_poster.utils.storage as storage_module
-
-    importlib.reload(storage_module)
-    importlib.reload(stats_module)
-    return stats_module
+    try:
+        yield stats_mod
+    finally:
+        await fake_async.flushdb()
+        cfg._CONFIG_CACHE = orig_config_cache
+        db._redis_client = orig_sync_client
+        db._async_redis_client = orig_async_client
+        db._async_redis_client_loop = orig_async_loop
+        stats_mod.MediaStats._instance = orig_stats_instance
+        stats_mod.stats = orig_stats_instance or stats_mod.MediaStats()
 
 
 @pytest.mark.asyncio

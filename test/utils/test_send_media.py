@@ -1,10 +1,7 @@
-import asyncio
-import os
 from unittest.mock import call
 
 import pytest
 from telegram.error import TimedOut
-
 from telegram_auto_poster.utils.general import (
     TelegramMediaError,
     send_media_to_telegram,
@@ -94,6 +91,4 @@ async def test_send_media_missing_file_logs_and_raises(bot, tmp_path, mocker):
     with pytest.raises(FileNotFoundError):
         await send_media_to_telegram(bot, [123], str(missing))
 
-    record_error.assert_awaited_once_with(
-        "telegram", f"File {missing} does not exist"
-    )
+    record_error.assert_awaited_once_with("telegram", f"File {missing} does not exist")

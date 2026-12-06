@@ -1,27 +1,27 @@
 # Translations template for PROJECT.
-# Copyright (C) 2025 ORGANIZATION
+# Copyright (C) 2026 ORGANIZATION
 # This file is distributed under the same license as the PROJECT project.
-# FIRST AUTHOR <EMAIL@ADDRESS>, 2025.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
 #
 #, fuzzy
 msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2025-11-20 08:05+0100\n"
+"POT-Creation-Date: 2026-12-06 03:38+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Generated-By: Babel 2.17.0\n"
+"Generated-By: Babel 2.19.0\n"
 
-#: telegram_auto_poster/bot/commands.py:56
+#: telegram_auto_poster/bot/commands.py:88
 msgid "Привет! Присылай сюда свои мемы)"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:72
+#: telegram_auto_poster/bot/commands.py:104
 msgid ""
 "<b>Предложка для @ooodnakov_memes</b>\n"
 "\n"
@@ -35,7 +35,7 @@ msgid ""
 "3. Вы получите уведомление, когда ваш контент будет одобрен или отклонен"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:86
+#: telegram_auto_poster/bot/commands.py:118
 msgid ""
 "<b>Команды администратора:</b>\n"
 "• /stats - Просмотр статистики обработки медиа\n"
@@ -55,124 +55,122 @@ msgid ""
 "• No - Отправить медиа в корзину"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:116
+#: telegram_auto_poster/bot/commands.py:148
 #, python-brace-format
 msgid "This chat ID is: {chat_id}"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:132
+#: telegram_auto_poster/bot/commands.py:164
 msgid "No statistics available."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:137
+#: telegram_auto_poster/bot/commands.py:169
 msgid "Sorry, there was an error generating the statistics report."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:155
+#: telegram_auto_poster/bot/commands.py:187
 msgid "Daily statistics have been reset."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:160
+#: telegram_auto_poster/bot/commands.py:192
 msgid "Sorry, there was an error resetting the statistics."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:177
+#: telegram_auto_poster/bot/commands.py:209
 msgid "Stats saved!"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:181
+#: telegram_auto_poster/bot/commands.py:213
 msgid "Sorry, there was an error saving the statistics."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:291
+#: telegram_auto_poster/bot/commands.py:322
 msgid "No media paths found. Reply to a review message or include paths."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:302
+#: telegram_auto_poster/bot/commands.py:333
 #, python-brace-format
 msgid "Failed to move {path} to trash: {error}"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:337
+#: telegram_auto_poster/bot/commands.py:368
 #, python-brace-format
 msgid "Moved to trash until {time}"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:360
+#: telegram_auto_poster/bot/commands.py:391
 msgid "No trashed media paths found. Reply to a trash message or include paths."
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:372
+#: telegram_auto_poster/bot/commands.py:403
 #, python-brace-format
 msgid "Failed to restore {path}: {error}"
 msgstr ""
 
-#: telegram_auto_poster/bot/commands.py:376
+#: telegram_auto_poster/bot/commands.py:407
 msgid "Restored for review:"
 msgstr ""
 
-#: telegram_auto_poster/bot/handlers.py:146
+#: telegram_auto_poster/bot/handlers.py:153
 msgid "Этот пост уже есть в канале."
 msgstr ""
 
-#: telegram_auto_poster/bot/handlers.py:172
+#: telegram_auto_poster/bot/handlers.py:179
 msgid ""
 "Спасибо за вашу предложку! Мы рассмотрим её и сообщим вам, если она будет"
 " одобрена."
 msgstr ""
 
-#: telegram_auto_poster/bot/handlers.py:176
+#: telegram_auto_poster/bot/handlers.py:183
 msgid ""
 "Спасибо за ваше видео! Мы его рассмотрим и сообщим, если оно будет "
 "одобрено."
 msgstr ""
 
-#: telegram_auto_poster/bot/handlers.py:186
+#: telegram_auto_poster/bot/handlers.py:193
 msgid "Произошла ошибка при обработке вашего фото. Пожалуйста, попробуйте позже."
 msgstr ""
 
-#: telegram_auto_poster/bot/handlers.py:190
+#: telegram_auto_poster/bot/handlers.py:197
 msgid "Произошла ошибка при обработке вашего видео. Пожалуйста, попробуйте позже."
 msgstr ""
 
-#: telegram_auto_poster/bot/handlers.py:644
-msgid ""
-"Произошла ошибка при обработке вашего сообщения. Пожалуйста, попробуйте "
-"позже."
-msgstr ""
-
-#: telegram_auto_poster/utils/ui.py:28
+#: telegram_auto_poster/utils/ui.py:49
 #: telegram_auto_poster/web/templates/_post_grid.html:22
 msgid "Send to batch!"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:29
+#: telegram_auto_poster/utils/ui.py:50
 #: telegram_auto_poster/web/templates/_batch_grid.html:31
 #: telegram_auto_poster/web/templates/_post_grid.html:30
 msgid "Schedule"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:38
+#: telegram_auto_poster/utils/ui.py:59
 #, python-brace-format
 msgid "Push to {channel}"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:46
+#: telegram_auto_poster/utils/ui.py:67
 msgid "Push to all"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:48 telegram_auto_poster/utils/ui.py:55
+#: telegram_auto_poster/utils/ui.py:69 telegram_auto_poster/utils/ui.py:76
 #: telegram_auto_poster/web/templates/_post_grid.html:50
 msgid "No!"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:54
+#: telegram_auto_poster/utils/ui.py:75
 #: telegram_auto_poster/web/templates/_batch_grid.html:23
 #: telegram_auto_poster/web/templates/_post_grid.html:38
 msgid "Push!"
 msgstr ""
 
-#: telegram_auto_poster/utils/ui.py:65
+#: telegram_auto_poster/utils/ui.py:83
+msgid "comment"
+msgstr ""
+
+#: telegram_auto_poster/utils/ui.py:95
 #: telegram_auto_poster/web/templates/_trash_grid.html:26
 msgid "Restore"
 msgstr ""
@@ -301,78 +299,78 @@ msgstr ""
 msgid "Telegram Autoposter Admin"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:17
+#: telegram_auto_poster/web/templates/base.html:44
 msgid "Telegram Autoposter"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:25
+#: telegram_auto_poster/web/templates/base.html:52
 msgid "Home"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:28
+#: telegram_auto_poster/web/templates/base.html:55
 msgid "Queue"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:31
+#: telegram_auto_poster/web/templates/base.html:58
 #: telegram_auto_poster/web/templates/batch.html:5
 msgid "Batch"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:34
+#: telegram_auto_poster/web/templates/base.html:61
 msgid "Suggestions"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:37
+#: telegram_auto_poster/web/templates/base.html:64
 #: telegram_auto_poster/web/templates/index.html:41
 #: telegram_auto_poster/web/templates/posts.html:4
 msgid "Channel Posts"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:40
+#: telegram_auto_poster/web/templates/base.html:67
 #: telegram_auto_poster/web/templates/index.html:50
 #: telegram_auto_poster/web/templates/trash.html:4
 msgid "Trash"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:43
+#: telegram_auto_poster/web/templates/base.html:70
 msgid "Stats"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:46
+#: telegram_auto_poster/web/templates/base.html:73
 #: telegram_auto_poster/web/templates/leaderboard.html:32
 msgid "Leaderboard"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:49
+#: telegram_auto_poster/web/templates/base.html:76
 msgid "Events"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:54
+#: telegram_auto_poster/web/templates/base.html:81
 msgid "Language:"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:58
+#: telegram_auto_poster/web/templates/base.html:85
 msgid "Change language"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:62
+#: telegram_auto_poster/web/templates/base.html:89
 msgid "Logout"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:64
+#: telegram_auto_poster/web/templates/base.html:91
 #: telegram_auto_poster/web/templates/login.html:4
 msgid "Login"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:91
+#: telegram_auto_poster/web/templates/base.html:121
 msgid "Working..."
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:107
+#: telegram_auto_poster/web/templates/base.html:137
 msgid "Done"
 msgstr ""
 
-#: telegram_auto_poster/web/templates/base.html:124
+#: telegram_auto_poster/web/templates/base.html:154
 msgid "Error"
 msgstr ""
 
@@ -748,5 +746,11 @@ msgstr ""
 
 #: telegram_auto_poster/web/templates/suggestions.html:18
 msgid "No suggestions pending."
+msgstr ""
+
+#: telegram_auto_poster/bot/handlers.py:50
+msgid ""
+"Произошла ошибка при обработке вашего сообщения. Пожалуйста, попробуйте "
+"позже."
 msgstr ""
 

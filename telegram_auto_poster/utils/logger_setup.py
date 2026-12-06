@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from typing import TYPE_CHECKING, Any, Mapping
 
@@ -25,24 +26,38 @@ class PropagateHandler(logging.Handler):
         logging.getLogger(record.name).handle(record)
 
 
+def _normalize_relative_path(raw_path: str) -> str:
+    """Return a clean relative path without slicing off drive letters."""
+    if not raw_path:
+        return ""
+    try:
+        return os.path.relpath(raw_path)
+    except ValueError:
+        return raw_path
+
+
 def custom_format(record: Mapping[str, Any]) -> str:
-    """Return formatted log message for loguru.
+    """Return formatted log message template for loguru.
 
     Args:
         record: Loguru record dictionary.
 
     Returns:
-        str: Formatted log line with relative path and metadata.
+        str: Formatted log template with relative path, metadata, and exception.
 
     """
-    # Make path relative
-    path = str(getattr(record.get("file"), "path", ""))[1:]
+    raw_path = str(getattr(record.get("file"), "path", "") or "")
+    extra = record.get("extra")
+    if isinstance(extra, dict):
+        extra["rel_path"] = _normalize_relative_path(raw_path)
+        path_placeholder = "{extra[rel_path]}"
+    else:
+        path_placeholder = "{file.path}"
     return (
         "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
         "<level>{level: <8}</level> | "
-        "<cyan>"
-        f"{path}"
-        "</cyan>:<cyan>{line}</cyan> <cyan>{function}</cyan> - <level>{message}</level>\n"
+        f"<cyan>{path_placeholder}</cyan>:<cyan>{{line}}</cyan> "
+        "<cyan>{function}</cyan> - <level>{message}</level>\n{exception}"
     )
 
 

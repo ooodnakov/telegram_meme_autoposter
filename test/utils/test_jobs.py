@@ -1,21 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import datetime
 
+import fakeredis.aioredis
 import pytest
-
 from telegram_auto_poster.config import BUCKET_MAIN
 from telegram_auto_poster.utils.jobs import (
+    JobDefinition,
+    JobManager,
     _run_clear_event_history,
-    _run_refresh_channel_analytics,
-    _run_rebuild_dedup_hashes,
     _run_purge_expired_trash,
-    _run_reconcile_scheduled_queue,
+    _run_rebuild_dedup_hashes,
     _run_reconcile_batch_count,
+    _run_reconcile_scheduled_queue,
+    _run_refresh_channel_analytics,
+    _run_refresh_search_text,
     _run_reset_daily_stats,
     _run_reset_leaderboard,
     _run_sync_trash_registry,
-    _run_refresh_search_text,
 )
 
 
@@ -66,7 +69,8 @@ async def test_refresh_search_text_job_rebuilds_cached_metadata(mocker) -> None:
 
     await _run_refresh_search_text(context)
 
-    refresh.assert_awaited_once_with("processed_1.jpg")
+    refresh.assert_awaited_once_with("photos/processed_1.jpg")
+    assert context.pause_checks == 2
     assert context.stats["objects_total"] == 2
     assert context.stats["objects_indexed"] == 1
     assert context.stats["objects_changed"] == 1
@@ -182,7 +186,9 @@ async def test_reconcile_batch_count_job_resets_counter_to_storage_size(
     context = _FakeJobContext()
     redis = mocker.AsyncMock()
     redis.get.return_value = "5"
-    mocker.patch("telegram_auto_poster.utils.jobs.get_async_redis_client", return_value=redis)
+    mocker.patch(
+        "telegram_auto_poster.utils.jobs.get_async_redis_client", return_value=redis
+    )
     mocker.patch(
         "telegram_auto_poster.utils.jobs.storage.list_files",
         new=mocker.AsyncMock(
@@ -210,7 +216,13 @@ async def test_rebuild_dedup_hashes_job_uses_metadata_then_computes_fallback(
     mocker.patch(
         "telegram_auto_poster.utils.jobs.storage.list_files",
         new=mocker.AsyncMock(
-            return_value=["photos/one.jpg", "videos/two.mp4", "downloads/file.txt"]
+            return_value=[
+                "scheduled/one.jpg",
+                "videos/batch_two.mp4",
+                "trash/photos/rejected.jpg",
+                "photos/processed_pending.jpg",
+                "downloads/file.txt",
+            ]
         ),
     )
     mocker.patch(
@@ -219,7 +231,7 @@ async def test_rebuild_dedup_hashes_job_uses_metadata_then_computes_fallback(
     )
     mocker.patch(
         "telegram_auto_poster.utils.jobs.download_from_minio",
-        new=mocker.AsyncMock(return_value=("/tmp/two.mp4", "video/mp4")),
+        new=mocker.AsyncMock(return_value=("/tmp/batch_two.mp4", "video/mp4")),
     )
     mocker.patch(
         "telegram_auto_poster.utils.jobs.calculate_video_hash",
@@ -237,16 +249,17 @@ async def test_rebuild_dedup_hashes_job_uses_metadata_then_computes_fallback(
 
     await _run_rebuild_dedup_hashes(context)
 
-    assert context.stats["objects_total"] == 3
+    assert context.stats["objects_total"] == 5
     assert context.stats["media_objects"] == 2
+    assert context.stats["objects_skipped"] == 3
     assert context.stats["items_checked"] == 2
     assert context.stats["hashes_from_metadata"] == 1
     assert context.stats["hashes_computed"] == 1
     assert context.stats["hashes_added"] == 2
     add_hash.assert_any_call("meta-hash")
     add_hash.assert_any_call("computed-hash")
-    update_meta.assert_awaited_once_with("two.mp4", hash="computed-hash")
-    cleanup.assert_called_once_with("/tmp/two.mp4")
+    update_meta.assert_awaited_once_with("videos/batch_two.mp4", hash="computed-hash")
+    cleanup.assert_called_once_with("/tmp/batch_two.mp4")
 
 
 @pytest.mark.asyncio
@@ -271,7 +284,9 @@ async def test_refresh_channel_analytics_job_waits_for_acknowledgement(mocker) -
             }
         ),
     )
-    sleep = mocker.patch("telegram_auto_poster.utils.jobs.asyncio.sleep", new=mocker.AsyncMock())
+    sleep = mocker.patch(
+        "telegram_auto_poster.utils.jobs.asyncio.sleep", new=mocker.AsyncMock()
+    )
 
     await _run_refresh_channel_analytics(context)
 
@@ -336,3 +351,138 @@ async def test_clear_event_history_job_clears_history(mocker) -> None:
     assert context.stats["reset_performed"] == 1
     assert context.status_detail == "Event history cleared"
     clear.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_sync_trash_registry_registers_already_expired_items(mocker) -> None:
+    context = _FakeJobContext()
+    past = datetime.datetime(2026, 3, 8, tzinfo=datetime.timezone.utc)
+    now = datetime.datetime(2026, 3, 9, tzinfo=datetime.timezone.utc)
+    mocker.patch(
+        "telegram_auto_poster.utils.jobs.storage.list_files",
+        new=mocker.AsyncMock(side_effect=[["trash/photos/old.jpg"], []]),
+    )
+    mocker.patch(
+        "telegram_auto_poster.utils.jobs.storage.get_submission_metadata",
+        new=mocker.AsyncMock(return_value={"trash_expires_at": past.isoformat()}),
+    )
+    add = mocker.patch(
+        "telegram_auto_poster.utils.jobs.add_trashed_post", new=mocker.AsyncMock()
+    )
+    mocker.patch("telegram_auto_poster.utils.jobs.now_utc", return_value=now)
+
+    await _run_sync_trash_registry(context)
+
+    assert context.stats["already_expired"] == 1
+    assert context.stats["registry_synced"] == 1
+    add.assert_awaited_once_with("trash/photos/old.jpg", int(past.timestamp()))
+
+
+@pytest.mark.asyncio
+async def test_reconcile_scheduled_queue_keeps_items_on_storage_outage(mocker) -> None:
+    context = _FakeJobContext()
+    mocker.patch(
+        "telegram_auto_poster.utils.jobs.get_scheduled_posts",
+        return_value=[("scheduled/keep.jpg", 2_000_000_000)],
+    )
+    mocker.patch(
+        "telegram_auto_poster.utils.jobs.storage.file_exists",
+        new=mocker.AsyncMock(side_effect=RuntimeError("MinIO outage")),
+    )
+    remove = mocker.patch("telegram_auto_poster.utils.jobs.remove_scheduled_post")
+
+    await _run_reconcile_scheduled_queue(context)
+
+    assert context.stats["failed"] == 1
+    assert context.stats["removed_stale"] == 0
+    remove.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_job_manager_concurrency_pause_and_cancellation(mocker) -> None:
+    fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    mocker.patch(
+        "telegram_auto_poster.utils.jobs.get_async_redis_client",
+        return_value=fake_redis,
+    )
+    manager = JobManager()
+    started = asyncio.Event()
+    gate = asyncio.Event()
+    executions = 0
+
+    async def runner(ctx):
+        nonlocal executions
+        executions += 1
+        started.set()
+        await ctx.increment("steps")
+        await ctx.set_status_detail("Working")
+        await gate.wait()
+        await ctx.wait_if_paused()
+
+    manager.register(
+        JobDefinition(
+            name="demo",
+            title="Demo",
+            description="Demo job",
+            runner=runner,
+        )
+    )
+
+    state = await manager.run_job("demo")
+    assert state["status"] == "running"
+
+    # Concurrent run_job while running must be rejected immediately
+    with pytest.raises(RuntimeError, match="already running"):
+        await manager.run_job("demo")
+
+    await started.wait()
+    paused = await manager.pause_job("demo")
+    assert paused["status"] == "paused"
+    assert paused["pause_requested"] is True
+
+    # Updating stats/detail while paused must NOT clobber pause_requested/status
+    await manager._update_state("demo", status_detail="Partial update")
+    state_after_partial = await manager._read_state("demo")
+    assert state_after_partial["status"] == "paused"
+    assert state_after_partial["pause_requested"] is True
+
+    # Re-running a paused job must be rejected (no duplicate run)
+    with pytest.raises(RuntimeError, match="already paused"):
+        await manager.run_job("demo")
+
+    # Cancelling the task must finalize state as failed and clean up _tasks/lock
+    task = manager._tasks["demo"]
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert executions == 1
+    assert "demo" not in manager._tasks
+    final_state = await manager.get_job("demo")
+    assert final_state["status"] == "failed"
+    assert final_state["last_error"] == "Job was cancelled"
+    assert final_state["can_run"] is True
+    await fake_redis.flushdb()
+
+
+@pytest.mark.asyncio
+async def test_job_manager_release_lock_only_deletes_matching_token(mocker) -> None:
+    from telegram_auto_poster.utils.jobs import _job_lock_key
+
+    fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    mocker.patch(
+        "telegram_auto_poster.utils.jobs.get_async_redis_client",
+        return_value=fake_redis,
+    )
+    manager = JobManager()
+    lock_key = _job_lock_key("demo")
+
+    # Different worker holds the lease -> must NOT be deleted
+    await fake_redis.set(lock_key, "other-worker-token")
+    await manager._release_lock("demo", "stale-token")
+    assert await fake_redis.get(lock_key) == "other-worker-token"
+
+    # Matching token -> deleted atomically
+    await manager._release_lock("demo", "other-worker-token")
+    assert await fake_redis.get(lock_key) is None
+    await fake_redis.flushdb()

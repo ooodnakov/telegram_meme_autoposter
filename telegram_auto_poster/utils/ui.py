@@ -80,7 +80,7 @@ def approval_keyboard(
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"comment {'✔️' if comment_enabled else '✖️'}",
+                    f"{_('comment')} {'✔️' if comment_enabled else '✖️'}",
                     callback_data=f"{CALLBACK_COMMENT}:{int(comment_enabled)}",
                 )
             ]

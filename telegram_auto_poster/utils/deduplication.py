@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import weakref
 
 import imagehash
 from loguru import logger
@@ -10,6 +11,9 @@ from PIL import Image
 from telegram_auto_poster.utils.db import ValkeyClient, _redis_key, get_redis_client
 
 LEGACY_DEDUPLICATION_SET_KEY = "telegram_auto_poster:media_hashes"
+_migrated_clients: weakref.WeakKeyDictionary[object, set[str]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 def deduplication_set_key() -> str:
@@ -18,16 +22,30 @@ def deduplication_set_key() -> str:
 
 
 def _migrate_legacy_deduplication_key(redis_client: ValkeyClient) -> None:
-    """Rename the historical deduplication key to the configured key."""
+    """Atomically migrate the historical deduplication key once per client/prefix."""
     new_key = deduplication_set_key()
     old_key = LEGACY_DEDUPLICATION_SET_KEY
     if old_key == new_key:
         return
 
+    migrated_for_client: set[str] | None = None
     try:
-        if redis_client.exists(old_key) and not redis_client.exists(new_key):
-            redis_client.rename(old_key, new_key)
-            logger.info(f"Migrated deduplication key from '{old_key}' to '{new_key}'")
+        migrated_for_client = _migrated_clients.get(redis_client)
+        if migrated_for_client is not None and new_key in migrated_for_client:
+            return
+    except TypeError:
+        migrated_for_client = None
+
+    try:
+        if redis_client.exists(old_key):
+            if redis_client.renamenx(old_key, new_key):
+                logger.info(
+                    f"Migrated deduplication key from '{old_key}' to '{new_key}'"
+                )
+        try:
+            _migrated_clients.setdefault(redis_client, set()).add(new_key)
+        except TypeError:
+            pass
     except Exception as e:
         logger.warning(f"Could not migrate legacy deduplication key: {e}")
 
@@ -44,7 +62,8 @@ def calculate_image_hash(file_path: str) -> str | None:
 
     """
     try:
-        hash_value = imagehash.phash(Image.open(file_path))
+        with Image.open(file_path) as image:
+            hash_value = imagehash.phash(image)
         return str(hash_value)
     except Exception as e:
         logger.error(f"Could not calculate hash for image {file_path}: {e}")

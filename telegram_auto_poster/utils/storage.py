@@ -2,17 +2,17 @@
 
 import asyncio
 import os
-import tempfile
 import time
 from datetime import timedelta
 from inspect import iscoroutinefunction
-from typing import Mapping
+from typing import Any, Mapping
 from unittest.mock import MagicMock
 from urllib.parse import urlparse
 
 import telegram_auto_poster.utils.stats as stats_module
 from loguru import logger
 from miniopy_async import Minio
+from miniopy_async.commonconfig import CopySource
 from miniopy_async.error import MinioException, S3Error
 from telegram_auto_poster.config import (
     BUCKET_MAIN,
@@ -25,6 +25,20 @@ from telegram_auto_poster.config import (
 )
 from telegram_auto_poster.utils.db import _redis_key, get_async_redis_client
 from telegram_auto_poster.utils.timezone import now_utc
+
+_NOT_FOUND_S3_CODES = frozenset({"NoSuchKey", "NoSuchObject", "NoSuchBucket"})
+_PHOTO_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+_VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".mkv", ".webm")
+
+
+def _object_cache_key(bucket: str) -> str:
+    """Return the Valkey sorted-set key for cached object names in ``bucket``."""
+    return _redis_key("objects", bucket)
+
+
+def _object_cache_populated_key(bucket: str) -> str:
+    """Return the Valkey sentinel key marking ``bucket`` cache as fully synced."""
+    return _redis_key("objects_populated", bucket)
 
 
 def _minio_connection_params() -> tuple[str, bool, str, str, str]:
@@ -56,11 +70,80 @@ def _to_int(value: str | None) -> int | None:
 
 
 def _metadata_candidates(object_name: str) -> list[str]:
-    """Return likely metadata keys for a stored object name."""
+    """Return ordered metadata lookup keys for ``object_name`` across known prefixes."""
 
-    candidates = [object_name]
-    if "/" not in object_name:
-        candidates.extend(
+    raw_candidates: list[str] = [object_name]
+    trash_photos = f"{TRASH_PATH}/{PHOTOS_PATH}/"
+    trash_videos = f"{TRASH_PATH}/{VIDEOS_PATH}/"
+    scheduled_prefix = f"{SCHEDULED_PATH}/"
+    photos_prefix = f"{PHOTOS_PATH}/"
+    videos_prefix = f"{VIDEOS_PATH}/"
+    downloads_prefix = f"{DOWNLOADS_PATH}/"
+
+    if object_name.startswith(trash_photos):
+        base = object_name[len(trash_photos) :]
+        raw_candidates.extend(
+            [
+                f"{PHOTOS_PATH}/{base}",
+                f"{SCHEDULED_PATH}/{base}",
+                f"{DOWNLOADS_PATH}/{base}",
+                base,
+            ]
+        )
+    elif object_name.startswith(trash_videos):
+        base = object_name[len(trash_videos) :]
+        raw_candidates.extend(
+            [
+                f"{VIDEOS_PATH}/{base}",
+                f"{SCHEDULED_PATH}/{base}",
+                f"{DOWNLOADS_PATH}/{base}",
+                base,
+            ]
+        )
+    elif object_name.startswith(scheduled_prefix):
+        base = object_name[len(scheduled_prefix) :]
+        raw_candidates.extend(
+            [
+                f"{PHOTOS_PATH}/{base}",
+                f"{VIDEOS_PATH}/{base}",
+                f"{DOWNLOADS_PATH}/{base}",
+                f"{TRASH_PATH}/{PHOTOS_PATH}/{base}",
+                f"{TRASH_PATH}/{VIDEOS_PATH}/{base}",
+                base,
+            ]
+        )
+    elif object_name.startswith(photos_prefix):
+        base = object_name[len(photos_prefix) :]
+        raw_candidates.extend(
+            [
+                f"{SCHEDULED_PATH}/{base}",
+                f"{DOWNLOADS_PATH}/{base}",
+                f"{TRASH_PATH}/{PHOTOS_PATH}/{base}",
+                base,
+            ]
+        )
+    elif object_name.startswith(videos_prefix):
+        base = object_name[len(videos_prefix) :]
+        raw_candidates.extend(
+            [
+                f"{SCHEDULED_PATH}/{base}",
+                f"{DOWNLOADS_PATH}/{base}",
+                f"{TRASH_PATH}/{VIDEOS_PATH}/{base}",
+                base,
+            ]
+        )
+    elif object_name.startswith(downloads_prefix):
+        base = object_name[len(downloads_prefix) :]
+        raw_candidates.extend(
+            [
+                f"{PHOTOS_PATH}/{base}",
+                f"{VIDEOS_PATH}/{base}",
+                f"{SCHEDULED_PATH}/{base}",
+                base,
+            ]
+        )
+    elif "/" not in object_name:
+        raw_candidates.extend(
             [
                 f"{PHOTOS_PATH}/{object_name}",
                 f"{VIDEOS_PATH}/{object_name}",
@@ -70,7 +153,46 @@ def _metadata_candidates(object_name: str) -> list[str]:
                 f"{TRASH_PATH}/{VIDEOS_PATH}/{object_name}",
             ]
         )
+
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for candidate in raw_candidates:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            candidates.append(candidate)
     return candidates
+
+
+def _deserialize_submission_metadata(data: Mapping[str, str]) -> dict[str, object]:
+    """Convert a Valkey hash dictionary into typed submission metadata."""
+    return {
+        "user_id": _to_int(data.get("user_id")),
+        "chat_id": _to_int(data.get("chat_id")),
+        "media_type": data.get("media_type"),
+        "timestamp": data.get("timestamp"),
+        "notified": data.get("notified") in {"True", "1"},
+        "message_id": _to_int(data.get("message_id")),
+        "hash": data.get("hash"),
+        "review_chat_id": _to_int(data.get("review_chat_id")),
+        "review_message_id": _to_int(data.get("review_message_id")),
+        "group_id": data.get("group_id"),
+        "caption": data.get("caption"),
+        "source": data.get("source"),
+        "ocr_text": data.get("ocr_text"),
+        "ocr_status": data.get("ocr_status"),
+        "ocr_error": data.get("ocr_error"),
+        "ocr_checked_at": data.get("ocr_checked_at"),
+        "ocr_duration_seconds": (
+            float(data["ocr_duration_seconds"])
+            if data.get("ocr_duration_seconds")
+            else None
+        ),
+        "ocr_languages": data.get("ocr_languages"),
+        "search_text": data.get("search_text"),
+        "search_text_updated_at": data.get("search_text_updated_at"),
+        "trashed_at": data.get("trashed_at"),
+        "trash_expires_at": data.get("trash_expires_at"),
+    }
 
 
 def _normalize_search_text_part(value: object) -> str:
@@ -296,6 +418,10 @@ class MinioStorage:
     ) -> dict[str, object] | None:
         """Return metadata for a stored object if available.
 
+        Reads Valkey first so updates written by other processes are always
+        observed, falling back to the local in-memory cache only when Valkey
+        is unreachable.
+
         Args:
             object_name: Name of the object stored in MinIO.
 
@@ -305,69 +431,57 @@ class MinioStorage:
         """
         candidates = _metadata_candidates(object_name)
 
-        # Check in-memory metadata first
-        for name in candidates:
-            meta = self.submission_metadata.get(name)
-            if meta:
-                return meta
-
-        # Try Redis (Valkey) next
         try:
             r = get_async_redis_client()
             for name in candidates:
                 data = await r.hgetall(_redis_key("submissions", name))
                 if data:
-                    meta = {
-                        "user_id": _to_int(data.get("user_id")),
-                        "chat_id": _to_int(data.get("chat_id")),
-                        "media_type": data.get("media_type"),
-                        "timestamp": data.get("timestamp"),
-                        "notified": data.get("notified") in {"True", "1"},
-                        "message_id": _to_int(data.get("message_id")),
-                        "hash": data.get("hash"),
-                        "review_chat_id": _to_int(data.get("review_chat_id")),
-                        "review_message_id": _to_int(data.get("review_message_id")),
-                        "group_id": data.get("group_id"),
-                        "caption": data.get("caption"),
-                        "source": data.get("source"),
-                        "ocr_text": data.get("ocr_text"),
-                        "ocr_status": data.get("ocr_status"),
-                        "ocr_error": data.get("ocr_error"),
-                        "ocr_checked_at": data.get("ocr_checked_at"),
-                        "ocr_duration_seconds": (
-                            float(data["ocr_duration_seconds"])
-                            if data.get("ocr_duration_seconds")
-                            else None
-                        ),
-                        "ocr_languages": data.get("ocr_languages"),
-                        "search_text": data.get("search_text"),
-                        "search_text_updated_at": data.get("search_text_updated_at"),
-                        "trashed_at": data.get("trashed_at"),
-                        "trash_expires_at": data.get("trash_expires_at"),
-                    }
+                    meta = _deserialize_submission_metadata(data)
                     self.submission_metadata[name] = meta
                     return meta
+            for name in candidates:
+                self.submission_metadata.pop(name, None)
+            return None
         except Exception as e:
             logger.error(f"Failed to get submission metadata from Redis: {e}")
+
+        for name in candidates:
+            meta = self.submission_metadata.get(name)
+            if meta:
+                return meta
         return None
 
     async def resolve_submission_metadata_key(self, object_name: str) -> str:
         """Return the best metadata key for ``object_name``."""
 
         candidates = _metadata_candidates(object_name)
-        for name in candidates:
-            if name in self.submission_metadata:
-                return name
-
         try:
             r = get_async_redis_client()
             for name in candidates:
                 if await r.hgetall(_redis_key("submissions", name)):
                     return name
+            return object_name
         except Exception as e:
             logger.error(f"Failed to resolve submission metadata key: {e}")
 
+        for name in candidates:
+            if name in self.submission_metadata:
+                return name
         return object_name
+
+    async def delete_submission_metadata(self, object_name: str) -> None:
+        """Evict submission metadata for ``object_name`` from memory and Valkey."""
+
+        storage_key = await self.resolve_submission_metadata_key(object_name)
+        keys_to_remove = {object_name, storage_key}
+        for key in keys_to_remove:
+            self.submission_metadata.pop(key, None)
+        try:
+            r = get_async_redis_client()
+            for key in keys_to_remove:
+                await r.delete(_redis_key("submissions", key))
+        except Exception as e:
+            logger.error(f"Failed to delete submission metadata from Redis: {e}")
 
     async def update_submission_metadata(
         self, object_name: str, **fields: object | None
@@ -443,14 +557,15 @@ class MinioStorage:
             otherwise.
 
         """
-        meta = await self.get_submission_metadata(object_name)
+        storage_key = await self.resolve_submission_metadata_key(object_name)
+        meta = await self.get_submission_metadata(storage_key)
         if not meta:
             return False
         meta["notified"] = True
-        self.submission_metadata[object_name] = meta
+        self.submission_metadata[storage_key] = meta
         try:
             r = get_async_redis_client()
-            await r.hset(_redis_key("submissions", object_name), "notified", "1")
+            await r.hset(_redis_key("submissions", storage_key), "notified", "1")
         except Exception as e:
             logger.error(f"Failed to mark notified in Redis: {e}")
         return True
@@ -459,13 +574,15 @@ class MinioStorage:
         self, object_name: str, chat_id: int, message_id: int
     ) -> None:
         """Store Telegram review message identifiers for later editing."""
-        meta: dict[str, object] = self.submission_metadata.setdefault(object_name, {})
+        storage_key = await self.resolve_submission_metadata_key(object_name)
+        meta = await self.get_submission_metadata(storage_key) or {}
         meta["review_chat_id"] = chat_id
         meta["review_message_id"] = message_id
+        self.submission_metadata[storage_key] = meta
         try:
             r = get_async_redis_client()
             await r.hset(
-                _redis_key("submissions", object_name),
+                _redis_key("submissions", storage_key),
                 mapping={
                     "review_chat_id": str(chat_id),
                     "review_message_id": str(message_id),
@@ -473,7 +590,7 @@ class MinioStorage:
             )
         except Exception as e:
             logger.error(f"Failed to store review message in Redis: {e}")
-        logger.debug(f"Stored review message for {object_name}: {chat_id}/{message_id}")
+        logger.debug(f"Stored review message for {storage_key}: {chat_id}/{message_id}")
 
     async def get_review_message(self, object_name: str) -> tuple[int, int] | None:
         """Return stored review message identifiers if available."""
@@ -529,23 +646,16 @@ class MinioStorage:
             # Determine bucket based on file extension if not provided
             if bucket is None:
                 bucket = BUCKET_MAIN
-            media_type = None
-            if file_path.endswith((".jpg", ".jpeg", ".png")):
+            lower_path = file_path.lower()
+            if lower_path.endswith(_PHOTO_EXTENSIONS):
                 object_prefix = PHOTOS_PATH
                 media_type = "photo"
-            elif file_path.endswith((".mp4", ".avi", ".mov")):
+            elif lower_path.endswith(_VIDEO_EXTENSIONS):
                 object_prefix = VIDEOS_PATH
                 media_type = "video"
             else:
                 object_prefix = DOWNLOADS_PATH
                 media_type = "document"
-
-            if media_type:
-                media_type = {
-                    PHOTOS_PATH: "photo",
-                    VIDEOS_PATH: "video",
-                    DOWNLOADS_PATH: "document",
-                }[object_prefix]
 
             # Use filename as object_name if not provided
             if object_name is None:
@@ -560,18 +670,11 @@ class MinioStorage:
                 file_path=file_path,
             )
             logger.debug(f"Uploaded {file_path} to {bucket}/{object_name}")
-            try:
-                r = get_async_redis_client()
-                # Keep a complete lexicographically sorted cache of object names.
-                await r.zadd(_redis_key("objects", bucket), {object_name: 0})
-            except Exception as e:  # pragma: no cover - cache is best effort
-                logger.error(
-                    f"Failed to cache object list entry for {bucket}/{object_name}: {e}"
-                )
+            await self._cache_add_object_if_populated(bucket, object_name)
             # Store submission metadata in-memory as well
             if any(
                 x is not None
-                for x in (user_id, chat_id, group_id, media_hash, message_id)
+                for x in (user_id, chat_id, group_id, media_hash, message_id, source)
             ):
                 await self.store_submission_metadata(
                     object_name,
@@ -598,37 +701,115 @@ class MinioStorage:
             )
             return False
 
+    async def _is_object_cache_populated(self, r: Any, bucket: str) -> bool:
+        """Return whether the bucket-wide object-list cache is populated."""
+        return bool(await r.exists(_object_cache_populated_key(bucket)))
+
+    async def _cache_add_object_if_populated(
+        self, bucket: str, object_name: str
+    ) -> None:
+        """Insert ``object_name`` into the object cache only when already synced."""
+        try:
+            r = get_async_redis_client()
+            if await self._is_object_cache_populated(r, bucket):
+                await r.zadd(_object_cache_key(bucket), {object_name: 0})
+        except Exception as e:  # pragma: no cover - cache is best effort
+            logger.error(
+                f"Failed to cache object list entry for {bucket}/{object_name}: {e}"
+            )
+
+    async def copy_file(
+        self,
+        source_name: str,
+        dest_name: str,
+        bucket_name: str = BUCKET_MAIN,
+    ) -> bool:
+        """Copy an object within ``bucket_name`` and update the object cache if populated."""
+        if not source_name or not dest_name:
+            raise ValueError("source_name and dest_name must be non-empty")
+        if source_name == dest_name:
+            raise ValueError("source_name and dest_name must be different")
+
+        try:
+            source = CopySource(bucket_name, source_name)
+            await self.client.copy_object(bucket_name, dest_name, source)
+            logger.debug(
+                f"Copied {bucket_name}/{source_name} to {bucket_name}/{dest_name}"
+            )
+            await self._cache_add_object_if_populated(bucket_name, dest_name)
+            return True
+        except MinioException as e:
+            logger.error(
+                f"MinIO error copying {bucket_name}/{source_name} to {dest_name}: {e}"
+            )
+            await _stats_record_error(
+                "storage",
+                f"Failed to copy {bucket_name}/{source_name} to {dest_name}: {e}",
+            )
+            return False
+        except Exception as e:
+            logger.error(
+                f"Error copying {bucket_name}/{source_name} to {dest_name}: {e}"
+            )
+            await _stats_record_error(
+                "storage",
+                f"Unexpected error copying {bucket_name}/{source_name} to {dest_name}: {e}",
+            )
+            return False
+
+    async def move_file(
+        self,
+        source_name: str,
+        dest_name: str,
+        bucket_name: str = BUCKET_MAIN,
+    ) -> bool:
+        """Move an object within ``bucket_name`` while preserving submission metadata."""
+        if not source_name or not dest_name:
+            raise ValueError("source_name and dest_name must be non-empty")
+        if source_name == dest_name:
+            raise ValueError("source_name and dest_name must be different")
+
+        if not await self.copy_file(source_name, dest_name, bucket_name=bucket_name):
+            return False
+
+        deleted = await self.delete_file(
+            source_name, bucket_name, cleanup_metadata=False
+        )
+        if not deleted:
+            logger.error(
+                f"Failed to delete source {bucket_name}/{source_name} after copy to {dest_name}; rolling back destination"
+            )
+            await self.delete_file(dest_name, bucket_name, cleanup_metadata=False)
+            return False
+
+        return True
+
     async def download_file(
         self, object_name: str, bucket: str, file_path: str | None = None
     ) -> bool:
-        """Download an object from MinIO and measure the duration.
+        """Download an object from MinIO to ``file_path`` and measure the duration.
 
         Args:
             object_name: Name of the object in MinIO.
             bucket: Bucket name.
-            file_path: Local path to save file (defaults to a temporary file).
+            file_path: Destination local path (required).
 
         Returns:
             bool: ``True`` if download was successful, ``False`` otherwise.
 
+        Raises:
+            ValueError: If ``file_path`` is not provided.
+
         """
+        if not file_path:
+            raise ValueError("file_path must be provided to download_file()")
+
         start_time = time.time()
-        temp_file = None
-        if file_path is None:
-            temp_file = tempfile.NamedTemporaryFile(delete=False)
-            file_path_str = temp_file.name
-            temp_file.close()
-        else:
-            file_path_str = file_path
-
         try:
-            # Download the object
             await self.client.fget_object(
-                bucket_name=bucket, object_name=object_name, file_path=file_path_str
+                bucket_name=bucket, object_name=object_name, file_path=file_path
             )
-
-            logger.debug(f"Downloaded {bucket}/{object_name} to {file_path_str}")
-
+            logger.debug(f"Downloaded {bucket}/{object_name} to {file_path}")
             duration = time.time() - start_time
             await _stats_record_operation("download", duration)
             return True
@@ -637,13 +818,9 @@ class MinioStorage:
             await _stats_record_error(
                 "storage", f"Failed to download {bucket}/{object_name}: {e}"
             )
-            if temp_file and os.path.exists(file_path_str):
-                os.unlink(file_path_str)
             return False
         except Exception as e:
             logger.error(f"Error downloading {bucket}/{object_name}: {e}")
-            if temp_file and os.path.exists(file_path_str):
-                os.unlink(file_path_str)
             await _stats_record_error(
                 "storage", f"Unexpected error downloading {bucket}/{object_name}: {e}"
             )
@@ -660,34 +837,42 @@ class MinioStorage:
             bytes: The object's contents.
 
         """
+        response = None
         try:
             response = await self.client.get_object(
                 bucket_name=bucket, object_name=object_name
             )
-
-            data = await response.read()
-            if iscoroutinefunction(response.close):
-                await response.close()
-            else:
-                response.close()
-            if hasattr(response, "release_conn"):
-                release = response.release_conn
-                if iscoroutinefunction(release):
-                    await release()
-                else:
-                    release()
-
-            return data
+            return await response.read()
         except S3Error as err:
             logger.error(f"Error getting object {bucket}/{object_name}: {err}")
             raise
+        finally:
+            if response is not None:
+                if iscoroutinefunction(response.close):
+                    await response.close()
+                else:
+                    response.close()
+                if hasattr(response, "release_conn"):
+                    release = response.release_conn
+                    if iscoroutinefunction(release):
+                        await release()
+                    else:
+                        release()
 
-    async def delete_file(self, object_name: str, bucket: str) -> bool:
-        """Remove an object from MinIO and record the operation time.
+    async def delete_file(
+        self,
+        object_name: str,
+        bucket: str,
+        *,
+        cleanup_metadata: bool = True,
+    ) -> bool:
+        """Remove an object from MinIO, evict cache, and optionally remove metadata.
 
         Args:
             object_name: Name of the object to delete.
             bucket: Bucket name.
+            cleanup_metadata: When ``True`` (default), also clean submission
+                metadata in memory and Valkey. Pass ``False`` during moves.
 
         Returns:
             bool: ``True`` if deletion was successful, ``False`` otherwise.
@@ -698,11 +883,13 @@ class MinioStorage:
             logger.debug(f"Deleted {bucket}/{object_name}")
             try:
                 r = get_async_redis_client()
-                await r.zrem(_redis_key("objects", bucket), object_name)
+                await r.zrem(_object_cache_key(bucket), object_name)
             except Exception as e:  # pragma: no cover - cache is best effort
                 logger.error(
                     f"Failed to evict object list entry for {bucket}/{object_name}: {e}"
                 )
+            if cleanup_metadata:
+                await self.delete_submission_metadata(object_name)
             return True
         except MinioException as e:
             logger.error(f"MinIO error deleting {bucket}/{object_name}: {e}")
@@ -738,13 +925,14 @@ class MinioStorage:
 
         """
         start_time = time.time()
-        cache_key = _redis_key("objects", bucket)
+        cache_key = _object_cache_key(bucket)
+        populated_key = _object_cache_populated_key(bucket)
         try:
             r = get_async_redis_client()
-            if await r.exists(cache_key):
+            if await self._is_object_cache_populated(r, bucket):
                 if prefix:
                     min_val = f"[{prefix}"
-                    max_val = f"({prefix}\xff"
+                    max_val = f"({prefix}\U0010ffff"
                 else:
                     min_val = "-"
                     max_val = "+"
@@ -786,11 +974,13 @@ class MinioStorage:
             )
 
             try:
-                if objects and prefix is None and offset == 0 and limit is None:
+                if prefix is None and offset == 0 and limit is None:
                     r = get_async_redis_client()
                     pipe = r.pipeline()
-                    await pipe.delete(cache_key)
-                    await pipe.zadd(cache_key, {obj: 0 for obj in objects})
+                    pipe.delete(cache_key)
+                    if objects:
+                        pipe.zadd(cache_key, {obj: 0 for obj in objects})
+                    pipe.set(populated_key, "1")
                     await pipe.execute()
             except Exception as e:  # pragma: no cover - cache is best effort
                 logger.error(
@@ -819,12 +1009,14 @@ class MinioStorage:
 
     async def count_files(self, bucket: str, prefix: str | None = None) -> int:
         """Return the number of objects matching ``prefix`` in ``bucket``."""
-        cache_key = _redis_key("objects", bucket)
+        cache_key = _object_cache_key(bucket)
         try:
             r = get_async_redis_client()
-            if await r.exists(cache_key):
+            if await self._is_object_cache_populated(r, bucket):
                 if prefix:
-                    return await r.zlexcount(cache_key, f"[{prefix}", f"({prefix}\xff")
+                    return await r.zlexcount(
+                        cache_key, f"[{prefix}", f"({prefix}\U0010ffff"
+                    )
                 return await r.zcard(cache_key)
         except Exception as e:  # pragma: no cover - cache is best effort
             logger.debug(f"Redis unavailable for count_files: {e}")
@@ -834,26 +1026,40 @@ class MinioStorage:
     async def file_exists(self, object_name: str, bucket: str) -> bool:
         """Check if a file exists in MinIO by attempting to stat it.
 
+        Returns ``False`` only when MinIO reports that the object or bucket
+        does not exist (``NoSuchKey``, ``NoSuchObject``, ``NoSuchBucket``).
+        All other storage or network errors are logged and re-raised so
+        callers do not mistake outages for missing objects.
+
         Args:
             object_name: Name of the object.
             bucket: Bucket name.
 
         Returns:
-            bool: ``True`` if file exists, ``False`` otherwise.
+            bool: ``True`` if file exists, ``False`` if absent.
 
         """
         try:
             await self.client.stat_object(bucket_name=bucket, object_name=object_name)
             return True
-        except MinioException:
-            return False
+        except S3Error as err:
+            if getattr(err, "code", None) in _NOT_FOUND_S3_CODES:
+                return False
+            logger.error(
+                f"MinIO S3 error checking if {bucket}/{object_name} exists: {err}"
+            )
+            await _stats_record_error(
+                "storage",
+                f"Failed to check if {bucket}/{object_name} exists: {err}",
+            )
+            raise
         except Exception as e:
             logger.error(f"Error checking if {bucket}/{object_name} exists: {e}")
             await _stats_record_error(
                 "storage",
                 f"Unexpected error checking if {bucket}/{object_name} exists: {e}",
             )
-            return False
+            raise
 
 
 async def _stats_record_error(scope: str, message: str) -> None:

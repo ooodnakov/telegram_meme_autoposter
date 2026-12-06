@@ -39,13 +39,23 @@ class TesseractInfo:
     error: str | None = None
 
 
+_configured_gemini_state: tuple[object, str] | None = None
+
+
 def configure_gemini() -> None:
-    """Configure the Gemini client once at application startup."""
+    """Configure the Gemini client with the current API key if needed."""
+    global _configured_gemini_state
     if not genai or not CONFIG.gemini.api_key:
         return
     api_key = CONFIG.gemini.api_key.get_secret_value()
-    if api_key:
+    if not api_key:
+        return
+    state = (genai, api_key)
+    if _configured_gemini_state == state:
+        return
+    if hasattr(genai, "configure"):
         genai.configure(api_key=api_key)
+    _configured_gemini_state = state
 
 
 def get_tesseract_info() -> TesseractInfo:
@@ -114,6 +124,7 @@ def generate_caption_from_text(text: str, target_lang: str) -> str:
     if not api_key or not genai:
         return ""
 
+    configure_gemini()
     model_name = CONFIG.gemini.model
     prompt = (
         f"Translate the following text to {target_lang} "

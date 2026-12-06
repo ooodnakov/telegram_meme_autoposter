@@ -115,10 +115,13 @@ def test_is_duplicate_hash_redis_error(mocker):
     mock_redis.sismember.side_effect = Exception("Redis is down")
     media_hash = "test_hash_error"
     logs = []
-    logger.add(logs.append, level="ERROR")
-    assert is_duplicate_hash(media_hash, redis_client=mock_redis) is False
-    assert len(logs) == 1
-    assert "Could not check hash" in logs[0]
+    sink_id = logger.add(logs.append, level="ERROR")
+    try:
+        assert is_duplicate_hash(media_hash, redis_client=mock_redis) is False
+        assert len(logs) == 1
+        assert "Could not check hash" in logs[0]
+    finally:
+        logger.remove(sink_id)
 
 
 def test_add_approved_hash_redis_error(mocker):
@@ -127,10 +130,13 @@ def test_add_approved_hash_redis_error(mocker):
     mock_redis.sadd.side_effect = Exception("Redis is down")
     media_hash = "test_hash_error_add"
     logs = []
-    logger.add(logs.append, level="ERROR")
-    assert add_approved_hash(media_hash, redis_client=mock_redis) is False
-    assert len(logs) == 1
-    assert "Could not add hash" in logs[0]
+    sink_id = logger.add(logs.append, level="ERROR")
+    try:
+        assert add_approved_hash(media_hash, redis_client=mock_redis) is False
+        assert len(logs) == 1
+        assert "Could not add hash" in logs[0]
+    finally:
+        logger.remove(sink_id)
 
 
 def test_deduplication_set_key_uses_config_prefix(monkeypatch):
@@ -143,7 +149,7 @@ def test_deduplication_set_key_uses_config_prefix(monkeypatch):
 
 
 def test_is_duplicate_hash_migrates_legacy_key(fake_redis, monkeypatch):
-    """Legacy deduplication data should be moved to the configured key."""
+    """Legacy deduplication data should be moved to the configured key via renamenx."""
     monkeypatch.setattr(CONFIG.valkey, "prefix", "custom_prefix")
     legacy_key = "telegram_auto_poster:media_hashes"
     fake_redis.sadd(legacy_key, "legacy_hash")
@@ -151,3 +157,26 @@ def test_is_duplicate_hash_migrates_legacy_key(fake_redis, monkeypatch):
     assert is_duplicate_hash("legacy_hash", redis_client=fake_redis) is True
     assert fake_redis.sismember("custom_prefix:dedup:media_hashes", "legacy_hash")
     assert not fake_redis.exists(legacy_key)
+
+
+def test_legacy_migration_does_not_overwrite_existing_new_key(fake_redis, monkeypatch):
+    """Atomic renamenx must preserve existing entries in the target key."""
+    monkeypatch.setattr(CONFIG.valkey, "prefix", "custom_prefix")
+    legacy_key = "telegram_auto_poster:media_hashes"
+    new_key = "custom_prefix:dedup:media_hashes"
+    fake_redis.sadd(legacy_key, "old_hash")
+    fake_redis.sadd(new_key, "existing_hash")
+
+    assert is_duplicate_hash("existing_hash", redis_client=fake_redis) is True
+    assert fake_redis.sismember(new_key, "existing_hash")
+
+
+def test_calculate_image_hash_closes_file_handle(tmp_path):
+    """Image handle must be closed so the file can be removed immediately on Windows."""
+    img = Image.new("RGB", (32, 32), color="blue")
+    path = tmp_path / "closable.jpg"
+    img.save(path)
+
+    assert calculate_image_hash(str(path)) is not None
+    os.unlink(path)
+    assert not path.exists()

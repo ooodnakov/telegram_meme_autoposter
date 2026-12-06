@@ -6,7 +6,6 @@ import pytest_asyncio
 
 from telegram_auto_poster.utils.db import _redis_key, _redis_meta_key
 from telegram_auto_poster.utils.stats import MediaStats
-from telegram_auto_poster.utils.timezone import now_utc
 
 
 @pytest_asyncio.fixture
@@ -105,12 +104,147 @@ async def test_reset_daily_stats_clears_counters(stats_instance):
 
 @pytest.mark.asyncio
 async def test_force_save_swallows_errors(stats_instance, mocker):
-    mock_save = mocker.AsyncMock(side_effect=Exception("boom"))
-    mocker.patch.object(stats_instance.r, "save", mock_save)
+    mock_bgsave = mocker.AsyncMock(side_effect=Exception("boom"))
+    mocker.patch.object(stats_instance.r, "bgsave", mock_bgsave)
 
     await stats_instance.force_save()
 
-    mock_save.assert_awaited_once()
+    mock_bgsave.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_initialize_is_idempotent_and_lazy(mocker):
+    fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    mocker.patch(
+        "telegram_auto_poster.utils.stats.get_async_redis_client", return_value=fake
+    )
+    orig = MediaStats._instance
+    try:
+        MediaStats._instance = None
+        inst = MediaStats()
+        # No Valkey keys created merely by instantiating MediaStats
+        assert await fake.get(_redis_meta_key()) is None
+
+        await inst.initialize()
+        first_meta = await fake.get(_redis_meta_key())
+        assert first_meta is not None
+
+        # Calling initialize again is an idempotent no-op
+        await inst.initialize()
+        assert await fake.get(_redis_meta_key()) == first_meta
+    finally:
+        await fake.flushdb()
+        MediaStats._instance = orig
+
+
+@pytest.mark.asyncio
+async def test_success_rate_clamped_and_limit_zero_guards(stats_instance):
+    await stats_instance.record_submission("alice")
+    await stats_instance.record_approved("photo", source="alice")
+
+    assert await stats_instance.get_source_acceptance(limit=0) == []
+    assert await stats_instance.get_source_acceptance(limit=-5) == []
+    assert await stats_instance.get_leaderboard(limit=0) == {
+        "submissions": [],
+        "approved": [],
+        "rejected": [],
+    }
+
+    daily = {
+        "media_received": 2,
+        "processing_errors": 5,
+        "storage_errors": 1,
+        "telegram_errors": 0,
+    }
+    assert await stats_instance.get_success_rate_24h(daily) == 0.0
+    assert (
+        await stats_instance.get_success_rate_24h(
+            {
+                "media_received": 0,
+                "processing_errors": 1,
+                "storage_errors": 0,
+                "telegram_errors": 0,
+            }
+        )
+        == 0.0
+    )
+    assert (
+        await stats_instance.get_success_rate_24h(
+            {
+                "media_received": 0,
+                "processing_errors": 0,
+                "storage_errors": 0,
+                "telegram_errors": 0,
+            }
+        )
+        == 100.0
+    )
+
+
+def test_stats_r_setter_preserves_dynamic_loop_safe_delegation(mocker):
+    from telegram_auto_poster.utils import db as db_mod
+
+    orig_inst = MediaStats._instance
+    orig_client = db_mod._async_redis_client
+    orig_loop = db_mod._async_redis_client_loop
+    try:
+        fake_global = fakeredis.aioredis.FakeRedis(decode_responses=True)
+        fake_custom = fakeredis.aioredis.FakeRedis(decode_responses=True)
+        db_mod._async_redis_client = fake_global
+        db_mod._async_redis_client_loop = None
+        MediaStats._instance = None
+        inst = MediaStats()
+
+        # Assigning the shared db client clears _r_override so dynamic delegation stays active
+        inst.r = fake_global
+        assert inst._r_override is None
+
+        # Assigning a distinct custom client stores the override
+        inst.r = fake_custom
+        assert inst._r_override is fake_custom
+        assert inst.r is fake_custom
+
+        # Re-assigning the shared db client clears the override again
+        inst.r = fake_global
+        assert inst._r_override is None
+    finally:
+        MediaStats._instance = orig_inst
+        db_mod._async_redis_client = orig_client
+        db_mod._async_redis_client_loop = orig_loop
+
+
+@pytest.mark.asyncio
+async def test_record_published_and_scheduled_accept_naive_datetimes(stats_instance):
+    naive_created = datetime.datetime(2026, 3, 1, 10, 0)
+    scheduled_for = datetime.datetime(2026, 3, 1, 12, 0, tzinfo=datetime.UTC)
+    naive_published = datetime.datetime(2026, 3, 1, 12, 2)
+
+    await stats_instance.record_scheduled(scheduled_for, created_at=naive_created)
+    await stats_instance.record_post_published(
+        1, timestamp=naive_published, scheduled_for=scheduled_for
+    )
+
+    health = await stats_instance.get_schedule_health()
+    assert health["avg_schedule_lead_hours"] == pytest.approx(2.0)
+    assert health["avg_schedule_delay_minutes"] == pytest.approx(2.0)
+
+
+@pytest.mark.asyncio
+async def test_daily_stats_midnight_reset_is_atomic(stats_instance, mocker):
+    yesterday = datetime.datetime(2026, 3, 8, 12, 0, tzinfo=datetime.UTC)
+    today = datetime.datetime(2026, 3, 9, 0, 5, tzinfo=datetime.UTC)
+    await stats_instance.r.set(_redis_meta_key(), yesterday.isoformat())
+    await stats_instance._increment("media_received", count=4)
+    mocker.patch("telegram_auto_poster.utils.stats.now_utc", return_value=today)
+
+    first = await stats_instance.get_daily_stats(reset_if_new_day=True)
+    assert first["media_received"] == 0
+
+    # Simulate an increment right after reset and a concurrent caller observing old meta
+    await stats_instance._increment("media_received", count=2)
+    await stats_instance.r.set(_redis_meta_key(), yesterday.isoformat())
+    second = await stats_instance.get_daily_stats(reset_if_new_day=True)
+    assert second["media_received"] == 2
 
 
 @pytest.mark.asyncio
@@ -151,8 +285,10 @@ async def test_reset_leaderboard_clears_data(stats_instance):
 
 
 @pytest.mark.asyncio
-async def test_activity_series_and_schedule_metrics(stats_instance):
-    scheduled_for = now_utc() + datetime.timedelta(hours=2)
+async def test_activity_series_and_schedule_metrics(stats_instance, mocker):
+    fixed_now = datetime.datetime(2026, 3, 9, 14, 30, tzinfo=datetime.UTC)
+    mocker.patch("telegram_auto_poster.utils.stats.now_utc", return_value=fixed_now)
+    scheduled_for = fixed_now + datetime.timedelta(hours=2)
 
     await stats_instance.record_received("photo")
     await stats_instance.record_processed("photo", 1.5)
@@ -175,7 +311,7 @@ async def test_activity_series_and_schedule_metrics(stats_instance):
     assert activity["unscheduled"] == 1
 
     hourly = await stats_instance.get_hourly_activity()
-    current_hour = now_utc().hour
+    current_hour = fixed_now.hour
     assert hourly[current_hour]["approved"] == 1
     assert hourly[current_hour]["rejected"] == 1
     assert hourly[current_hour]["published"] == 1

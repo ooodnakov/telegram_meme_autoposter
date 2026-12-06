@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import TYPE_CHECKING, Any, cast
 
 from loguru import logger
 from telegram_auto_poster.config import CONFIG
-from valkey.exceptions import ValkeyError
+from valkey.exceptions import ResponseError, ValkeyError, WatchError
 
 if TYPE_CHECKING:  # pragma: no cover - imported only for type checking
     from valkey import Valkey as ValkeyClient
@@ -22,8 +23,19 @@ AsyncValkey: Any | None = None
 
 _redis_client: ValkeyClient | None = None
 _async_redis_client: AsyncValkeyClient | None = None
+_async_redis_client_loop: asyncio.AbstractEventLoop | None = None
 
 EVENT_HISTORY_LIMIT = 200
+
+_DECREMENT_BATCH_SCRIPT = """
+local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+local updated = current - tonumber(ARGV[1])
+if updated < 0 then
+    updated = 0
+end
+redis.call('SET', KEYS[1], tostring(updated))
+return updated
+"""
 
 
 def get_redis_client() -> ValkeyClient:
@@ -58,9 +70,24 @@ def get_redis_client() -> ValkeyClient:
 
 
 def get_async_redis_client() -> AsyncValkeyClient:
-    """Return a singleton instance of the async Valkey client."""
-    global _async_redis_client
-    if _async_redis_client is None:
+    """Return an async Valkey client safe for the active event loop."""
+    global _async_redis_client, _async_redis_client_loop
+    try:
+        current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
+    needs_new = _async_redis_client is None
+    if not needs_new:
+        if (
+            _async_redis_client_loop is not None
+            and _async_redis_client_loop.is_closed()
+        ):
+            needs_new = True
+        elif _async_redis_client_loop is not current_loop:
+            needs_new = True
+
+    if needs_new:
         global AsyncValkey
         if AsyncValkey is None:  # Import here so monkeypatching works
             from valkey.asyncio import Valkey as _AsyncValkey
@@ -76,6 +103,7 @@ def get_async_redis_client() -> AsyncValkeyClient:
             password=valkey_pass,
             decode_responses=True,
         )
+        _async_redis_client_loop = current_loop
     return _async_redis_client
 
 
@@ -151,6 +179,9 @@ def get_scheduled_posts(
         list[tuple[str, float]]: List of ``(file_path, timestamp)`` pairs.
 
     """
+    if offset < 0 or (limit is not None and limit <= 0):
+        return []
+
     client = get_redis_client()
     key = _redis_key("scheduled_posts", "schedule")
 
@@ -160,12 +191,13 @@ def get_scheduled_posts(
     if limit is None and offset == 0:
         result = client.zrangebyscore(key, min_bound, max_bound, withscores=True)
     else:
+        num = -1 if limit is None else limit
         result = client.zrangebyscore(
             key,
             min_bound,
             max_bound,
             start=offset,
-            num=limit,
+            num=num,
             withscores=True,
         )
     return cast(list[tuple[str, float]], result)
@@ -228,8 +260,16 @@ async def increment_batch_count(amount: int = 1) -> int:
     return await r.incrby(key, amount)
 
 
+def _is_eval_unsupported(exc: Exception) -> bool:
+    """Return True when a Redis/Valkey test double does not implement EVAL."""
+    if isinstance(exc, (AttributeError, NotImplementedError)):
+        return True
+    message = str(exc).lower()
+    return "unknown command" in message and "eval" in message
+
+
 async def decrement_batch_count(amount: int) -> int:
-    """Decrement the batch size counter.
+    """Decrement the batch size counter atomically, clamping at zero.
 
     Args:
         amount: How much to decrement the counter by.
@@ -240,11 +280,31 @@ async def decrement_batch_count(amount: int) -> int:
     """
     r = get_async_redis_client()
     key = _redis_key("batch", "size")
-    new_val = await r.decrby(key, amount)
-    if new_val < 0:
-        await r.set(key, "0")
-        new_val = 0
-    return new_val
+    try:
+        result = await r.eval(_DECREMENT_BATCH_SCRIPT, 1, key, amount)
+        return int(result)
+    except (AttributeError, NotImplementedError, ResponseError, Exception) as exc:
+        if not _is_eval_unsupported(exc):
+            raise
+
+    # Fallback for test doubles (e.g. fakeredis without lupa) using WATCH/MULTI
+    while True:
+        try:
+            async with r.pipeline(transaction=True) as pipe:
+                await pipe.watch(key)
+                raw = await pipe.get(key)
+                current = int(raw) if raw is not None else 0
+                new_val = max(0, current - amount)
+                pipe.multi()
+                pipe.set(key, str(new_val))
+                await pipe.execute()
+                return new_val
+        except WatchError:
+            continue
+        except Exception as exc:
+            if type(exc).__name__ == "WatchError":
+                continue
+            raise
 
 
 async def get_batch_count() -> int:
@@ -278,8 +338,6 @@ async def get_expired_trashed_posts(now: int | None = None) -> list[str]:
     key = _redis_key("trash", "expires")
     max_score = now if now is not None else int(time.time())
     expired = await r.zrangebyscore(key, 0, max_score)
-    if expired:
-        await r.zremrangebyscore(key, 0, max_score)
     return list(expired)
 
 

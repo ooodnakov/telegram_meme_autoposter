@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import datetime
 import heapq
 from typing import Optional
 
+from telegram_auto_poster.utils import db as db_module
 from telegram_auto_poster.utils.db import (
     AsyncValkeyClient,
     _redis_key,
@@ -34,8 +34,8 @@ HOURLY_ACTIVITY_FIELDS: tuple[str, ...] = ("approved", "rejected", "published")
 class MediaStats:
     """Collect and retrieve runtime statistics using Valkey only."""
 
-    r: AsyncValkeyClient
-    """Connected async Valkey client used for all operations."""
+    _r_override: AsyncValkeyClient | None
+    _initialized: bool
 
     names: list[str]
     """List of metric names that are tracked in Valkey."""
@@ -49,10 +49,11 @@ class MediaStats:
     """Human friendly labels for :attr:`processing_histogram_bounds`."""
 
     def __new__(cls) -> "MediaStats":  # pragma: no cover - singleton
-        """Create or return the singleton instance."""
+        """Create or return the singleton instance without performing I/O."""
         if cls._instance is None:
             cls._instance = super().__new__(cls)
-            cls._instance.r = get_async_redis_client()
+            cls._instance._r_override = None
+            cls._instance._initialized = False
             cls._instance.names = [
                 "media_received",
                 "media_processed",
@@ -87,12 +88,28 @@ class MediaStats:
                 "5-10s",
                 "≥10s",
             )
-            try:  # Initialise counters immediately
-                loop = asyncio.get_running_loop()
-                loop.create_task(cls._instance._init())
-            except RuntimeError:  # no running loop
-                asyncio.run(cls._instance._init())
         return cls._instance
+
+    @property
+    def r(self) -> AsyncValkeyClient:
+        """Return the async Valkey client bound to the active event loop."""
+        if self._r_override is not None:
+            return self._r_override
+        return get_async_redis_client()
+
+    @r.setter
+    def r(self, client: AsyncValkeyClient | None) -> None:
+        if client is None or client is db_module._async_redis_client:
+            self._r_override = None
+        else:
+            self._r_override = client
+
+    async def initialize(self) -> None:
+        """Idempotently initialise statistics counters in Valkey."""
+        if self._initialized:
+            return
+        await self._init()
+        self._initialized = True
 
     async def _init(self) -> None:
         """Initialise counters in Valkey if they do not exist."""
@@ -140,7 +157,11 @@ class MediaStats:
         if value is None:
             return None
         if isinstance(value, datetime.datetime):
-            return value if value.tzinfo else value.replace(tzinfo=datetime.UTC)
+            return (
+                value.astimezone(datetime.UTC)
+                if value.tzinfo
+                else value.replace(tzinfo=datetime.UTC)
+            )
         return datetime.datetime.fromtimestamp(value, tz=datetime.UTC)
 
     async def record_submission(self, source: str) -> None:
@@ -211,7 +232,7 @@ class MediaStats:
     ) -> None:
         """Record that ``count`` posts were published to the target channels."""
 
-        ts = timestamp or now_utc()
+        ts = self._coerce_datetime(timestamp) or now_utc()
         day_key = ts.strftime("%Y-%m-%d")
         await self.r.incrby(_redis_key("posts", day_key), 1)
         await self._increment("publish_events")
@@ -257,7 +278,7 @@ class MediaStats:
         """Record that an item was scheduled or rescheduled."""
 
         scheduled_dt = self._coerce_datetime(scheduled_for) or now_utc()
-        created_dt = created_at or now_utc()
+        created_dt = self._coerce_datetime(created_at) or now_utc()
         name = "rescheduled_posts" if is_reschedule else "scheduled_posts"
         field = "rescheduled" if is_reschedule else "scheduled"
         await self._increment(name)
@@ -325,17 +346,35 @@ class MediaStats:
     async def get_daily_stats(
         self, reset_if_new_day: bool = True
     ) -> dict[str, int | str]:
-        """Return daily statistics, resetting if a new day has begun."""
-        last_reset_raw = await self.r.get(_redis_meta_key())
-        last_reset = (
-            datetime.datetime.fromisoformat(last_reset_raw)
-            if last_reset_raw
-            else now_utc()
-        )
+        """Return daily statistics, resetting atomically if a new day has begun."""
         now = now_utc()
-        if reset_if_new_day and last_reset.date() < now.date():
-            await self.reset_daily_stats()
+        last_reset_raw = await self.r.get(_redis_meta_key())
+        if last_reset_raw:
+            try:
+                last_reset = datetime.datetime.fromisoformat(last_reset_raw)
+            except ValueError:
+                last_reset = now
+        else:
             last_reset = now
+        if reset_if_new_day and last_reset.date() < now.date():
+            reset_lock_key = _redis_key("daily_reset_lock", now.date().isoformat())
+            claimed = await self.r.set(
+                reset_lock_key, now.isoformat(), nx=True, ex=86400
+            )
+            if claimed:
+                try:
+                    await self.reset_daily_stats()
+                except Exception:
+                    await self.r.delete(reset_lock_key)
+                    raise
+                last_reset = now
+            else:
+                refreshed_raw = await self.r.get(_redis_meta_key())
+                if refreshed_raw:
+                    try:
+                        last_reset = datetime.datetime.fromisoformat(refreshed_raw)
+                    except ValueError:
+                        last_reset = now
         stats: dict[str, int | str] = {}
         for name in self.names:
             value = await self.r.get(_redis_key("daily", name)) or 0
@@ -399,14 +438,17 @@ class MediaStats:
         return (approved / processed * 100) if processed else 0.0
 
     async def get_success_rate_24h(self, daily: dict[str, int | str]) -> float:
-        """Return success percentage for the last 24 hours."""
+        """Return success percentage for the last 24 hours, clamped to [0, 100]."""
         received = int(daily["media_received"])
         errors = (
             int(daily["processing_errors"])
             + int(daily["storage_errors"])
             + int(daily["telegram_errors"])
         )
-        return ((received - errors) / received * 100) if received else 100.0
+        if received <= 0:
+            return 0.0 if errors > 0 else 100.0
+        rate = (received - errors) / received * 100
+        return max(0.0, min(100.0, rate))
 
     async def get_busiest_hour(self) -> tuple[Optional[int], int]:
         """Return the hour with the most approved or rejected items."""
@@ -421,6 +463,8 @@ class MediaStats:
 
     async def get_leaderboard(self, limit: int = 10) -> dict[str, list[dict]]:
         """Return submission/approval/rejection leaderboards."""
+        if limit <= 0:
+            return {"submissions": [], "approved": [], "rejected": []}
         subs_key = _redis_key("leaderboard", "submissions")
         appr_key = _redis_key("leaderboard", "approved")
         rej_key = _redis_key("leaderboard", "rejected")
@@ -457,6 +501,8 @@ class MediaStats:
     ) -> list[dict[str, float | int | str]]:
         """Return per-source acceptance and rejection counts and rates."""
 
+        if limit <= 0:
+            return []
         subs_key = _redis_key("leaderboard", "submissions")
         appr_key = _redis_key("leaderboard", "approved")
         rej_key = _redis_key("leaderboard", "rejected")
@@ -708,9 +754,9 @@ class MediaStats:
         return "Leaderboard has been reset."
 
     async def force_save(self) -> None:
-        """Force Valkey to persist data to disk."""
+        """Trigger a non-blocking Valkey background snapshot to disk."""
         try:
-            await self.r.save()
+            await self.r.bgsave()
         except Exception:  # pragma: no cover - best effort
             pass
 
