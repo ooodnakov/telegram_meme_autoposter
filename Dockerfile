@@ -1,17 +1,21 @@
 # syntax=docker/dockerfile:1
 
+FROM ghcr.io/astral-sh/uv:0.13.5 AS uv
+
 FROM python:3.12-slim AS python-builder
 ENV DEBIAN_FRONTEND=noninteractive \
-    PATH="/root/.local/bin/:$PATH"
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
 WORKDIR /workspace
 
+COPY --from=uv /uv /uvx /usr/local/bin/
+
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends gcc curl && \
-    rm -rf /var/lib/apt/lists/* && \
-    curl -LsSf https://astral.sh/uv/install.sh | sh
+    apt-get install -y --no-install-recommends gcc && \
+    rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync
+RUN uv sync --frozen --no-dev
 
 FROM node:22-slim AS frontend-builder
 WORKDIR /frontend
@@ -23,34 +27,34 @@ COPY frontend ./
 RUN npm run build
 
 FROM python:3.12-slim AS runtime
+ARG APP_UID=1001
+ARG APP_GID=1001
 ENV DEBIAN_FRONTEND=noninteractive \
-    PATH="/root/.local/bin/:$PATH"
+    PATH="/workspace/.venv/bin:$PATH" \
+    PYTHONPATH="/workspace"
 WORKDIR /workspace
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-    netcat-traditional \
-    gcc \
-    wget \
+    curl \
     ffmpeg \
-    htop \
-    git \
     tesseract-ocr \
     tesseract-ocr-eng \
-    tesseract-ocr-rus \
-    libtesseract-dev \
-    curl && \
+    tesseract-ocr-rus && \
     rm -rf /var/lib/apt/lists/* && \
-    curl -LsSf https://astral.sh/uv/install.sh | sh
+    groupadd --gid "${APP_GID}" app && \
+    useradd --uid "${APP_UID}" --gid app --create-home --shell /bin/bash app && \
+    mkdir -p /workspace/tmp /workspace/photos /workspace/videos && \
+    chown -R "${APP_UID}:${APP_GID}" /workspace
 
-COPY --from=python-builder /root/.local /root/.local
-COPY --from=python-builder /workspace/.venv /workspace/.venv
+COPY --from=python-builder --chown=${APP_UID}:${APP_GID} /workspace/.venv /workspace/.venv
+COPY --chown=${APP_UID}:${APP_GID} pyproject.toml uv.lock ./
+COPY --chown=${APP_UID}:${APP_GID} telegram_auto_poster ./telegram_auto_poster
+COPY --chown=${APP_UID}:${APP_GID} frontend/package.json ./frontend/package.json
+COPY --from=frontend-builder --chown=${APP_UID}:${APP_GID} /frontend/dist ./frontend/dist
+COPY --chmod=0755 run_bg.sh /run_bg.sh
 
-COPY pyproject.toml uv.lock ./
-COPY telegram_auto_poster ./telegram_auto_poster
-COPY frontend/package.json ./frontend/package.json
-COPY --from=frontend-builder /frontend/dist ./frontend/dist
-COPY run_bg.sh /run_bg.sh
-RUN chmod +x /run_bg.sh
-
+# Keep default runtime user compatible with host bind-mounts (photos/, videos/,
+# and Telethon SQLite *.session files). To run non-root, build with host
+# APP_UID/APP_GID and set `user: "${APP_UID:-1001}:${APP_GID:-1001}"` in Compose.
 ENTRYPOINT ["/run_bg.sh"]

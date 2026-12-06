@@ -5,23 +5,22 @@ services:
       context: .
       dockerfile: Dockerfile
     image: telegram_meme_autoposter:latest
+    # Optional non-root execution matching host bind-mount ownership:
+    # user: "${APP_UID:-1001}:${APP_GID:-1001}"
     restart: unless-stopped
     networks:
       - proxy
       - proxy_overlay
     volumes:
-      - ./telegram_auto_poster:/workspace/telegram_auto_poster
-      - ./pyproject.toml:/workspace/pyproject.toml
       - ./photos:/workspace/photos
       - ./videos:/workspace/videos
-      - ./config.ini:/workspace/config.ini
-      - ./ooodnakov.session:/workspace/ooodnakov.session
-      - ./wm.png:/workspace/wm.png
-      - ./wm.jpg:/workspace/wm.jpg
+      - ./config.ini:/workspace/config.ini:ro
+      - ${SESSION_FILE:-./ooodnakov.session}:/workspace/${SESSION_NAME:-ooodnakov.session}
+      - ./wm.png:/workspace/wm.png:ro
+      - ./wm.jpg:/workspace/wm.jpg:ro
     env_file: .env
-    command: sh -c "sleep infinity"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health >/dev/null"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${WEB_PORT:-8000}/health >/dev/null"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -34,4 +33,3 @@ networks:
   proxy_overlay:
     external: true
     name: proxy_overlay
-

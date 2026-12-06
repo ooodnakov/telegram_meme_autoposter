@@ -4,7 +4,7 @@ services:
     container_name: valkey_local
     env_file: .env
     environment:
-      - VALKEY_PASSWORD=${VALKEY_PASSWORD:-redis}
+      - VALKEY_PASS=${VALKEY_PASS:-redis}
     volumes:
       - ./valkeydata:/data
     command: >
@@ -13,17 +13,17 @@ services:
         {
           echo "bind 0.0.0.0";
           echo "port 6379";
-          [ -n "$VALKEY_PASSWORD" ] && echo "requirepass $VALKEY_PASSWORD";
+          [ -n "$$VALKEY_PASS" ] && echo "requirepass $$VALKEY_PASS";
           echo "appendonly yes";
           echo "appendfsync everysec";
           # Analytics history must never be silently evicted. Capacity is
           # governed by the persistent ./valkeydata volume.
           echo "maxmemory-policy noeviction";
         } > /usr/local/etc/valkey/valkey.conf && \
-        valkey-server /usr/local/etc/valkey/valkey.conf
+        exec valkey-server /usr/local/etc/valkey/valkey.conf
       '
     healthcheck:
-      test: ["CMD-SHELL", "valkey-cli -a \"$VALKEY_PASSWORD\" ping | grep PONG || exit 1"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASS\" valkey-cli ping | grep -q PONG || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -31,7 +31,7 @@ services:
     networks:
       - app_net
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   minio:
     image: minio/minio:RELEASE.2025-04-22T22-12-26Z-cpuv1
@@ -46,7 +46,7 @@ services:
       - ./minio_data:/data
     command: server /data --console-address ":9001" --address ":9000"
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://127.0.0.1:9000/minio/health/live || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null || exit 1"]
       interval: 20s
       timeout: 10s
       retries: 5
@@ -54,14 +54,16 @@ services:
     networks:
       - app_net
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
 
   app:
     container_name: telegram_auto_poster
     build:
       context: .
       dockerfile: Dockerfile
+    # Optional non-root execution matching host bind-mount ownership:
+    # user: "${APP_UID:-1001}:${APP_GID:-1001}"
     env_file: .env
     environment:
       - TZ=${TZ:-UTC}
@@ -76,21 +78,25 @@ services:
       - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-minioadmin}
       - WEB_PORT=${WEB_PORT:-8000}
     volumes:
-      - ./telegram_auto_poster:/workspace/telegram_auto_poster
-      - ./pyproject.toml:/workspace/pyproject.toml
-      - ./uv.lock:/workspace/uv.lock
       - ./videos:/workspace/videos
       - ./photos:/workspace/photos
-      - ./config.ini:/workspace/config.ini
-      - ./ooodnakov.session:/workspace/ooodnakov.session
-      - ./wm.png:/workspace/wm.png
+      - ./config.ini:/workspace/config.ini:ro
+      - ${SESSION_FILE:-./session.session}:/workspace/${SESSION_NAME:-session.session}
+      - ./wm.png:/workspace/wm.png:ro
+      - ./wm.jpg:/workspace/wm.jpg:ro
     depends_on:
       valkey:
         condition: service_healthy
       minio:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${WEB_PORT:-8000}/health >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     ports:
-      - "8000:8000"
+      - "${WEB_BIND_HOST:-127.0.0.1}:${WEB_PORT:-8000}:${WEB_PORT:-8000}"
     restart: unless-stopped
     networks:
       - app_net
