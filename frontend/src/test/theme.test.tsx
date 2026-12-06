@@ -6,7 +6,16 @@ import {
   THEME_STORAGE_KEY,
   THEME_SWITCHING_CLASS,
 } from "@/lib/theme";
-import { ThemeProvider, useTheme } from "@/providers/ThemeProvider";
+import { ThemedToaster, ThemeProvider, useTheme } from "@/providers/ThemeProvider";
+
+const toasterSpy = vi.hoisted(() => vi.fn());
+
+vi.mock("sonner", () => ({
+  Toaster: (props: Record<string, unknown>) => {
+    toasterSpy(props);
+    return null;
+  },
+}));
 
 function ThemeProbe() {
   const { theme, resolvedTheme, setTheme, toggleTheme } = useTheme();
@@ -35,6 +44,7 @@ describe("ThemeProvider and Day/Night persistence", () => {
   let systemPrefersDark = false;
 
   beforeEach(() => {
+    toasterSpy.mockReset();
     window.localStorage.clear();
     document.documentElement.classList.remove("dark", THEME_SWITCHING_CLASS);
     document.documentElement.removeAttribute("data-theme");
@@ -155,5 +165,38 @@ describe("ThemeProvider and Day/Night persistence", () => {
       rafSpy.mockRestore();
       cafSpy.mockRestore();
     }
+  });
+
+  it("renders ThemedToaster with partygames richColors configuration and resolved theme", () => {
+    window.localStorage.setItem(THEME_STORAGE_KEY, "dark");
+
+    render(
+      <ThemeProvider>
+        <ThemeProbe />
+        <ThemedToaster />
+      </ThemeProvider>,
+    );
+
+    expect(toasterSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        position: "bottom-right",
+        mobileOffset: { bottom: "5rem" },
+        richColors: true,
+        theme: "dark",
+        toastOptions: { className: "font-sans" },
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle" }));
+
+    expect(toasterSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        position: "bottom-right",
+        mobileOffset: { bottom: "5rem" },
+        richColors: true,
+        theme: "light",
+        toastOptions: { className: "font-sans" },
+      }),
+    );
   });
 });

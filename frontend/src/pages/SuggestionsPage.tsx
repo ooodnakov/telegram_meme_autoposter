@@ -1,50 +1,38 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   keepPreviousData,
-  useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { Clock, Layers, Lightbulb, RefreshCw, Send, X } from "lucide-react";
-import { toast } from "sonner";
 import { MediaGroupCard } from "@/components/media/MediaGroupCard";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
-import { api } from "@/lib/api";
-import type { TranslationKey } from "@/lib/i18n";
+import { api, type MediaGroup } from "@/lib/api";
+import {
+  formatMediaGroupToastDescription,
+  getModerationActionToastKey,
+  getModerationDashboardDeltas,
+  getVisibleMediaGroups,
+  runOptimisticGroupRemoval,
+  useOptimisticModeration,
+} from "@/lib/optimistic-moderation";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { suggestionsRoute } from "@/router";
 
 type ModerationAction = "ok" | "schedule" | "push" | "notok";
 
-const MODERATION_INVALIDATION_KEYS = [
-  "suggestions",
-  "posts",
-  "batch",
-  "queue",
-  "trash",
-  "swipe-review",
-  "dashboard",
-  "stats",
-  "events",
-] as const;
-
-const ACTION_LABEL_KEYS: Record<ModerationAction, TranslationKey> = {
-  ok: "sendToBatch",
-  schedule: "schedule",
-  push: "pushNow",
-  notok: "reject",
-};
-
 export function SuggestionsPage() {
   const { t } = useSession();
   const queryClient = useQueryClient();
+  const optimistic = useOptimisticModeration();
   const search = suggestionsRoute.useSearch();
   const navigate = suggestionsRoute.useNavigate();
+  const lastRefillKeyRef = useRef<string>("");
 
   const query = useQuery({
     queryKey: ["suggestions", search.page, search.sort],
@@ -66,25 +54,66 @@ export function SuggestionsPage() {
     }
   }, [navigate, query.data, query.isPlaceholderData, search.page]);
 
-  const mutation = useMutation({
-    mutationFn: (payload: { action: ModerationAction; paths: string[] }) =>
-      api.postAction({
-        action: payload.action,
-        origin: "suggestions",
-        paths: payload.paths,
-      }),
-    onSuccess: async (_result, variables) => {
-      toast.success(t(ACTION_LABEL_KEYS[variables.action]));
-      await Promise.all(
-        MODERATION_INVALIDATION_KEYS.map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
-    },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
-  });
+  const visible = useMemo(
+    () => getVisibleMediaGroups(query.data, optimistic, "suggestions"),
+    [query.data, optimistic],
+  );
+
+  const settledHiddenCount = optimistic.settledHiddenByScope.suggestions.size;
+
+  // If the current page empties while more items exist on subsequent pages and nothing is in flight,
+  // trigger at most one clean refill without looping on dataUpdatedAt.
+  useEffect(() => {
+    if (visible.items.length > 0) {
+      lastRefillKeyRef.current = "";
+      return;
+    }
+    if (
+      query.data &&
+      !query.isPlaceholderData &&
+      visible.totalItems > 0 &&
+      !query.isFetching &&
+      optimistic.inFlightCount === 0 &&
+      settledHiddenCount === 0
+    ) {
+      const refillKey = `${search.page}:${visible.totalItems}`;
+      if (lastRefillKeyRef.current !== refillKey) {
+        lastRefillKeyRef.current = refillKey;
+        void query.refetch();
+      }
+    }
+  }, [
+    optimistic.inFlightCount,
+    query,
+    search.page,
+    settledHiddenCount,
+    visible.items.length,
+    visible.totalItems,
+  ]);
+
+  const handleModerationAction = (
+    group: MediaGroup,
+    action: ModerationAction,
+  ) => {
+    const paths = group.items.map((item) => item.path);
+    void runOptimisticGroupRemoval({
+      queryClient,
+      scope: "suggestions",
+      paths,
+      dashboardDeltas: getModerationDashboardDeltas("suggestions", action),
+      request: () =>
+        api.postAction({
+          action,
+          origin: "suggestions",
+          paths,
+        }),
+      successToast: {
+        title: t(getModerationActionToastKey(action)),
+        description: formatMediaGroupToastDescription(group, paths),
+      },
+      errorToastTitle: t("toastActionFailed"),
+    });
+  };
 
   const handleSortChange = (nextSort: string) => {
     if (nextSort !== "newest" && nextSort !== "oldest") {
@@ -130,12 +159,16 @@ export function SuggestionsPage() {
   }
 
   const data = query.data!;
+  const isWaitingForRefill =
+    visible.items.length === 0 &&
+    visible.totalItems > 0 &&
+    (query.isFetching || optimistic.scopeCounts.suggestions > 0);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("suggestions")}
-        count={data.total_items}
+        count={visible.totalItems}
         actions={
           <>
             <Tabs value={search.sort} onValueChange={handleSortChange}>
@@ -163,7 +196,9 @@ export function SuggestionsPage() {
         }
       />
 
-      {data.items.length === 0 ? (
+      {isWaitingForRefill ? (
+        <LoadingState label={t("loading")} />
+      ) : visible.items.length === 0 ? (
         <EmptyState
           title={t("noSuggestions")}
           icon={<Lightbulb className="h-5 w-5" />}
@@ -191,7 +226,7 @@ export function SuggestionsPage() {
             query.isPlaceholderData && query.isFetching ? "opacity-65" : "opacity-100",
           )}
         >
-          {data.items.map((group) => {
+          {visible.items.map((group) => {
             const paths = group.items.map((item) => item.path);
             const groupKey = group.group_id || paths.join("|");
             return (
@@ -203,8 +238,7 @@ export function SuggestionsPage() {
                     <Button
                       size="sm"
                       variant="success"
-                      disabled={mutation.isPending}
-                      onClick={() => mutation.mutate({ action: "ok", paths })}
+                      onClick={() => handleModerationAction(group, "ok")}
                     >
                       <Layers className="h-3.5 w-3.5" />
                       <span>{t("sendToBatch")}</span>
@@ -212,10 +246,7 @@ export function SuggestionsPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      disabled={mutation.isPending}
-                      onClick={() =>
-                        mutation.mutate({ action: "schedule", paths })
-                      }
+                      onClick={() => handleModerationAction(group, "schedule")}
                     >
                       <Clock className="h-3.5 w-3.5" />
                       <span>{t("schedule")}</span>
@@ -223,8 +254,7 @@ export function SuggestionsPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={mutation.isPending}
-                      onClick={() => mutation.mutate({ action: "push", paths })}
+                      onClick={() => handleModerationAction(group, "push")}
                     >
                       <Send className="h-3.5 w-3.5" />
                       <span>{t("pushNow")}</span>
@@ -232,8 +262,7 @@ export function SuggestionsPage() {
                     <Button
                       size="sm"
                       variant="danger"
-                      disabled={mutation.isPending}
-                      onClick={() => mutation.mutate({ action: "notok", paths })}
+                      onClick={() => handleModerationAction(group, "notok")}
                     >
                       <X className="h-3.5 w-3.5" />
                       <span>{t("reject")}</span>

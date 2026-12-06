@@ -15,6 +15,7 @@ import type {
   PaginatedResponse,
   PostsResponse,
 } from "@/lib/api";
+import { resetOptimisticModerationStore } from "@/lib/optimistic-moderation";
 import { createAppQueryClient } from "@/lib/query-client";
 import { SessionProvider } from "@/providers/SessionProvider";
 import { ThemeProvider } from "@/providers/ThemeProvider";
@@ -52,6 +53,16 @@ vi.mock("@/lib/api", async () => {
     },
   };
 });
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 function makeGroup(id: string, caption: string, source = "@alpha"): MediaGroup {
   return {
@@ -95,6 +106,7 @@ function renderAtRoute(initialPath: string) {
 
 describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
   beforeEach(() => {
+    resetOptimisticModerationStore();
     apiMock.getSession.mockReset();
     apiMock.getDashboard.mockReset();
     apiMock.getPosts.mockReset();
@@ -209,14 +221,17 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     expect(screen.getByText("queued")).toBeInTheDocument();
   });
 
-  it("syncs PostsPage URL filters, toggles density, and disables action buttons while mutation is pending", async () => {
-    const samplePost = makeGroup("p1", "Filtered video meme", "@alpha");
+  it("syncs PostsPage URL filters, toggles density, removes cards optimistically without blocking next card, and restores on failure", async () => {
+    const post1 = makeGroup("p1", "Filtered video meme", "@alpha");
+    const post2 = makeGroup("p2", "Second rapid meme", "@beta");
+    let serverItems = [post1, post2];
+
     const makeResponse = (overrides?: Partial<PostsResponse>): PostsResponse => ({
-      items: [samplePost],
+      items: serverItems,
       page: 1,
       per_page: 20,
       total_pages: 1,
-      total_items: 1,
+      total_items: serverItems.length,
       filters: {
         q: "",
         kind: "video",
@@ -230,19 +245,18 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
 
     apiMock.getPosts.mockImplementation(async () => makeResponse());
 
-    let resolveAction!: (value: { status: string }) => void;
-    apiMock.postAction.mockImplementation(
-      () =>
-        new Promise<{ status: string }>((resolve) => {
-          resolveAction = resolve;
-        }),
-    );
+    const d1 = createDeferred<{ status: string }>();
+    const d2 = createDeferred<{ status: string }>();
+    apiMock.postAction
+      .mockImplementationOnce(() => d1.promise)
+      .mockImplementationOnce(() => d2.promise);
 
-    const { router } = renderAtRoute(
+    const { router, queryClient } = renderAtRoute(
       "/posts?page=1&kind=video&layout=group&source=%40alpha&sort=oldest",
     );
 
     expect(await screen.findByText("Filtered video meme")).toBeInTheDocument();
+    expect(screen.getByText("Second rapid meme")).toBeInTheDocument();
     expect(apiMock.getPosts).toHaveBeenCalledWith(1, {
       q: "",
       kind: "video",
@@ -262,30 +276,69 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
       "compact",
     );
 
-    // Trigger pending moderation action -> all buttons disable while in flight
-    const sendToBatchBtn = screen.getByRole("button", { name: "Send to batch" });
-    const rejectBtn = screen.getByRole("button", { name: "Reject" });
-    fireEvent.click(sendToBatchBtn);
+    // Click Send to batch on post1 -> card disappears IMMEDIATELY BEFORE postAction resolves!
+    const grid = screen.getByTestId("posts-grid");
+    const batchButtons = within(grid).getAllByRole("button", {
+      name: "Send to batch",
+    });
+    fireEvent.click(batchButtons[0]);
 
-    await waitFor(() => {
-      expect(sendToBatchBtn).toBeDisabled();
-      expect(rejectBtn).toBeDisabled();
+    expect(screen.queryByText("Filtered video meme")).not.toBeInTheDocument();
+    expect(screen.getByText("Second rapid meme")).toBeInTheDocument();
+    expect(toastMock.success).not.toHaveBeenCalled();
+
+    // Dashboard sidebar counts update optimistically right away
+    expect(
+      queryClient.getQueryData<DashboardSummary>(["dashboard"]),
+    ).toMatchObject({
+      posts_count: 33,
+      batch_count: 6,
     });
 
-    expect(apiMock.postAction).toHaveBeenCalledWith({
+    // Immediately click Reject on post2 while post1 is STILL pending!
+    const remainingRejectBtn = within(grid).getByRole("button", {
+      name: "Reject",
+    });
+    expect(remainingRejectBtn).not.toBeDisabled();
+    fireEvent.click(remainingRejectBtn);
+
+    expect(screen.queryByText("Second rapid meme")).not.toBeInTheDocument();
+    expect(apiMock.postAction).toHaveBeenNthCalledWith(1, {
       action: "ok",
       origin: "posts",
       paths: ["photos/p1.jpg"],
     });
+    expect(apiMock.postAction).toHaveBeenNthCalledWith(2, {
+      action: "notok",
+      origin: "posts",
+      paths: ["photos/p2.jpg"],
+    });
 
+    // Resolve post1 -> richColors toast fires ONLY on backend confirmation
+    serverItems = [post2];
     await act(async () => {
-      resolveAction({ status: "ok" });
+      d1.resolve({ status: "ok" });
+      await d1.promise;
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith("Send to batch");
-      expect(sendToBatchBtn).not.toBeDisabled();
+      expect(toastMock.success).toHaveBeenCalledWith("Sent to batch", {
+        description: "Filtered video meme · @alpha",
+      });
     });
+
+    // Reject post2 -> post2 automatically restores to grid and fires toast.error!
+    await act(async () => {
+      d2.reject(new Error("Storage unavailable"));
+    });
+
+    await waitFor(() => {
+      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+        description: "Storage unavailable",
+      });
+    });
+    expect(await screen.findByText("Second rapid meme")).toBeInTheDocument();
+    expect(screen.queryByText("Filtered video meme")).not.toBeInTheDocument();
 
     // Clear filters updates URL search params back to defaults
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
@@ -316,25 +369,25 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     );
   });
 
-  it("syncs SuggestionsPage URL sort & clamped page and disables pending action buttons", async () => {
+  it("syncs SuggestionsPage URL sort & clamped page and performs instant optimistic removal with rollback", async () => {
     const sugGroup = makeGroup("s1", "Fresh user suggestion", "@submitter");
-    const response: PaginatedResponse<MediaGroup> = {
-      items: [sugGroup],
-      page: 1,
-      per_page: 20,
-      total_pages: 1,
-      total_items: 1,
-    };
+    let serverSuggestions = [sugGroup];
 
-    apiMock.getSuggestions.mockResolvedValue(response);
-
-    let resolveAction!: (value: { status: string }) => void;
-    apiMock.postAction.mockImplementation(
-      () =>
-        new Promise<{ status: string }>((resolve) => {
-          resolveAction = resolve;
-        }),
+    apiMock.getSuggestions.mockImplementation(
+      async (): Promise<PaginatedResponse<MediaGroup>> => ({
+        items: serverSuggestions,
+        page: 1,
+        per_page: 20,
+        total_pages: 1,
+        total_items: serverSuggestions.length,
+      }),
     );
+
+    const dReject = createDeferred<{ status: string }>();
+    const dApprove = createDeferred<{ status: string }>();
+    apiMock.postAction
+      .mockImplementationOnce(() => dReject.promise)
+      .mockImplementationOnce(() => dApprove.promise);
 
     const { router } = renderAtRoute("/suggestions?page=3&sort=newest");
 
@@ -358,15 +411,10 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
       expect(apiMock.getSuggestions).toHaveBeenCalledWith(1, "oldest");
     });
 
-    // Click Reject -> buttons disable while pending
-    const rejectBtn = screen.getByRole("button", { name: "Reject" });
-    const pushBtn = screen.getByRole("button", { name: "Push now" });
-    fireEvent.click(rejectBtn);
-
-    await waitFor(() => {
-      expect(rejectBtn).toBeDisabled();
-      expect(pushBtn).toBeDisabled();
-    });
+    // Click Reject -> card disappears immediately before request settles
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(screen.queryByText("Fresh user suggestion")).not.toBeInTheDocument();
+    expect(toastMock.success).not.toHaveBeenCalled();
 
     expect(apiMock.postAction).toHaveBeenCalledWith({
       action: "notok",
@@ -374,13 +422,32 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
       paths: ["photos/s1.jpg"],
     });
 
+    // Backend failure restores suggestion card and fires toast.error
     await act(async () => {
-      resolveAction({ status: "ok" });
+      dReject.reject(new Error("Network dropped"));
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith("Reject");
-      expect(rejectBtn).not.toBeDisabled();
+      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+        description: "Network dropped",
+      });
+    });
+    expect(await screen.findByText("Fresh user suggestion")).toBeInTheDocument();
+
+    // Retry with Send to batch -> disappears immediately, then confirms via toast.success
+    fireEvent.click(screen.getByRole("button", { name: "Send to batch" }));
+    expect(screen.queryByText("Fresh user suggestion")).not.toBeInTheDocument();
+
+    serverSuggestions = [];
+    await act(async () => {
+      dApprove.resolve({ status: "ok" });
+      await dApprove.promise;
+    });
+
+    await waitFor(() => {
+      expect(toastMock.success).toHaveBeenCalledWith("Sent to batch", {
+        description: "Fresh user suggestion · @submitter",
+      });
     });
   });
 });

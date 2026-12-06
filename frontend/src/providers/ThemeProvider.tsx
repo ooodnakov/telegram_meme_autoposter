@@ -90,17 +90,11 @@ export function ThemedToaster() {
   const { resolvedTheme } = useTheme();
   return (
     <Toaster
-      theme={resolvedTheme}
       position="bottom-right"
-      toastOptions={{
-        classNames: {
-          toast:
-            "!bg-surface !text-text !border !border-border !rounded-[14px] !shadow-[var(--shadow-popover)]",
-          description: "!text-text-secondary",
-          actionButton: "!bg-accent !text-accent-fg !rounded-[8px] !font-medium",
-          cancelButton: "!bg-surface-2 !text-text !rounded-[8px]",
-        },
-      }}
+      mobileOffset={{ bottom: "5rem" }}
+      richColors
+      theme={resolvedTheme}
+      toastOptions={{ className: "font-sans" }}
     />
   );
 }

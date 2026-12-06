@@ -1,7 +1,16 @@
 import "@testing-library/jest-dom";
-import { configure } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
+import { afterEach } from "vitest";
 
 configure({ asyncUtilTimeout: 4000 });
+
+afterEach(async () => {
+  cleanup();
+  const { resetOptimisticModerationStore } = await import(
+    "@/lib/optimistic-moderation"
+  );
+  resetOptimisticModerationStore();
+});
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();

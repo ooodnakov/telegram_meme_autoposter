@@ -43,13 +43,27 @@ export type SwipeAction = "ok" | "notok" | "push" | "schedule";
 export interface SwipeDeckProps {
   groups: ReadonlyArray<MediaGroup>;
   totalItems?: number;
-  onAction: (group: MediaGroup, action: SwipeAction) => Promise<void>;
+  onAction: (group: MediaGroup, action: SwipeAction) => void | Promise<void>;
   emptyTitle: string;
   emptyDescription?: string;
   emptyAction?: ReactNode;
   isRefreshing?: boolean;
   onRefresh?: () => void;
 }
+
+interface ExitingCardSnapshot {
+  id: number;
+  action: SwipeAction;
+  previewUrl?: string;
+  kind: "image" | "video";
+  startX: number;
+  startY: number;
+  startRotate: number;
+}
+
+const EXIT_ANIMATION_DURATION_S = 0.15;
+const EXIT_CLEANUP_FALLBACK_MS = 220;
+const MAX_EXITING_CARDS = 3;
 
 const SWIPE_OFFSET_THRESHOLD = 110;
 const SWIPE_VELOCITY_THRESHOLD = 420;
@@ -89,16 +103,20 @@ function resolveSwipeFromPan(
   return null;
 }
 
-function getExitTarget(action: SwipeAction): { x: number; y: number } {
+function getExitTarget(action: SwipeAction): {
+  x: number;
+  y: number;
+  rotate: number;
+} {
   switch (action) {
     case "ok":
-      return { x: 420, y: 0 };
+      return { x: 420, y: 0, rotate: 12 };
     case "notok":
-      return { x: -420, y: 0 };
+      return { x: -420, y: 0, rotate: -12 };
     case "push":
-      return { x: 0, y: -360 };
+      return { x: 0, y: -360, rotate: 0 };
     case "schedule":
-      return { x: 0, y: 360 };
+      return { x: 0, y: 360, rotate: 0 };
   }
 }
 
@@ -157,12 +175,10 @@ export function SwipeDeck({
 
   const [activeItemIndex, setActiveItemIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [pendingAction, setPendingAction] = useState<SwipeAction | null>(null);
+  const [exitingCards, setExitingCards] = useState<ExitingCardSnapshot[]>([]);
 
-  const busyRef = useRef(false);
-  const actionTokenRef = useRef(0);
-  const latestGroupKeyRef = useRef(activeGroupKey);
-  latestGroupKeyRef.current = activeGroupKey;
+  const exitIdRef = useRef(0);
+  const exitTimersRef = useRef<Map<number, number>>(new Map());
 
   const isDraggingRef = useRef(false);
   const didDragRef = useRef(false);
@@ -240,11 +256,31 @@ export function SwipeDeck({
     [shouldReduceMotion, x, y],
   );
 
+  const removeExitingCard = useCallback((id: number) => {
+    const timer = exitTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      exitTimersRef.current.delete(id);
+    }
+    setExitingCards((current) =>
+      current.some((card) => card.id === id)
+        ? current.filter((card) => card.id !== id)
+        : current,
+    );
+  }, []);
+
+  useEffect(() => {
+    const timers = exitTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
   // Reset card state cleanly whenever the top card changes (advancement or source tab switch)
   useEffect(() => {
-    actionTokenRef.current += 1;
-    busyRef.current = false;
-    setPendingAction(null);
     setActiveItemIndex(0);
     setLightboxOpen(false);
     isDraggingRef.current = false;
@@ -261,7 +297,7 @@ export function SwipeDeck({
     if (typeof Image === "undefined") {
       return;
     }
-    const upcoming = groups.slice(1, 3);
+    const upcoming = groups.slice(1, 4);
     upcoming.forEach((group) => {
       const preview = group.items.find((item) => item.kind === "image");
       if (preview?.url) {
@@ -272,45 +308,69 @@ export function SwipeDeck({
   }, [groups]);
 
   const triggerAction = useCallback(
-    async (action: SwipeAction, source: "drag" | "button" | "keyboard") => {
-      if (!activeGroup || busyRef.current) {
+    (action: SwipeAction, source: "drag" | "button" | "keyboard") => {
+      if (!activeGroup) {
         return;
       }
 
       const groupToModerate = activeGroup;
-      const groupKeyAtStart = activeGroupKey;
-      const token = ++actionTokenRef.current;
+      const startX = source === "drag" ? x.get() : 0;
+      const startY = source === "drag" ? y.get() : 0;
 
-      busyRef.current = true;
-      setPendingAction(action);
+      // Reset active card coordinates immediately so the next card appears cleanly centered at 0ms
+      x.stop();
+      y.stop();
+      x.set(0);
+      y.set(0);
+      isDraggingRef.current = false;
+      didDragRef.current = false;
+      cancelledPointerRef.current = false;
+      pointerStartRef.current = null;
 
-      try {
-        if (source !== "keyboard" && !shouldReduceMotion) {
-          const target = getExitTarget(action);
-          void animate(x, target.x, {
-            duration: 0.18,
-            ease: [0.23, 1, 0.32, 1],
-          });
-          void animate(y, target.y, {
-            duration: 0.18,
-            ease: [0.23, 1, 0.32, 1],
-          });
-        }
-        await onAction(groupToModerate, action);
-      } catch {
-        // Error notifications are handled by the caller's mutation onError;
-        // always recover the card cleanly in finally so the deck never bricks.
-      } finally {
-        if (actionTokenRef.current === token) {
-          busyRef.current = false;
-          setPendingAction(null);
-          if (latestGroupKeyRef.current === groupKeyAtStart) {
-            resetCardPosition(source === "keyboard" || shouldReduceMotion);
+      if (source !== "keyboard" && !shouldReduceMotion) {
+        const previewItem =
+          groupToModerate.items.find((item) => item.kind === "image") ??
+          groupToModerate.items[0];
+        const ghostId = ++exitIdRef.current;
+        const startRotate = Math.max(-10, Math.min(10, (startX / 240) * 10));
+        const ghost: ExitingCardSnapshot = {
+          id: ghostId,
+          action,
+          previewUrl:
+            previewItem?.kind === "image" && previewItem.url?.trim()
+              ? previewItem.url
+              : undefined,
+          kind: previewItem?.kind ?? "image",
+          startX,
+          startY,
+          startRotate,
+        };
+
+        setExitingCards((current) => {
+          const next = [...current, ghost];
+          if (next.length > MAX_EXITING_CARDS) {
+            const dropped = next.shift();
+            if (dropped) {
+              const droppedTimer = exitTimersRef.current.get(dropped.id);
+              if (droppedTimer !== undefined) {
+                window.clearTimeout(droppedTimer);
+                exitTimersRef.current.delete(dropped.id);
+              }
+            }
           }
-        }
+          return next;
+        });
+
+        const cleanupTimer = window.setTimeout(() => {
+          removeExitingCard(ghostId);
+        }, EXIT_CLEANUP_FALLBACK_MS);
+        exitTimersRef.current.set(ghostId, cleanupTimer);
       }
+
+      // Fire optimistic moderation immediately without blocking the next card
+      void Promise.resolve(onAction(groupToModerate, action)).catch(() => undefined);
     },
-    [activeGroup, activeGroupKey, onAction, resetCardPosition, shouldReduceMotion, x, y],
+    [activeGroup, onAction, removeExitingCard, shouldReduceMotion, x, y],
   );
 
   // Instant keyboard shortcuts (zero animation delay, ignored in inputs/dialogs)
@@ -321,7 +381,7 @@ export function SwipeDeck({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
-        busyRef.current ||
+        event.repeat ||
         lightboxOpen ||
         event.metaKey ||
         event.ctrlKey ||
@@ -337,16 +397,16 @@ export function SwipeDeck({
 
       if (event.key === "ArrowLeft" && !inTabList) {
         event.preventDefault();
-        void triggerAction("notok", "keyboard");
+        triggerAction("notok", "keyboard");
       } else if (event.key === "ArrowRight" && !inTabList) {
         event.preventDefault();
-        void triggerAction("ok", "keyboard");
+        triggerAction("ok", "keyboard");
       } else if (event.key === "ArrowUp" && !inTabList) {
         event.preventDefault();
-        void triggerAction("push", "keyboard");
+        triggerAction("push", "keyboard");
       } else if (event.key === "ArrowDown" && !inTabList) {
         event.preventDefault();
-        void triggerAction("schedule", "keyboard");
+        triggerAction("schedule", "keyboard");
       } else if (
         (event.key === " " || event.key === "Enter") &&
         !isInteractiveActivationTarget(event.target)
@@ -414,7 +474,7 @@ export function SwipeDeck({
 
     const action = resolveSwipeFromPan(info.offset, info.velocity);
     if (action) {
-      void triggerAction(action, "drag");
+      triggerAction(action, "drag");
     } else {
       resetCardPosition(false);
     }
@@ -475,7 +535,6 @@ export function SwipeDeck({
     );
   }
 
-  const isBusy = pendingAction !== null;
   const caption =
     activeGroup.caption ||
     activeItem?.caption ||
@@ -538,8 +597,8 @@ export function SwipeDeck({
         <motion.div
           key={activeGroupKey}
           data-testid="swipe-active-card"
-          data-busy={isBusy ? "true" : "false"}
-          drag={!isBusy && !lightboxOpen}
+          data-busy="false"
+          drag={!lightboxOpen}
           dragMomentum={false}
           dragElastic={0.85}
           style={{ x, y, rotate }}
@@ -549,10 +608,7 @@ export function SwipeDeck({
           onPointerCancel={handleCardPointerCancel}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
-          className={cn(
-            "relative z-10 flex flex-col overflow-hidden rounded-[14px] border border-border bg-surface text-text touch-none",
-            isBusy ? "cursor-wait" : "cursor-grab active:cursor-grabbing",
-          )}
+          className="relative z-10 flex cursor-grab flex-col overflow-hidden rounded-[14px] border border-border bg-surface text-text touch-none active:cursor-grabbing"
         >
           {/* Media viewport */}
           <div className="relative h-[clamp(240px,46dvh,420px)] w-full overflow-hidden bg-surface-2 lg:h-[min(60vh,560px)]">
@@ -732,6 +788,78 @@ export function SwipeDeck({
             )}
           </div>
         </motion.div>
+
+        {/* Non-blocking fly-out visual ghosts so swipes animate ~150ms without delaying the next card */}
+        {exitingCards.map((ghost) => {
+          const target = getExitTarget(ghost.action);
+          return (
+            <motion.div
+              key={ghost.id}
+              aria-hidden="true"
+              initial={{
+                x: ghost.startX,
+                y: ghost.startY,
+                rotate: ghost.startRotate,
+                opacity: 1,
+              }}
+              animate={{
+                x: target.x,
+                y: target.y,
+                rotate: target.rotate,
+                opacity: 0,
+              }}
+              transition={{
+                duration: EXIT_ANIMATION_DURATION_S,
+                ease: [0.23, 1, 0.32, 1],
+              }}
+              onAnimationComplete={() => removeExitingCard(ghost.id)}
+              className="pointer-events-none absolute inset-0 z-20 flex flex-col overflow-hidden rounded-[14px] border border-border bg-surface shadow-md"
+            >
+              <div className="relative h-[clamp(240px,46dvh,420px)] w-full overflow-hidden bg-surface-2 lg:h-[min(60vh,560px)]">
+                {ghost.previewUrl ? (
+                  <img
+                    src={ghost.previewUrl}
+                    alt=""
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-text-muted">
+                    {ghost.kind === "image" ? (
+                      <Images className="h-8 w-8" />
+                    ) : (
+                      <Film className="h-8 w-8" />
+                    )}
+                  </div>
+                )}
+
+                <span
+                  className={cn(
+                    "absolute top-4 inline-flex h-9 w-9 items-center justify-center rounded-[10px] shadow-md",
+                    ghost.action === "ok" &&
+                      "left-4 bg-success-solid text-success-fg",
+                    ghost.action === "notok" &&
+                      "right-4 bg-danger-solid text-danger-fg",
+                    ghost.action === "push" &&
+                      "left-1/2 -translate-x-1/2 bg-accent text-accent-fg",
+                    ghost.action === "schedule" &&
+                      "top-auto bottom-4 left-1/2 -translate-x-1/2 bg-scheduled text-accent-fg",
+                  )}
+                >
+                  {ghost.action === "ok" ? (
+                    <Layers className="h-4 w-4" />
+                  ) : ghost.action === "notok" ? (
+                    <X className="h-4 w-4" />
+                  ) : ghost.action === "push" ? (
+                    <Send className="h-4 w-4" />
+                  ) : (
+                    <Clock className="h-4 w-4" />
+                  )}
+                </span>
+              </div>
+              <div className="flex-1 border-t border-border bg-surface px-4 py-3" />
+            </motion.div>
+          );
+        })}
       </div>
 
       {/* Dedicated 4-button action dock OUTSIDE the card so it never overlaps caption/source */}
@@ -742,8 +870,7 @@ export function SwipeDeck({
         <Button
           variant="danger"
           size="md"
-          disabled={isBusy}
-          onClick={() => void triggerAction("notok", "button")}
+          onClick={() => triggerAction("notok", "button")}
           className="justify-between sm:justify-center"
         >
           <span className="inline-flex items-center gap-1.5">
@@ -755,8 +882,7 @@ export function SwipeDeck({
 
         <button
           type="button"
-          disabled={isBusy}
-          onClick={() => void triggerAction("schedule", "button")}
+          onClick={() => triggerAction("schedule", "button")}
           className="tap-pressable inline-flex h-9 cursor-pointer items-center justify-between gap-2 rounded-[10px] border border-scheduled/35 bg-scheduled-soft px-3.5 text-sm font-medium whitespace-nowrap text-scheduled-ink select-none hover:opacity-90 disabled:pointer-events-none disabled:opacity-45 sm:justify-center [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0"
         >
           <span className="inline-flex items-center gap-1.5">
@@ -769,8 +895,7 @@ export function SwipeDeck({
         <Button
           variant="primary"
           size="md"
-          disabled={isBusy}
-          onClick={() => void triggerAction("push", "button")}
+          onClick={() => triggerAction("push", "button")}
           className="justify-between sm:justify-center"
         >
           <span className="inline-flex items-center gap-1.5">
@@ -783,8 +908,7 @@ export function SwipeDeck({
         <Button
           variant="success"
           size="md"
-          disabled={isBusy}
-          onClick={() => void triggerAction("ok", "button")}
+          onClick={() => triggerAction("ok", "button")}
           className="justify-between sm:justify-center"
         >
           <span className="inline-flex items-center gap-1.5">

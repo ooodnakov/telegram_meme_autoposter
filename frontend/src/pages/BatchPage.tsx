@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { CalendarClock, Layers3, RefreshCw, Send, Trash2 } from "lucide-react";
@@ -20,9 +20,18 @@ import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
-import { api } from "@/lib/api";
-import { normalizeScheduledAtForApi } from "@/lib/datetime";
+import { api, type MediaGroup } from "@/lib/api";
+import { formatDisplayDate, normalizeScheduledAtForApi } from "@/lib/datetime";
 import { formatItemCount } from "@/lib/i18n";
+import {
+  ALL_MODERATION_INVALIDATION_KEYS,
+  formatMediaGroupToastDescription,
+  getModerationActionToastKey,
+  getModerationDashboardDeltas,
+  getVisibleMediaGroups,
+  runOptimisticGroupRemoval,
+  useOptimisticModeration,
+} from "@/lib/optimistic-moderation";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { batchRoute } from "@/router";
@@ -37,19 +46,17 @@ export function BatchPage() {
   const { page } = batchRoute.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const optimistic = useOptimisticModeration();
   const { language, t } = useSession();
   const [scheduleInputs, setScheduleInputs] = useState<Record<string, string>>({});
+  const lastRefillKeyRef = useRef<string>("");
 
   const invalidateBatchCaches = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["batch"] }),
-      queryClient.invalidateQueries({ queryKey: ["queue"] }),
-      queryClient.invalidateQueries({ queryKey: ["posts"] }),
-      queryClient.invalidateQueries({ queryKey: ["swipe-review"] }),
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-      queryClient.invalidateQueries({ queryKey: ["stats"] }),
-      queryClient.invalidateQueries({ queryKey: ["events"] }),
-    ]);
+    await Promise.all(
+      ALL_MODERATION_INVALIDATION_KEYS.map((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] }),
+      ),
+    );
   };
 
   const query = useQuery({
@@ -68,51 +75,137 @@ export function BatchPage() {
     }
   }, [navigate, page, query.data, query.isPlaceholderData]);
 
+  const visible = useMemo(
+    () => getVisibleMediaGroups(query.data, optimistic, "batch"),
+    [query.data, optimistic],
+  );
+
+  const settledHiddenCount = optimistic.settledHiddenByScope.batch.size;
+
+  // If the current page empties while more batch items exist and nothing is in flight,
+  // trigger at most one clean refill without looping on dataUpdatedAt.
+  useEffect(() => {
+    if (visible.items.length > 0) {
+      lastRefillKeyRef.current = "";
+      return;
+    }
+    if (
+      query.data &&
+      !query.isPlaceholderData &&
+      visible.totalItems > 0 &&
+      !query.isFetching &&
+      optimistic.inFlightCount === 0 &&
+      settledHiddenCount === 0
+    ) {
+      const refillKey = `${page}:${visible.totalItems}`;
+      if (lastRefillKeyRef.current !== refillKey) {
+        lastRefillKeyRef.current = refillKey;
+        void query.refetch();
+      }
+    }
+  }, [
+    optimistic.inFlightCount,
+    page,
+    query,
+    settledHiddenCount,
+    visible.items.length,
+    visible.totalItems,
+  ]);
+
   const sendMutation = useMutation({
     mutationFn: () => api.sendBatch(),
-    onSuccess: async () => {
-      toast.success(t("batchSent"));
+    onSuccess: async (result) => {
+      const description =
+        typeof result?.processed_groups === "number" &&
+        result.processed_groups > 0
+          ? formatItemCount(result.processed_groups, language)
+          : undefined;
+      toast.success(
+        t("batchSent"),
+        description ? { description } : undefined,
+      );
       if (page !== 1) {
         void navigate({ to: "/batch", search: { page: 1 }, replace: true });
       }
       await invalidateBatchCaches();
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => {
+      toast.error(t("toastActionFailed"), { description: error.message });
+    },
   });
 
-  const scheduleMutation = useMutation({
-    mutationFn: (payload: { groupKey: string; paths: string[]; scheduled_at: string }) =>
-      api.manualSchedule({
-        origin: "batch",
-        paths: payload.paths,
-        scheduled_at: payload.scheduled_at,
-      }),
-    onSuccess: async (_data, variables) => {
-      setScheduleInputs((current) => {
-        if (!(variables.groupKey in current)) {
-          return current;
+  const handleManualSchedule = (
+    group: MediaGroup,
+    groupKey: string,
+    scheduledAt: string,
+  ) => {
+    const paths = group.items.map((item) => item.path);
+    const previousInput = scheduleInputs[groupKey];
+
+    setScheduleInputs((current) => {
+      if (!(groupKey in current)) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[groupKey];
+      return next;
+    });
+
+    const itemLabel = formatMediaGroupToastDescription(group, paths);
+    const displayDate = formatDisplayDate(scheduledAt);
+    const description = itemLabel ? `${displayDate} · ${itemLabel}` : displayDate;
+
+    void runOptimisticGroupRemoval({
+      queryClient,
+      scope: "batch",
+      paths,
+      dashboardDeltas: getModerationDashboardDeltas("batch", "schedule"),
+      request: () =>
+        api.manualSchedule({
+          origin: "batch",
+          paths,
+          scheduled_at: scheduledAt,
+        }),
+      successToast: {
+        title: t("toastScheduled"),
+        description,
+      },
+      errorToastTitle: t("toastScheduleFailed"),
+      onRollback: () => {
+        if (previousInput !== undefined) {
+          setScheduleInputs((current) =>
+            groupKey in current
+              ? current
+              : {
+                  ...current,
+                  [groupKey]: previousInput,
+                },
+          );
         }
-        const next = { ...current };
-        delete next[variables.groupKey];
-        return next;
-      });
-      await invalidateBatchCaches();
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
+      },
+    });
+  };
 
-  const actionMutation = useMutation({
-    mutationFn: (payload: { action: BatchAction; paths: string[]; groupKey: string }) =>
-      api.postAction({
-        action: payload.action,
-        origin: "batch",
-        paths: payload.paths,
-      }),
-    onSuccess: async () => {
-      await invalidateBatchCaches();
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
+  const handleBatchAction = (group: MediaGroup, action: BatchAction) => {
+    const paths = group.items.map((item) => item.path);
+    void runOptimisticGroupRemoval({
+      queryClient,
+      scope: "batch",
+      paths,
+      dashboardDeltas: getModerationDashboardDeltas("batch", action),
+      request: () =>
+        api.postAction({
+          action,
+          origin: "batch",
+          paths,
+        }),
+      successToast: {
+        title: t(getModerationActionToastKey(action)),
+        description: formatMediaGroupToastDescription(group, paths),
+      },
+      errorToastTitle: t("toastActionFailed"),
+    });
+  };
 
   const handlePageChange = (nextPage: number) => {
     void navigate({
@@ -136,20 +229,24 @@ export function BatchPage() {
   }
 
   const isGlobalBusy = sendMutation.isPending;
-  const hasItems = query.data.total_items > 0 && query.data.items.length > 0;
+  const hasItems = visible.totalItems > 0 && visible.items.length > 0;
+  const isWaitingForRefill =
+    visible.items.length === 0 &&
+    visible.totalItems > 0 &&
+    (query.isFetching || optimistic.scopeCounts.batch > 0);
   const headerDescription =
     query.data.total_pages > 1
-      ? `${formatItemCount(query.data.total_items, language)} · ${t("pageOf", {
+      ? `${formatItemCount(visible.totalItems, language)} · ${t("pageOf", {
           page: query.data.page,
           total: query.data.total_pages,
         })}`
-      : formatItemCount(query.data.total_items, language);
+      : formatItemCount(visible.totalItems, language);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t("itemsInBatch")}
-        count={query.data.total_items}
+        count={visible.totalItems}
         description={headerDescription}
         actions={
           <>
@@ -199,27 +296,20 @@ export function BatchPage() {
         }
       />
 
-      {query.data.items.length === 0 ? (
+      {isWaitingForRefill ? (
+        <LoadingState label={t("loading")} />
+      ) : visible.items.length === 0 ? (
         <EmptyState
           title={t("noBatch")}
           icon={<Layers3 className="h-5 w-5" />}
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {query.data.items.map((group) => {
+          {visible.items.map((group) => {
             const paths = group.items.map((item) => item.path);
             const groupKey = getGroupKey(paths);
             const scheduleValue = scheduleInputs[groupKey] ?? "";
             const normalizedScheduledAt = normalizeScheduledAtForApi(scheduleValue);
-
-            const isSchedulingGroup =
-              scheduleMutation.isPending && scheduleMutation.variables?.groupKey === groupKey;
-            const activeAction =
-              actionMutation.isPending && actionMutation.variables?.groupKey === groupKey
-                ? actionMutation.variables.action
-                : null;
-            const isCardBusy =
-              isGlobalBusy || scheduleMutation.isPending || actionMutation.isPending;
 
             return (
               <MediaGroupCard
@@ -239,27 +329,27 @@ export function BatchPage() {
                             [groupKey]: nextIso,
                           }))
                         }
-                        disabled={isCardBusy}
+                        disabled={isGlobalBusy}
                         className="bg-surface sm:flex-1"
                       />
                       <Button
                         variant="outline"
                         size="md"
                         className="shrink-0"
-                        disabled={!normalizedScheduledAt || isCardBusy}
+                        disabled={!normalizedScheduledAt || isGlobalBusy}
                         onClick={() => {
                           if (!normalizedScheduledAt) {
                             return;
                           }
-                          scheduleMutation.mutate({
+                          handleManualSchedule(
+                            group,
                             groupKey,
-                            paths,
-                            scheduled_at: normalizedScheduledAt,
-                          });
+                            normalizedScheduledAt,
+                          );
                         }}
                       >
                         <CalendarClock className="h-4 w-4" />
-                        <span>{isSchedulingGroup ? t("loading") : t("schedule")}</span>
+                        <span>{t("schedule")}</span>
                       </Button>
                     </div>
                   </div>
@@ -269,36 +359,22 @@ export function BatchPage() {
                     <Button
                       variant="success"
                       size="sm"
-                      disabled={isCardBusy}
-                      onClick={() =>
-                        actionMutation.mutate({
-                          action: "push",
-                          groupKey,
-                          paths,
-                        })
-                      }
+                      disabled={isGlobalBusy}
+                      onClick={() => handleBatchAction(group, "push")}
                     >
                       <Send className="h-4 w-4" />
-                      <span>{activeAction === "push" ? t("loading") : t("pushNow")}</span>
+                      <span>{t("pushNow")}</span>
                     </Button>
 
                     <Button
                       variant="outline"
                       size="sm"
                       className="text-danger-ink hover:bg-danger-soft hover:border-transparent"
-                      disabled={isCardBusy}
-                      onClick={() =>
-                        actionMutation.mutate({
-                          action: "remove_batch",
-                          groupKey,
-                          paths,
-                        })
-                      }
+                      disabled={isGlobalBusy}
+                      onClick={() => handleBatchAction(group, "remove_batch")}
                     >
                       <Trash2 className="h-4 w-4" />
-                      <span>
-                        {activeAction === "remove_batch" ? t("loading") : t("remove")}
-                      </span>
+                      <span>{t("remove")}</span>
                     </Button>
                   </>
                 }

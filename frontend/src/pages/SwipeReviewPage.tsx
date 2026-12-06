@@ -1,34 +1,38 @@
-import { useCallback, useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Lightbulb, RefreshCw } from "lucide-react";
-import { toast } from "sonner";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { FileText, Lightbulb, Loader2, RefreshCw } from "lucide-react";
 import { SwipeDeck, type SwipeAction } from "@/components/media/SwipeDeck";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { api, type MediaGroup } from "@/lib/api";
+import {
+  formatMediaGroupToastDescription,
+  getModerationActionToastKey,
+  getModerationDashboardDeltas,
+  getVisibleMediaGroups,
+  isMediaGroupHidden,
+  runOptimisticGroupRemoval,
+  useOptimisticModeration,
+} from "@/lib/optimistic-moderation";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 
 type SwipeSourceTab = "posts" | "suggestions";
 
-const MODERATION_INVALIDATION_KEYS = [
-  "swipe-review",
-  "posts",
-  "suggestions",
-  "batch",
-  "queue",
-  "trash",
-  "dashboard",
-  "stats",
-  "events",
-] as const;
+const PREFETCH_REMAINING_THRESHOLD = 5;
+
+function getGroupKey(group: MediaGroup): string {
+  return group.group_id || group.items.map((item) => item.path).join("|");
+}
 
 export function SwipeReviewPage() {
   const { t } = useSession();
   const queryClient = useQueryClient();
+  const optimistic = useOptimisticModeration();
   const [sourceTab, setSourceTab] = useState<SwipeSourceTab>("posts");
+  const lastRefillKeyRef = useRef<string>("");
 
   const postsQuery = useQuery({
     queryKey: ["swipe-review", "posts", 1],
@@ -40,64 +44,153 @@ export function SwipeReviewPage() {
     queryFn: () => api.getSuggestions(1),
   });
 
+  const postsVisible = useMemo(
+    () => getVisibleMediaGroups(postsQuery.data, optimistic, "posts"),
+    [postsQuery.data, optimistic],
+  );
+  const suggestionsVisible = useMemo(
+    () => getVisibleMediaGroups(suggestionsQuery.data, optimistic, "suggestions"),
+    [suggestionsQuery.data, optimistic],
+  );
+
   const activeQuery = sourceTab === "posts" ? postsQuery : suggestionsQuery;
   const activeData = activeQuery.data;
+  const activePrimaryVisible =
+    sourceTab === "posts" ? postsVisible : suggestionsVisible;
 
-  // Prefetch page 2 when the active deck runs low so pagination stays seamless
-  useEffect(() => {
-    if (
-      activeData &&
-      activeData.total_pages > 1 &&
-      activeData.items.length > 0 &&
-      activeData.items.length <= 4
-    ) {
-      void queryClient.prefetchQuery({
-        queryKey: ["swipe-review", sourceTab, 2],
-        queryFn: () =>
-          sourceTab === "posts" ? api.getPosts(2) : api.getSuggestions(2),
-      });
-    }
-  }, [activeData, queryClient, sourceTab]);
+  const hasMorePages = Boolean(
+    activeData &&
+      (activeData.total_pages > 1 ||
+        activePrimaryVisible.totalItems > activePrimaryVisible.items.length),
+  );
 
-  const mutation = useMutation({
-    mutationFn: (payload: {
-      action: SwipeAction;
-      origin: SwipeSourceTab;
-      paths: string[];
-    }) => api.postAction(payload),
-    onSuccess: async () => {
-      await Promise.all(
-        MODERATION_INVALIDATION_KEYS.map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
-    },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
+  const shouldPrefetchNextPage = Boolean(
+    hasMorePages &&
+      activePrimaryVisible.items.length <= PREFETCH_REMAINING_THRESHOLD,
+  );
+
+  // Seamlessly prefetch page 2 when remaining visible cards drop to <= 5 so rapid swiping never stalls
+  const nextPageQuery = useQuery({
+    queryKey: ["swipe-review", sourceTab, 2],
+    queryFn: () =>
+      sourceTab === "posts" ? api.getPosts(2) : api.getSuggestions(2),
+    enabled: shouldPrefetchNextPage,
   });
 
-  const { mutateAsync } = mutation;
+  const { visibleGroups, extraHiddenOnNextPage } = useMemo(() => {
+    const merged: MediaGroup[] = [...activePrimaryVisible.items];
+    const nextItems = nextPageQuery.data?.items;
+    if (!nextItems || nextItems.length === 0) {
+      return { visibleGroups: merged, extraHiddenOnNextPage: 0 };
+    }
+
+    const primaryKeys = new Set(
+      (activeData?.items ?? []).map(getGroupKey),
+    );
+    const seenKeys = new Set(merged.map(getGroupKey));
+    let extraHidden = 0;
+
+    for (const group of nextItems) {
+      const key = getGroupKey(group);
+      if (isMediaGroupHidden(optimistic, sourceTab, group)) {
+        if (!primaryKeys.has(key)) {
+          extraHidden += 1;
+        }
+        continue;
+      }
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        merged.push(group);
+      }
+    }
+    return { visibleGroups: merged, extraHiddenOnNextPage: extraHidden };
+  }, [
+    activeData?.items,
+    activePrimaryVisible.items,
+    nextPageQuery.data,
+    optimistic,
+    sourceTab,
+  ]);
+
+  const postsCount =
+    sourceTab === "posts"
+      ? Math.max(0, postsVisible.totalItems - extraHiddenOnNextPage)
+      : postsVisible.totalItems;
+  const suggestionsCount =
+    sourceTab === "suggestions"
+      ? Math.max(0, suggestionsVisible.totalItems - extraHiddenOnNextPage)
+      : suggestionsVisible.totalItems;
+  const activeCount = sourceTab === "posts" ? postsCount : suggestionsCount;
+  const pendingCount =
+    optimistic.scopeCounts.posts + optimistic.scopeCounts.suggestions;
+  const settledHiddenCount = optimistic.settledHiddenByScope[sourceTab].size;
+
+  // If visible deck emptied while more items exist on subsequent pages and nothing is in flight,
+  // trigger at most one clean refill without looping on dataUpdatedAt.
+  useEffect(() => {
+    if (visibleGroups.length > 0) {
+      lastRefillKeyRef.current = "";
+      return;
+    }
+    if (
+      activeData &&
+      activeCount > 0 &&
+      !activeQuery.isFetching &&
+      !nextPageQuery.isFetching &&
+      optimistic.inFlightCount === 0 &&
+      settledHiddenCount === 0
+    ) {
+      const refillKey = `${sourceTab}:${activeCount}`;
+      if (lastRefillKeyRef.current !== refillKey) {
+        lastRefillKeyRef.current = refillKey;
+        void activeQuery.refetch();
+      }
+    }
+  }, [
+    activeCount,
+    activeData,
+    activeQuery,
+    nextPageQuery.isFetching,
+    optimistic.inFlightCount,
+    settledHiddenCount,
+    sourceTab,
+    visibleGroups.length,
+  ]);
 
   const handleAction = useCallback(
-    async (group: MediaGroup, action: SwipeAction) => {
-      await mutateAsync({
-        action,
-        origin: sourceTab,
-        paths: group.items.map((item) => item.path),
+    (group: MediaGroup, action: SwipeAction) => {
+      const paths = group.items.map((item) => item.path);
+      void runOptimisticGroupRemoval({
+        queryClient,
+        scope: sourceTab,
+        paths,
+        dashboardDeltas: getModerationDashboardDeltas(sourceTab, action),
+        request: () =>
+          api.postAction({
+            action,
+            origin: sourceTab,
+            paths,
+          }),
+        successToast: {
+          title: t(getModerationActionToastKey(action)),
+          description: formatMediaGroupToastDescription(group, paths),
+        },
+        errorToastTitle: t("toastActionFailed"),
       });
     },
-    [mutateAsync, sourceTab],
+    [queryClient, sourceTab, t],
   );
 
   const handleRefresh = () => {
     void Promise.all([postsQuery.refetch(), suggestionsQuery.refetch()]);
   };
 
-  const postsCount = postsQuery.data?.total_items ?? 0;
-  const suggestionsCount = suggestionsQuery.data?.total_items ?? 0;
-  const activeCount = sourceTab === "posts" ? postsCount : suggestionsCount;
   const isRefreshing = postsQuery.isFetching || suggestionsQuery.isFetching;
+  const isWaitingForRefill =
+    Boolean(activeData) &&
+    visibleGroups.length === 0 &&
+    activeCount > 0 &&
+    (activeQuery.isFetching || nextPageQuery.isFetching || pendingCount > 0);
 
   const headerDescription = `${t("swipeLeft")}: ${t("reject")} · ${t("swipeRight")}: ${t("sendToBatch")} · ${t("swipeUp")}: ${t("pushNow")} · ${t("swipeDown")}: ${t("schedule")}`;
 
@@ -126,8 +219,8 @@ export function SwipeReviewPage() {
         }
       />
 
-      {/* Source switcher tabs (+ compact mobile refresh) */}
-      <div className="flex items-center justify-between gap-2">
+      {/* Source switcher tabs + non-blocking sync indicator (+ compact mobile refresh) */}
+      <div className="flex min-h-9 items-center justify-between gap-2">
         <Tabs
           value={sourceTab}
           onValueChange={(nextValue) => {
@@ -154,21 +247,35 @@ export function SwipeReviewPage() {
           </TabsList>
         </Tabs>
 
-        <Button
-          variant="outline"
-          size="icon"
-          disabled={isRefreshing}
-          onClick={handleRefresh}
-          aria-label={t("refresh")}
-          className="h-9 w-9 shrink-0 lg:hidden"
-        >
-          <RefreshCw
-            className={cn(
-              "h-4 w-4",
-              isRefreshing && "animate-spin motion-reduce:animate-none",
-            )}
-          />
-        </Button>
+        <div className="flex items-center gap-2">
+          {pendingCount > 0 ? (
+            <span
+              data-testid="swipe-sync-pill"
+              role="status"
+              aria-live="polite"
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface-2 px-2.5 text-xs font-medium text-text-secondary tabular-nums"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent motion-reduce:animate-none" />
+              <span>{t("syncingCount", { count: pendingCount })}</span>
+            </span>
+          ) : null}
+
+          <Button
+            variant="outline"
+            size="icon"
+            disabled={isRefreshing}
+            onClick={handleRefresh}
+            aria-label={t("refresh")}
+            className="h-9 w-9 shrink-0 lg:hidden"
+          >
+            <RefreshCw
+              className={cn(
+                "h-4 w-4",
+                isRefreshing && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+          </Button>
+        </div>
       </div>
 
       {/* Main deck viewport */}
@@ -182,10 +289,12 @@ export function SwipeReviewPage() {
           retryLabel={t("retry")}
           onRetry={() => void activeQuery.refetch()}
         />
+      ) : isWaitingForRefill ? (
+        <LoadingState label={t("loading")} />
       ) : (
         <SwipeDeck
           key={sourceTab}
-          groups={activeData?.items ?? []}
+          groups={visibleGroups}
           totalItems={activeCount}
           onAction={handleAction}
           isRefreshing={isRefreshing}

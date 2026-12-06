@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   keepPreviousData,
-  useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -17,7 +16,6 @@ import {
   Send,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { MediaGroupCard } from "@/components/media/MediaGroupCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -25,8 +23,16 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
 import { Select, type SelectOption } from "@/components/ui/Select";
-import { api, type PostsFilters } from "@/lib/api";
+import { api, type MediaGroup, type PostsFilters } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
+import {
+  formatMediaGroupToastDescription,
+  getModerationActionToastKey,
+  getModerationDashboardDeltas,
+  getVisibleMediaGroups,
+  runOptimisticGroupRemoval,
+  useOptimisticModeration,
+} from "@/lib/optimistic-moderation";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { postsRoute } from "@/router";
@@ -35,25 +41,6 @@ type ModerationAction = "ok" | "schedule" | "push" | "notok";
 type GridDensity = "comfortable" | "compact";
 
 const SEARCH_DEBOUNCE_MS = 250;
-
-const MODERATION_INVALIDATION_KEYS = [
-  "posts",
-  "suggestions",
-  "batch",
-  "queue",
-  "trash",
-  "swipe-review",
-  "dashboard",
-  "stats",
-  "events",
-] as const;
-
-const ACTION_LABEL_KEYS: Record<ModerationAction, TranslationKey> = {
-  ok: "sendToBatch",
-  schedule: "schedule",
-  push: "pushNow",
-  notok: "reject",
-};
 
 const KIND_OPTIONS: ReadonlyArray<{
   value: PostsFilters["kind"];
@@ -76,11 +63,13 @@ const LAYOUT_OPTIONS: ReadonlyArray<{
 export function PostsPage() {
   const { t } = useSession();
   const queryClient = useQueryClient();
+  const optimistic = useOptimisticModeration();
   const search = postsRoute.useSearch();
   const navigate = postsRoute.useNavigate();
 
   const [searchInput, setSearchInput] = useState(search.q);
   const [density, setDensity] = useState<GridDensity>("comfortable");
+  const lastRefillKeyRef = useRef<string>("");
 
   // Sync local search input when URL changes externally (e.g., clear filters or history nav)
   useEffect(() => {
@@ -138,25 +127,66 @@ export function PostsPage() {
     }
   }, [navigate, query.data, query.isPlaceholderData, search.page]);
 
-  const mutation = useMutation({
-    mutationFn: (payload: { action: ModerationAction; paths: string[] }) =>
-      api.postAction({
-        action: payload.action,
-        origin: "posts",
-        paths: payload.paths,
-      }),
-    onSuccess: async (_result, variables) => {
-      toast.success(t(ACTION_LABEL_KEYS[variables.action]));
-      await Promise.all(
-        MODERATION_INVALIDATION_KEYS.map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
-    },
-    onError: (error: Error) => {
-      toast.error(error.message);
-    },
-  });
+  const visible = useMemo(
+    () => getVisibleMediaGroups(query.data, optimistic, "posts"),
+    [query.data, optimistic],
+  );
+
+  const settledHiddenCount = optimistic.settledHiddenByScope.posts.size;
+
+  // If the current page empties while more items exist on subsequent pages and nothing is in flight,
+  // trigger at most one clean refill without looping on dataUpdatedAt.
+  useEffect(() => {
+    if (visible.items.length > 0) {
+      lastRefillKeyRef.current = "";
+      return;
+    }
+    if (
+      query.data &&
+      !query.isPlaceholderData &&
+      visible.totalItems > 0 &&
+      !query.isFetching &&
+      optimistic.inFlightCount === 0 &&
+      settledHiddenCount === 0
+    ) {
+      const refillKey = `${search.page}:${visible.totalItems}`;
+      if (lastRefillKeyRef.current !== refillKey) {
+        lastRefillKeyRef.current = refillKey;
+        void query.refetch();
+      }
+    }
+  }, [
+    optimistic.inFlightCount,
+    query,
+    search.page,
+    settledHiddenCount,
+    visible.items.length,
+    visible.totalItems,
+  ]);
+
+  const handleModerationAction = (
+    group: MediaGroup,
+    action: ModerationAction,
+  ) => {
+    const paths = group.items.map((item) => item.path);
+    void runOptimisticGroupRemoval({
+      queryClient,
+      scope: "posts",
+      paths,
+      dashboardDeltas: getModerationDashboardDeltas("posts", action),
+      request: () =>
+        api.postAction({
+          action,
+          origin: "posts",
+          paths,
+        }),
+      successToast: {
+        title: t(getModerationActionToastKey(action)),
+        description: formatMediaGroupToastDescription(group, paths),
+      },
+      errorToastTitle: t("toastActionFailed"),
+    });
+  };
 
   const sourceOptions = useMemo<SelectOption<string>[]>(() => {
     const rawSources = query.data?.filters.sources ?? [];
@@ -245,15 +275,19 @@ export function PostsPage() {
   }
 
   const data = query.data!;
+  const isWaitingForRefill =
+    visible.items.length === 0 &&
+    visible.totalItems > 0 &&
+    (query.isFetching || optimistic.scopeCounts.posts > 0);
 
   return (
     <div className="space-y-5">
       <PageHeader
         title={t("posts")}
-        count={data.total_items}
+        count={visible.totalItems}
         description={
           hasActiveFilters
-            ? t("filteredItems", { count: data.total_items })
+            ? t("filteredItems", { count: visible.totalItems })
             : undefined
         }
         actions={
@@ -439,7 +473,9 @@ export function PostsPage() {
       </section>
 
       {/* Posts grid */}
-      {data.items.length === 0 ? (
+      {isWaitingForRefill ? (
+        <LoadingState label={t("loading")} />
+      ) : visible.items.length === 0 ? (
         <EmptyState
           title={hasActiveFilters ? t("noPostsMatchFilters") : t("noPosts")}
           icon={<FileText className="h-5 w-5" />}
@@ -479,7 +515,7 @@ export function PostsPage() {
             query.isPlaceholderData && query.isFetching ? "opacity-65" : "opacity-100",
           )}
         >
-          {data.items.map((group) => {
+          {visible.items.map((group) => {
             const paths = group.items.map((item) => item.path);
             const groupKey = group.group_id || paths.join("|");
             return (
@@ -492,8 +528,7 @@ export function PostsPage() {
                     <Button
                       size="sm"
                       variant="success"
-                      disabled={mutation.isPending}
-                      onClick={() => mutation.mutate({ action: "ok", paths })}
+                      onClick={() => handleModerationAction(group, "ok")}
                     >
                       <Layers className="h-3.5 w-3.5" />
                       <span>{t("sendToBatch")}</span>
@@ -501,10 +536,7 @@ export function PostsPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      disabled={mutation.isPending}
-                      onClick={() =>
-                        mutation.mutate({ action: "schedule", paths })
-                      }
+                      onClick={() => handleModerationAction(group, "schedule")}
                     >
                       <Clock className="h-3.5 w-3.5" />
                       <span>{t("schedule")}</span>
@@ -512,8 +544,7 @@ export function PostsPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={mutation.isPending}
-                      onClick={() => mutation.mutate({ action: "push", paths })}
+                      onClick={() => handleModerationAction(group, "push")}
                     >
                       <Send className="h-3.5 w-3.5" />
                       <span>{t("pushNow")}</span>
@@ -521,8 +552,7 @@ export function PostsPage() {
                     <Button
                       size="sm"
                       variant="danger"
-                      disabled={mutation.isPending}
-                      onClick={() => mutation.mutate({ action: "notok", paths })}
+                      onClick={() => handleModerationAction(group, "notok")}
                     >
                       <X className="h-3.5 w-3.5" />
                       <span>{t("reject")}</span>

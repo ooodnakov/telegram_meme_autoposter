@@ -1,7 +1,16 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { MediaGroup, QueueItem } from "@/lib/api";
+import { resetOptimisticModerationStore } from "@/lib/optimistic-moderation";
 import { createAppQueryClient } from "@/lib/query-client";
 import { SessionProvider } from "@/providers/SessionProvider";
 import { ThemeProvider } from "@/providers/ThemeProvider";
@@ -56,6 +65,16 @@ vi.mock("@/lib/api", async () => {
 
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function renderAtRoute(initialPath: string) {
   const queryClient = createAppQueryClient();
   const router = createAppRouter(
@@ -78,6 +97,7 @@ function renderAtRoute(initialPath: string) {
 
 describe("QueuePage, BatchPage, and TrashPage", () => {
   beforeEach(() => {
+    resetOptimisticModerationStore();
     vi.clearAllMocks();
 
     apiMock.getSession.mockResolvedValue({
@@ -100,27 +120,32 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     });
   });
 
-  it("disables Save on QueuePage when schedule is unchanged and submits UTC ISO-8601 when edited", async () => {
+  it("optimistically updates QueuePage schedule, disables Save immediately, confirms via toast, and rolls back on error", async () => {
+    const queueItem: QueueItem = {
+      path: "photos/scheduled-cat.jpg",
+      name: "scheduled-cat.jpg",
+      url: "https://example.com/scheduled-cat.jpg",
+      mime_type: "image/jpeg",
+      kind: "image",
+      caption: "Morning cat meme",
+      source: "@cats_daily",
+      scheduled_at: "2026-08-15T12:00:00Z",
+      scheduled_ts: 1786795200,
+    };
+
     apiMock.getQueue.mockResolvedValue({
-      items: [
-        {
-          path: "photos/scheduled-cat.jpg",
-          name: "scheduled-cat.jpg",
-          url: "https://example.com/scheduled-cat.jpg",
-          mime_type: "image/jpeg",
-          kind: "image",
-          caption: "Morning cat meme",
-          source: "@cats_daily",
-          scheduled_at: "2026-08-15T12:00:00Z",
-          scheduled_ts: 1786795200,
-        },
-      ],
+      items: [queueItem],
       page: 1,
       per_page: 20,
       total_pages: 1,
       total_items: 1,
     });
-    apiMock.scheduleQueue.mockResolvedValue({ status: "ok" });
+
+    const dSaveOk = createDeferred<{ status: string }>();
+    const dSaveErr = createDeferred<{ status: string }>();
+    apiMock.scheduleQueue
+      .mockImplementationOnce(() => dSaveOk.promise)
+      .mockImplementationOnce(() => dSaveErr.promise);
 
     renderAtRoute("/queue");
 
@@ -142,43 +167,109 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     expect(saveButton).toBeEnabled();
     fireEvent.click(saveButton);
 
-    await waitFor(() => {
-      expect(apiMock.scheduleQueue).toHaveBeenCalledTimes(1);
-    });
+    // Optimistic update: Save disables immediately BEFORE backend resolves
+    expect(saveButton).toBeDisabled();
+    expect(apiMock.scheduleQueue).toHaveBeenCalledTimes(1);
     const [submittedPath, submittedIso] = apiMock.scheduleQueue.mock.calls[0];
     expect(submittedPath).toBe("photos/scheduled-cat.jpg");
     expect(submittedIso).toMatch(ISO_UTC_RE);
+    expect(toastMock.success).not.toHaveBeenCalled();
+
+    await act(async () => {
+      dSaveOk.resolve({ status: "ok" });
+      await dSaveOk.promise;
+    });
+
+    await waitFor(() => {
+      expect(toastMock.success).toHaveBeenCalledWith(
+        "Schedule updated",
+        expect.objectContaining({
+          description: expect.stringContaining("Morning cat meme"),
+        }),
+      );
+    });
+
+    // Trigger a second reschedule that fails -> rolls back draft and fires toast.error
+    fireEvent.click(pickerTrigger!);
+    fireEvent.click(await screen.findByRole("button", { name: "+3 hours" }));
+    expect(saveButton).toBeEnabled();
+    fireEvent.click(saveButton);
+    expect(saveButton).toBeDisabled();
+
+    await act(async () => {
+      dSaveErr.reject(new Error("Invalid schedule slot"));
+    });
+
+    await waitFor(() => {
+      expect(toastMock.error).toHaveBeenCalledWith("Failed to update schedule", {
+        description: "Invalid schedule slot",
+      });
+      expect(saveButton).toBeEnabled();
+    });
   });
 
-  it("invalidates all required caches when unscheduling an item on QueuePage", async () => {
-    apiMock.getQueue.mockResolvedValue({
-      items: [
-        {
-          path: "photos/return-me.jpg",
-          name: "return-me.jpg",
-          url: "https://example.com/return-me.jpg",
-          kind: "image",
-          caption: "Return to posts test",
-          source: "@source_chan",
-          scheduled_at: "2026-08-15T12:00:00Z",
-          scheduled_ts: 1786795200,
-        },
-      ],
+  it("optimistically removes QueuePage row on unschedule, invalidates caches on success, and rolls back on failure", async () => {
+    let queueItems: QueueItem[] = [
+      {
+        path: "photos/return-me.jpg",
+        name: "return-me.jpg",
+        url: "https://example.com/return-me.jpg",
+        kind: "image",
+        caption: "Return to posts test",
+        source: "@source_chan",
+        scheduled_at: "2026-08-15T12:00:00Z",
+        scheduled_ts: 1786795200,
+      },
+    ];
+
+    apiMock.getQueue.mockImplementation(async () => ({
+      items: queueItems,
       page: 1,
       per_page: 20,
       total_pages: 1,
-      total_items: 1,
-    });
-    apiMock.unscheduleQueue.mockResolvedValue({ status: "ok" });
+      total_items: queueItems.length,
+    }));
+
+    const dFail = createDeferred<{ status: string }>();
+    const dOk = createDeferred<{ status: string }>();
+    apiMock.unscheduleQueue
+      .mockImplementationOnce(() => dFail.promise)
+      .mockImplementationOnce(() => dOk.promise);
 
     const { invalidateSpy } = renderAtRoute("/queue");
 
     expect(await screen.findByText("Return to posts test")).toBeInTheDocument();
 
+    // First click -> row disappears immediately, then backend fails -> row restores!
     fireEvent.click(screen.getByRole("button", { name: "Return to posts" }));
+    expect(screen.queryByText("Return to posts test")).not.toBeInTheDocument();
+
+    await act(async () => {
+      dFail.reject(new Error("Redis timeout"));
+    });
+
+    await waitFor(() => {
+      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+        description: "Redis timeout",
+      });
+    });
+    expect(await screen.findByText("Return to posts test")).toBeInTheDocument();
+
+    // Retry -> disappears immediately, then succeeds -> toast + full cache invalidation
+    fireEvent.click(screen.getByRole("button", { name: "Return to posts" }));
+    expect(screen.queryByText("Return to posts test")).not.toBeInTheDocument();
+
+    queueItems = [];
+    await act(async () => {
+      dOk.resolve({ status: "ok" });
+      await dOk.promise;
+    });
 
     await waitFor(() => {
       expect(apiMock.unscheduleQueue).toHaveBeenCalledWith("photos/return-me.jpg");
+      expect(toastMock.success).toHaveBeenCalledWith("Returned to posts", {
+        description: "Return to posts test · @source_chan",
+      });
     });
 
     const invalidatedKeys = invalidateSpy.mock.calls.map(
@@ -193,87 +284,135 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
         "swipe-review",
         "stats",
         "events",
+        "leaderboard",
       ]),
     );
   });
 
-  it("wraps BatchPage Send batch in AlertDialog and supports manual UTC ISO-8601 scheduling & actions", async () => {
-    apiMock.getBatch.mockResolvedValue({
+  it("wraps BatchPage Send batch in AlertDialog and optimistically handles manual schedule, push, remove, and rollback", async () => {
+    const makeBatchGroup = (id: string, caption: string): MediaGroup => ({
       items: [
         {
-          items: [
-            {
-              path: "photos/batch-1.jpg",
-              name: "batch-1.jpg",
-              url: "https://example.com/batch-1.jpg",
-              kind: "image",
-              caption: "Batch meme one",
-              source: "@batch_source",
-            },
-          ],
-          count: 1,
-          is_group: false,
-          caption: "Batch meme one",
+          path: `photos/${id}.jpg`,
+          name: `${id}.jpg`,
+          url: `https://example.com/${id}.jpg`,
+          kind: "image",
+          caption,
           source: "@batch_source",
-          submitter: {
-            is_admin: false,
-            is_suggestion: false,
-            source: "@batch_source",
-          },
         },
       ],
+      count: 1,
+      is_group: false,
+      caption,
+      source: "@batch_source",
+      submitter: {
+        is_admin: false,
+        is_suggestion: false,
+        source: "@batch_source",
+      },
+    });
+
+    const g1 = makeBatchGroup("batch-1", "Batch meme one");
+    const g2 = makeBatchGroup("batch-2", "Batch meme two");
+    const g3 = makeBatchGroup("batch-3", "Batch meme three");
+    let serverBatch = [g1, g2, g3];
+
+    apiMock.getBatch.mockImplementation(async () => ({
+      items: serverBatch,
       page: 1,
       per_page: 20,
       total_pages: 1,
-      total_items: 1,
-    });
-    apiMock.manualSchedule.mockResolvedValue({ status: "ok", scheduled: 1 });
+      total_items: serverBatch.length,
+    }));
+
+    const dSchedule = createDeferred<{ status: string; scheduled: number }>();
+    const dPush = createDeferred<{ status: string }>();
+    const dRemoveFail = createDeferred<{ status: string }>();
+
+    apiMock.manualSchedule.mockImplementationOnce(() => dSchedule.promise);
+    apiMock.postAction
+      .mockImplementationOnce(() => dPush.promise)
+      .mockImplementationOnce(() => dRemoveFail.promise);
     apiMock.sendBatch.mockResolvedValue({ status: "ok", processed_groups: 1 });
-    apiMock.postAction.mockResolvedValue({ status: "ok" });
 
     renderAtRoute("/batch");
 
     expect(await screen.findByText("Batch meme one")).toBeInTheDocument();
+    expect(screen.getByText("Batch meme two")).toBeInTheDocument();
+    expect(screen.getByText("Batch meme three")).toBeInTheDocument();
     // Guarded submitter: channel post should not display "Suggested by"
     expect(screen.queryByText(/Suggested by/i)).not.toBeInTheDocument();
 
-    // Schedule button starts disabled until a date is chosen
-    const scheduleBtn = screen.getByRole("button", { name: "Schedule" });
-    expect(scheduleBtn).toBeDisabled();
+    // Schedule card 1 -> disappears immediately BEFORE manualSchedule resolves
+    const scheduleButtons = screen.getAllByRole("button", { name: "Schedule" });
+    expect(scheduleButtons[0]).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Pick date and time" }));
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Pick date and time" })[0],
+    );
     fireEvent.click(await screen.findByRole("button", { name: "+3 hours" }));
+    expect(scheduleButtons[0]).toBeEnabled();
+    fireEvent.click(scheduleButtons[0]);
 
-    expect(scheduleBtn).toBeEnabled();
-    fireEvent.click(scheduleBtn);
-
-    await waitFor(() => {
-      expect(apiMock.manualSchedule).toHaveBeenCalledTimes(1);
-    });
+    expect(screen.queryByText("Batch meme one")).not.toBeInTheDocument();
+    expect(apiMock.manualSchedule).toHaveBeenCalledTimes(1);
     expect(apiMock.manualSchedule.mock.calls[0][0]).toMatchObject({
       origin: "batch",
       paths: ["photos/batch-1.jpg"],
     });
-    expect(apiMock.manualSchedule.mock.calls[0][0].scheduled_at).toMatch(ISO_UTC_RE);
+    expect(apiMock.manualSchedule.mock.calls[0][0].scheduled_at).toMatch(
+      ISO_UTC_RE,
+    );
 
-    // Push now & Remove actions
-    fireEvent.click(screen.getByRole("button", { name: "Push now" }));
-    await waitFor(() => {
-      expect(apiMock.postAction).toHaveBeenCalledWith({
-        action: "push",
-        origin: "batch",
-        paths: ["photos/batch-1.jpg"],
-      });
+    // Immediately click Push now on card 2 while card 1 schedule is still pending!
+    fireEvent.click(screen.getAllByRole("button", { name: "Push now" })[0]);
+    expect(screen.queryByText("Batch meme two")).not.toBeInTheDocument();
+    expect(apiMock.postAction).toHaveBeenNthCalledWith(1, {
+      action: "push",
+      origin: "batch",
+      paths: ["photos/batch-2.jpg"],
     });
 
+    // Immediately click Remove on card 3 while first two are still pending!
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(screen.queryByText("Batch meme three")).not.toBeInTheDocument();
+    expect(apiMock.postAction).toHaveBeenNthCalledWith(2, {
+      action: "remove_batch",
+      origin: "batch",
+      paths: ["photos/batch-3.jpg"],
+    });
+
+    // Resolve card 1 & card 2, fail card 3 -> card 3 restores while 1 & 2 stay removed!
+    serverBatch = [g3];
+    await act(async () => {
+      dSchedule.resolve({ status: "ok", scheduled: 1 });
+      dPush.resolve({ status: "ok" });
+      dRemoveFail.reject(new Error("MinIO delete failed"));
+      await Promise.allSettled([
+        dSchedule.promise,
+        dPush.promise,
+        dRemoveFail.promise,
+      ]);
+    });
+
     await waitFor(() => {
-      expect(apiMock.postAction).toHaveBeenCalledWith({
-        action: "remove_batch",
-        origin: "batch",
-        paths: ["photos/batch-1.jpg"],
+      expect(toastMock.success).toHaveBeenCalledWith(
+        "Scheduled",
+        expect.objectContaining({
+          description: expect.stringContaining("Batch meme one"),
+        }),
+      );
+      expect(toastMock.success).toHaveBeenCalledWith("Published", {
+        description: "Batch meme two · @batch_source",
+      });
+      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+        description: "MinIO delete failed",
       });
     });
+
+    expect(await screen.findByText("Batch meme three")).toBeInTheDocument();
+    expect(screen.queryByText("Batch meme one")).not.toBeInTheDocument();
+    expect(screen.queryByText("Batch meme two")).not.toBeInTheDocument();
 
     // Send batch requires AlertDialog confirmation
     fireEvent.click(screen.getByRole("button", { name: "Send batch" }));
@@ -298,50 +437,110 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     await waitFor(() => {
       expect(apiMock.sendBatch).toHaveBeenCalledTimes(1);
     });
-    expect(toastMock.success).toHaveBeenCalledWith("Batch sent");
+    expect(toastMock.success).toHaveBeenCalledWith("Batch sent", {
+      description: "1 item",
+    });
   });
 
-  it("renders TrashPage badges, invalidates caches on Restore, and guards Delete forever with AlertDialog", async () => {
-    apiMock.getTrash.mockResolvedValue({
+  it("renders TrashPage badges, optimistically removes on Restore & confirmed Delete forever, invalidates caches, and rolls back on failure", async () => {
+    const t1: MediaGroup = {
       items: [
         {
-          items: [
-            {
-              path: "trash/old-meme.jpg",
-              name: "old-meme.jpg",
-              url: "https://example.com/old-meme.jpg",
-              kind: "image",
-              caption: "Trashed meme",
-              source: "@old_source",
-            },
-          ],
-          count: 1,
-          is_group: false,
-          caption: "Trashed meme",
+          path: "trash/old-meme.jpg",
+          name: "old-meme.jpg",
+          url: "https://example.com/old-meme.jpg",
+          kind: "image",
+          caption: "Trashed meme one",
           source: "@old_source",
-          trashed_at: "2026-08-10T10:00:00Z",
-          expires_at: "2026-08-17T10:00:00Z",
         },
       ],
+      count: 1,
+      is_group: false,
+      caption: "Trashed meme one",
+      source: "@old_source",
+      trashed_at: "2026-08-10T10:00:00Z",
+      expires_at: "2026-08-17T10:00:00Z",
+    };
+    const t2: MediaGroup = {
+      items: [
+        {
+          path: "trash/second-meme.jpg",
+          name: "second-meme.jpg",
+          url: "https://example.com/second-meme.jpg",
+          kind: "image",
+          caption: "Trashed meme two",
+          source: "@old_source",
+        },
+      ],
+      count: 1,
+      is_group: false,
+      caption: "Trashed meme two",
+      source: "@old_source",
+      trashed_at: "2026-08-10T11:00:00Z",
+      expires_at: "2026-08-17T11:00:00Z",
+    };
+
+    let trashItems = [t1, t2];
+
+    apiMock.getTrash.mockImplementation(async () => ({
+      items: trashItems,
       page: 1,
       per_page: 20,
       total_pages: 1,
-      total_items: 1,
-    });
-    apiMock.restoreTrash.mockResolvedValue({ status: "ok", restored: 1 });
-    apiMock.deleteTrash.mockResolvedValue({ status: "ok", deleted: 1 });
+      total_items: trashItems.length,
+    }));
+
+    const dRestore = createDeferred<{ status: string; restored: number }>();
+    const dDeleteFail = createDeferred<{ status: string; deleted: number }>();
+
+    apiMock.restoreTrash.mockImplementationOnce(() => dRestore.promise);
+    apiMock.deleteTrash.mockImplementationOnce(() => dDeleteFail.promise);
 
     const { invalidateSpy } = renderAtRoute("/trash");
 
-    expect(await screen.findByText("Trashed meme")).toBeInTheDocument();
-    expect(screen.getByText(/Trashed at /)).toBeInTheDocument();
-    expect(screen.getByText(/Expires at /)).toBeInTheDocument();
+    expect(await screen.findByText("Trashed meme one")).toBeInTheDocument();
+    expect(screen.getByText("Trashed meme two")).toBeInTheDocument();
+    expect(screen.getAllByText(/Trashed at /).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Expires at /).length).toBeGreaterThan(0);
 
-    // Restore invalidates full set of caches
-    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-    await waitFor(() => {
-      expect(apiMock.restoreTrash).toHaveBeenCalledWith(["trash/old-meme.jpg"]);
+    // Restore card 1 -> immediately disappears BEFORE restoreTrash resolves
+    fireEvent.click(screen.getAllByRole("button", { name: "Restore" })[0]);
+    expect(screen.queryByText("Trashed meme one")).not.toBeInTheDocument();
+    expect(screen.getByText("Trashed meme two")).toBeInTheDocument();
+    expect(apiMock.restoreTrash).toHaveBeenCalledWith(["trash/old-meme.jpg"]);
+
+    // Delete forever on card 2 opens AlertDialog confirmation (even while card 1 restore is pending!)
+    fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Delete permanently?")).toBeInTheDocument();
+    expect(apiMock.deleteTrash).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete forever" }),
+    );
+    expect(screen.queryByText("Trashed meme two")).not.toBeInTheDocument();
+    expect(apiMock.deleteTrash).toHaveBeenCalledWith(["trash/second-meme.jpg"]);
+
+    // Card 1 restore succeeds, card 2 delete fails -> card 2 restores + toast.error!
+    trashItems = [t2];
+    await act(async () => {
+      dRestore.resolve({ status: "ok", restored: 1 });
+      dDeleteFail.reject(new Error("Bucket read-only"));
+      await Promise.allSettled([dRestore.promise, dDeleteFail.promise]);
     });
+
+    await waitFor(() => {
+      expect(toastMock.success).toHaveBeenCalledWith("Restored from trash", {
+        description: "Trashed meme one · @old_source",
+      });
+      expect(toastMock.error).toHaveBeenCalledWith("Failed to delete", {
+        description: "Bucket read-only",
+      });
+    });
+
+    expect(await screen.findByText("Trashed meme two")).toBeInTheDocument();
+    expect(screen.queryByText("Trashed meme one")).not.toBeInTheDocument();
+
     const invalidatedKeys = invalidateSpy.mock.calls.map(
       (call) => (call[0]?.queryKey as string[] | undefined)?.[0],
     );
@@ -354,20 +553,8 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
         "swipe-review",
         "dashboard",
         "events",
+        "leaderboard",
       ]),
     );
-
-    // Delete forever opens AlertDialog confirmation
-    fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Delete permanently?")).toBeInTheDocument();
-    expect(apiMock.deleteTrash).not.toHaveBeenCalled();
-
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Delete forever" }),
-    );
-    await waitFor(() => {
-      expect(apiMock.deleteTrash).toHaveBeenCalledWith(["trash/old-meme.jpg"]);
-    });
   });
 });

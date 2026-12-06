@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Clock3,
@@ -10,7 +10,6 @@ import {
   RotateCcw,
   Save,
 } from "lucide-react";
-import { toast } from "sonner";
 import { MediaLightbox } from "@/components/media/MediaLightbox";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -26,6 +25,13 @@ import {
   parseDateTimeValue,
 } from "@/lib/datetime";
 import { formatItemCount, type SupportedLanguage } from "@/lib/i18n";
+import {
+  formatQueueItemToastDescription,
+  getVisibleQueueItems,
+  runOptimisticQueueRemoval,
+  runOptimisticQueueReschedule,
+  useOptimisticModeration,
+} from "@/lib/optimistic-moderation";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { queueRoute } from "@/router";
@@ -96,8 +102,6 @@ interface QueueRowProps {
   item: QueueItem;
   draftValue: string;
   canSave: boolean;
-  isSaving: boolean;
-  isUnscheduling: boolean;
   onDraftChange: (nextIso: string) => void;
   onSave: () => void;
   onUnschedule: () => void;
@@ -108,15 +112,12 @@ function QueueRow({
   item,
   draftValue,
   canSave,
-  isSaving,
-  isUnscheduling,
   onDraftChange,
   onSave,
   onUnschedule,
   onOpenPreview,
 }: QueueRowProps) {
   const { language, t } = useSession();
-  const isBusy = isSaving || isUnscheduling;
   const hasCaption = Boolean(item.caption?.trim());
   const relative = formatRelativeTime(item.scheduled_at, language);
 
@@ -215,18 +216,17 @@ function QueueRow({
             <DateTimePicker
               value={draftValue}
               onChange={onDraftChange}
-              disabled={isBusy}
               className="sm:max-w-xs"
             />
             <Button
               variant="primary"
               size="sm"
               className="h-9 shrink-0"
-              disabled={!canSave || isBusy}
+              disabled={!canSave}
               onClick={onSave}
             >
               <Save className="h-4 w-4" />
-              <span>{isSaving ? t("loading") : t("save")}</span>
+              <span>{t("save")}</span>
             </Button>
           </div>
 
@@ -234,11 +234,10 @@ function QueueRow({
             variant="secondary"
             size="sm"
             className="h-9 shrink-0"
-            disabled={isBusy}
             onClick={onUnschedule}
           >
             <RotateCcw className="h-4 w-4" />
-            <span>{isUnscheduling ? t("loading") : t("unschedule")}</span>
+            <span>{t("unschedule")}</span>
           </Button>
         </div>
       </div>
@@ -250,23 +249,13 @@ export function QueuePage() {
   const { page } = queueRoute.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const optimistic = useOptimisticModeration();
   const { language, t } = useSession();
   const localTimeZone = useMemo(() => getLocalTimeZoneLabel(), []);
 
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [previewItem, setPreviewItem] = useState<QueueItem | null>(null);
-
-  const invalidateQueueCaches = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["queue"] }),
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
-      queryClient.invalidateQueries({ queryKey: ["posts"] }),
-      queryClient.invalidateQueries({ queryKey: ["batch"] }),
-      queryClient.invalidateQueries({ queryKey: ["swipe-review"] }),
-      queryClient.invalidateQueries({ queryKey: ["stats"] }),
-      queryClient.invalidateQueries({ queryKey: ["events"] }),
-    ]);
-  };
+  const lastRefillKeyRef = useRef<string>("");
 
   const query = useQuery({
     queryKey: ["queue", page],
@@ -284,38 +273,123 @@ export function QueuePage() {
     }
   }, [navigate, page, query.data, query.isPlaceholderData]);
 
-  const scheduleMutation = useMutation({
-    mutationFn: (payload: { path: string; scheduled_at: string }) =>
-      api.scheduleQueue(payload.path, payload.scheduled_at),
-    onSuccess: async (_data, variables) => {
-      setDrafts((current) => {
-        if (!(variables.path in current)) {
-          return current;
-        }
-        const next = { ...current };
-        delete next[variables.path];
-        return next;
-      });
-      await invalidateQueueCaches();
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
+  const visible = useMemo(
+    () => getVisibleQueueItems(query.data, optimistic),
+    [query.data, optimistic],
+  );
 
-  const unscheduleMutation = useMutation({
-    mutationFn: (path: string) => api.unscheduleQueue(path),
-    onSuccess: async (_data, path) => {
-      setDrafts((current) => {
-        if (!(path in current)) {
-          return current;
+  const settledHiddenCount = optimistic.settledHiddenByScope.queue.size;
+
+  // If the current queue page empties while more scheduled items exist and nothing is in flight,
+  // trigger at most one clean refill without looping on dataUpdatedAt.
+  useEffect(() => {
+    if (visible.items.length > 0) {
+      lastRefillKeyRef.current = "";
+      return;
+    }
+    if (
+      query.data &&
+      !query.isPlaceholderData &&
+      visible.totalItems > 0 &&
+      !query.isFetching &&
+      optimistic.inFlightCount === 0 &&
+      settledHiddenCount === 0
+    ) {
+      const refillKey = `${page}:${visible.totalItems}`;
+      if (lastRefillKeyRef.current !== refillKey) {
+        lastRefillKeyRef.current = refillKey;
+        void query.refetch();
+      }
+    }
+  }, [
+    optimistic.inFlightCount,
+    page,
+    query,
+    settledHiddenCount,
+    visible.items.length,
+    visible.totalItems,
+  ]);
+
+  const handleSave = (item: QueueItem, scheduledAt: string) => {
+    const previousDraft = drafts[item.path];
+
+    setDrafts((current) => {
+      if (!(item.path in current)) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[item.path];
+      return next;
+    });
+
+    void runOptimisticQueueReschedule({
+      queryClient,
+      path: item.path,
+      scheduledAt,
+      request: () => api.scheduleQueue(item.path, scheduledAt),
+      successToast: {
+        title: t("toastRescheduled"),
+        description: formatQueueItemToastDescription(
+          item,
+          formatDisplayDate(scheduledAt),
+        ),
+      },
+      errorToastTitle: t("toastScheduleFailed"),
+      onRollback: () => {
+        if (previousDraft !== undefined) {
+          setDrafts((current) =>
+            item.path in current
+              ? current
+              : {
+                  ...current,
+                  [item.path]: previousDraft,
+                },
+          );
         }
-        const next = { ...current };
-        delete next[path];
-        return next;
-      });
-      await invalidateQueueCaches();
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
+      },
+    });
+  };
+
+  const handleUnschedule = (item: QueueItem) => {
+    const previousDraft = drafts[item.path];
+
+    setDrafts((current) => {
+      if (!(item.path in current)) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[item.path];
+      return next;
+    });
+
+    if (previewItem?.path === item.path) {
+      setPreviewItem(null);
+    }
+
+    void runOptimisticQueueRemoval({
+      queryClient,
+      path: item.path,
+      dashboardDeltas: { scheduled_count: -1, posts_count: 1 },
+      request: () => api.unscheduleQueue(item.path),
+      successToast: {
+        title: t("toastUnscheduled"),
+        description: formatQueueItemToastDescription(item),
+      },
+      errorToastTitle: t("toastActionFailed"),
+      onRollback: () => {
+        if (previousDraft !== undefined) {
+          setDrafts((current) =>
+            item.path in current
+              ? current
+              : {
+                  ...current,
+                  [item.path]: previousDraft,
+                },
+          );
+        }
+      },
+    });
+  };
 
   const handlePageChange = (nextPage: number) => {
     void navigate({
@@ -338,7 +412,12 @@ export function QueuePage() {
     );
   }
 
-  const description = `${formatItemCount(query.data.total_items, language)} · ${t(
+  const isWaitingForRefill =
+    visible.items.length === 0 &&
+    visible.totalItems > 0 &&
+    (query.isFetching || optimistic.scopeCounts.queue > 0);
+
+  const description = `${formatItemCount(visible.totalItems, language)} · ${t(
     "localTimeLabel",
     { tz: localTimeZone },
   )}`;
@@ -347,7 +426,7 @@ export function QueuePage() {
     <div className="space-y-6">
       <PageHeader
         title={t("scheduledPosts")}
-        count={query.data.total_items}
+        count={visible.totalItems}
         description={description}
         actions={
           <Button
@@ -367,26 +446,21 @@ export function QueuePage() {
         }
       />
 
-      {query.data.items.length === 0 ? (
+      {isWaitingForRefill ? (
+        <LoadingState label={t("loading")} />
+      ) : visible.items.length === 0 ? (
         <EmptyState
           title={t("noQueue")}
           icon={<Clock3 className="h-5 w-5" />}
         />
       ) : (
         <div className="space-y-3">
-          {query.data.items.map((item) => {
+          {visible.items.map((item) => {
             const draftValue = drafts[item.path] ?? item.scheduled_at;
             const normalizedDraft = normalizeScheduledAtForApi(draftValue);
             const normalizedOriginal = normalizeScheduledAtForApi(item.scheduled_at);
             const canSave =
               Boolean(normalizedDraft) && normalizedDraft !== normalizedOriginal;
-
-            const isSavingItem =
-              scheduleMutation.isPending &&
-              scheduleMutation.variables?.path === item.path;
-            const isUnschedulingItem =
-              unscheduleMutation.isPending &&
-              unscheduleMutation.variables === item.path;
 
             return (
               <QueueRow
@@ -394,8 +468,6 @@ export function QueuePage() {
                 item={item}
                 draftValue={draftValue}
                 canSave={canSave}
-                isSaving={isSavingItem}
-                isUnscheduling={isUnschedulingItem}
                 onDraftChange={(nextIso) =>
                   setDrafts((current) => ({
                     ...current,
@@ -406,12 +478,9 @@ export function QueuePage() {
                   if (!normalizedDraft || normalizedDraft === normalizedOriginal) {
                     return;
                   }
-                  scheduleMutation.mutate({
-                    path: item.path,
-                    scheduled_at: normalizedDraft,
-                  });
+                  handleSave(item, normalizedDraft);
                 }}
-                onUnschedule={() => unscheduleMutation.mutate(item.path)}
+                onUnschedule={() => handleUnschedule(item)}
                 onOpenPreview={() => setPreviewItem(item)}
               />
             );
