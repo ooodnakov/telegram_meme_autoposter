@@ -53,7 +53,7 @@ dev = [
     "pytest-mock>=3.14.1",
     "fakeredis>=2.30.1",
     "ruff>=0.11.13",
-    "mypy>=1.17.0",
+    "ty>=1.2.0",
 ]
 
 
@@ -89,7 +89,6 @@ exclude = [
     ".git-rewrite",
     ".hg",
     ".ipynb_checkpoints",
-    ".mypy_cache",
     ".nox",
     ".pants.d",
     ".pyenv",
@@ -156,3 +155,6 @@ docstring-code-format = false
 # This only has an effect when the `docstring-code-format` setting is
 # enabled.
 docstring-code-line-length = "dynamic"
+
+[tool.ty.environment]
+python-version = "3.12"

@@ -10,9 +10,18 @@ import json
 import mimetypes
 import os
 import pydoc
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from typing import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+    Sequence,
+    TypedDict,
+)
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, status
@@ -43,6 +52,10 @@ from telegram_auto_poster.config import (
     TRASH_PATH,
     VIDEOS_PATH,
 )
+from telegram_auto_poster.utils.caption import (
+    extract_ocr_text,
+    generate_caption_from_text,
+)
 from telegram_auto_poster.utils.channel_analytics import (
     get_cached_channel_analytics,
     get_channel_analytics_history,
@@ -68,6 +81,7 @@ from telegram_auto_poster.utils.db import (
     get_scheduled_posts,
     get_scheduled_posts_count,
     get_scheduled_time,
+    get_trashed_posts_count,
     increment_batch_count,
     remove_scheduled_post,
 )
@@ -120,6 +134,10 @@ SPA_PUBLIC_PATHS = {
     "/favicon.ico",
     "/robots.txt",
     "/placeholder.svg",
+    "/manifest.webmanifest",
+    "/icon.svg",
+    "/icon-192.png",
+    "/icon-512.png",
 }
 SPA_PUBLIC_PREFIXES = ("/assets",)
 SPA_RESERVED_PREFIXES = ("api/", "assets/", "pydoc/")
@@ -132,6 +150,10 @@ SPA_RESERVED_PATHS = {
     "favicon.ico",
     "robots.txt",
     "placeholder.svg",
+    "manifest.webmanifest",
+    "icon.svg",
+    "icon-192.png",
+    "icon-512.png",
 }
 ALLOWED_ORIGINS = frozenset({"suggestions", "posts", "batch", "queue", "trash"})
 CSRF_PROTECTED_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -177,6 +199,10 @@ ALLOWED_PYDOC_MODULES = frozenset(
 METADATA_LOOKUP_BATCH_SIZE = 50
 POSTS_SUMMARY_CACHE_TTL_SECONDS = 30
 POSTS_SUMMARY_CACHE_KEY = "web:posts:summary:v1"
+MAX_BULK_ACTION_GROUPS = 100
+MAX_CAPTION_LENGTH = 1024
+SSE_POLL_INTERVAL_SECONDS = 5.0
+SSE_HEARTBEAT_INTERVAL_SECONDS = 20.0
 _FRONTEND_INDEX_CACHE: dict[Path, tuple[int, str]] = {}
 
 
@@ -187,6 +213,29 @@ class ActionRequest(BaseModel):
     paths: list[str] = Field(default_factory=list)
     action: str
     origin: str = "suggestions"
+
+
+class BulkActionRequest(BaseModel):
+    """JSON payload for bulk moderation actions across media groups."""
+
+    action: str
+    origin: str = "posts"
+    groups: list[list[str]] = Field(default_factory=list)
+
+
+class MediaCaptionRequest(BaseModel):
+    """JSON payload for editing media caption and attribution settings."""
+
+    path: str | None = None
+    paths: list[str] = Field(default_factory=list)
+    caption: str | None = None
+    include_attribution: bool | None = None
+
+
+class GenerateCaptionRequest(BaseModel):
+    """JSON payload for generating an AI caption suggestion."""
+
+    path: str
 
 
 class ManualScheduleRequest(BaseModel):
@@ -519,15 +568,18 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage startup initialization and clean shutdown of background resources."""
 
+    shutdown_event = asyncio.Event()
+    _app.state.shutdown_event = shutdown_event
     _check_session_secret_strength()
     await stats.initialize()
     await job_manager.initialize()
     try:
         yield
     finally:
+        shutdown_event.set()
         active_tasks = [
             task for task in list(job_manager._tasks.values()) if not task.done()
         ]
@@ -539,6 +591,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await bot.shutdown()
         except Exception:
             logger.exception("Failed to shut down Telegram bot cleanly")
+
+
+def _get_shutdown_event(request: Request) -> asyncio.Event:
+    """Return the active lifespan shutdown event for ``request``."""
+
+    event = getattr(request.app.state, "shutdown_event", None)
+    if isinstance(event, asyncio.Event):
+        return event
+    return asyncio.Event()
 
 
 app = FastAPI(title="Telegram Autoposter Admin", lifespan=lifespan)
@@ -649,6 +710,13 @@ BATCH_ITEM_PREFIXES = (
     f"{PHOTOS_PATH}/batch_",
     f"{VIDEOS_PATH}/batch_",
 )
+EDITABLE_MEDIA_PREFIXES = (
+    f"{PHOTOS_PATH}/",
+    f"{VIDEOS_PATH}/",
+    f"{SCHEDULED_PATH}/",
+    f"{TRASH_PATH}/{PHOTOS_PATH}/",
+    f"{TRASH_PATH}/{VIDEOS_PATH}/",
+)
 
 
 def _is_batch_item(path: str) -> bool:
@@ -657,17 +725,77 @@ def _is_batch_item(path: str) -> bool:
     return path.startswith(BATCH_ITEM_PREFIXES)
 
 
+def _optional_int(value: object) -> int | None:
+    """Convert ``value`` to ``int`` when possible, else ``None``."""
+
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _optional_float(value: object) -> float | None:
+    """Convert ``value`` to ``float`` when possible, else ``None``."""
+
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _optional_str(value: object) -> str | None:
+    """Return ``value`` if it is a ``str``, else ``None``."""
+
+    return value if isinstance(value, str) else None
+
+
+def _optional_bool(value: object) -> bool | None:
+    """Convert ``value`` to ``bool`` when explicitly represented, else ``None``."""
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"1", "true", "yes"}:
+            return True
+        if lowered in {"0", "false", "no"}:
+            return False
+    return None
+
+
+def _resolve_include_attribution(meta: Mapping[str, object] | None) -> bool | None:
+    """Resolve effective submitter attribution flag from submission metadata."""
+
+    if not meta:
+        return None
+    explicit = _optional_bool(meta.get("include_attribution"))
+    if explicit is not None:
+        return explicit
+    submitter = _extract_submitter(dict(meta))
+    if submitter and submitter.get("is_suggestion"):
+        return True
+    return None
+
+
 def _extract_submitter(meta: dict[str, object] | None) -> dict[str, object] | None:
     """Return structured submitter information for API consumers and logging."""
 
     if not meta:
         return None
 
-    raw_user_id = meta.get("user_id")
-    try:
-        user_id = int(raw_user_id) if raw_user_id is not None else None
-    except (TypeError, ValueError):
-        user_id = None
+    user_id = _optional_int(meta.get("user_id"))
 
     source = meta.get("source")
     admin_ids = tuple(CONFIG.bot.admin_ids or [])
@@ -754,6 +882,16 @@ def _group_payload(
         ),
         None,
     )
+    group_include_attribution = _resolve_include_attribution(meta)
+    if group_include_attribution is None:
+        group_include_attribution = next(
+            (
+                item["include_attribution"]
+                for item in items
+                if isinstance(item.get("include_attribution"), bool)
+            ),
+            None,
+        )
     payload: dict[str, object] = {
         "items": items,
         "count": len(items),
@@ -761,6 +899,7 @@ def _group_payload(
         "caption": first_caption,
         "source": first_source,
         "submitter": _extract_submitter(meta),
+        "include_attribution": group_include_attribution,
         "trashed_at": trashed_at,
         "expires_at": expires_at,
     }
@@ -901,6 +1040,7 @@ def _build_post_summary_item(
         "kind": _media_kind(path, mime),
         "caption": meta.get("caption") if meta else None,
         "source": meta.get("source") if meta else None,
+        "include_attribution": _resolve_include_attribution(meta),
         "timestamp": _parse_iso_timestamp(meta.get("timestamp") if meta else None),
         "group_id": meta.get("group_id") if meta else None,
         "_search_text": _search_text_for_post(path, meta),
@@ -921,9 +1061,10 @@ def _build_post_summary_group(
     ]
     payload["timestamp"] = max(timestamps) if timestamps else None
     payload["_search_text"] = " ".join(
-        item["_search_text"]
+        value
         for item in items
-        if isinstance(item.get("_search_text"), str) and item["_search_text"]
+        for value in [item.get("_search_text")]
+        if isinstance(value, str) and value
     )
     return payload
 
@@ -1001,6 +1142,18 @@ async def _invalidate_posts_summary_cache() -> None:
         logger.exception("Failed to invalidate cached posts summary groups")
 
 
+class _SummaryGroupBucket(TypedDict):
+    items: list[dict[str, object]]
+    meta: dict[str, object] | None
+
+
+class _TrashSummaryGroupBucket(TypedDict):
+    items: list[dict[str, object]]
+    meta: dict[str, object] | None
+    trashed_at: str | None
+    expires_at: str | None
+
+
 async def _collect_all_post_summary_groups() -> list[dict[str, object]]:
     """Collect all processed post groups, using Valkey cache when available."""
 
@@ -1011,7 +1164,7 @@ async def _collect_all_post_summary_groups() -> list[dict[str, object]]:
     objects = await _list_media("processed")
     meta_items = await _get_metas_for_paths(objects)
     posts: list[dict[str, object]] = []
-    grouped: dict[str, dict[str, object]] = {}
+    grouped: dict[str, _SummaryGroupBucket] = {}
 
     for path, meta in meta_items:
         item = _build_post_summary_item(path, meta)
@@ -1026,7 +1179,7 @@ async def _collect_all_post_summary_groups() -> list[dict[str, object]]:
         posts.append(
             _build_post_summary_group(
                 bucket["items"],
-                bucket.get("meta"),  # type: ignore[arg-type]
+                bucket["meta"],
             )
         )
 
@@ -1085,6 +1238,7 @@ async def _hydrate_post_groups(
                 "caption": item.get("caption"),
                 "source": item.get("source"),
                 "group_id": item.get("group_id"),
+                "include_attribution": item.get("include_attribution"),
             }
             if "trashed_at" in item or "expires_at" in item:
                 hydrated_item["trashed_at"] = item.get("trashed_at")
@@ -1102,6 +1256,7 @@ async def _hydrate_post_groups(
             "source": group.get("source"),
             "submitter": group.get("submitter"),
             "group_id": group.get("group_id"),
+            "include_attribution": group.get("include_attribution"),
         }
         if "trashed_at" in group or "expires_at" in group:
             hydrated_group["trashed_at"] = group.get("trashed_at")
@@ -1237,7 +1392,7 @@ def _group_summary_items(
     """Group ``(path, meta)`` pairs by ``group_id`` before pagination/hydration."""
 
     posts: list[dict[str, object]] = []
-    grouped: dict[str, dict[str, object]] = {}
+    grouped: dict[str, _TrashSummaryGroupBucket] = {}
     for path, meta in meta_items:
         item = _build_post_summary_item(path, meta)
         trashed_at: str | None = None
@@ -1263,9 +1418,9 @@ def _group_summary_items(
             )
             bucket["items"].append(item)
             if include_trash_dates:
-                if bucket.get("trashed_at") is None and trashed_at is not None:
+                if bucket["trashed_at"] is None and trashed_at is not None:
                     bucket["trashed_at"] = trashed_at
-                if bucket.get("expires_at") is None and expires_at is not None:
+                if bucket["expires_at"] is None and expires_at is not None:
                     bucket["expires_at"] = expires_at
         else:
             payload = _group_payload(
@@ -1281,10 +1436,10 @@ def _group_summary_items(
 
     for bucket in grouped.values():
         payload = _group_payload(
-            bucket["items"],  # type: ignore[arg-type]
-            bucket.get("meta"),  # type: ignore[arg-type]
-            trashed_at=bucket.get("trashed_at"),  # type: ignore[arg-type]
-            expires_at=bucket.get("expires_at"),  # type: ignore[arg-type]
+            bucket["items"],
+            bucket["meta"],
+            trashed_at=bucket["trashed_at"],
+            expires_at=bucket["expires_at"],
         )
         if not include_trash_dates:
             payload.pop("trashed_at", None)
@@ -1499,6 +1654,7 @@ async def _get_queue_payload(
                 "kind": _media_kind(path),
                 "caption": meta.get("caption") if meta else None,
                 "source": meta.get("source") if meta else None,
+                "include_attribution": _resolve_include_attribution(meta),
                 "scheduled_at": dt.isoformat(),
                 "scheduled_ts": ts,
             }
@@ -1517,35 +1673,41 @@ async def _get_stats_payload() -> dict[str, object]:
     """Return statistics and analytics payloads."""
 
     (
-        daily,
-        total,
-        perf,
-        busiest,
-        source_acceptance,
-        processing_histogram,
-        daily_post_counts,
-        activity_series,
-        hourly_activity,
-        schedule_health,
-        schedule_delay_distribution,
-        batch_count,
-        scheduled_count,
-        telegram_channel_analytics,
+        (daily, total, perf, busiest, source_acceptance),
+        (
+            processing_histogram,
+            daily_post_counts,
+            activity_series,
+            hourly_activity,
+            schedule_health,
+        ),
+        (
+            schedule_delay_distribution,
+            batch_count,
+            scheduled_count,
+            telegram_channel_analytics,
+        ),
     ) = await asyncio.gather(
-        stats.get_daily_stats(reset_if_new_day=False),
-        stats.get_total_stats(),
-        stats.get_performance_metrics(),
-        stats.get_busiest_hour(),
-        stats.get_source_acceptance(),
-        stats.get_processing_histogram(),
-        stats.get_daily_post_counts(),
-        stats.get_activity_series(),
-        stats.get_hourly_activity(),
-        stats.get_schedule_health(),
-        stats.get_schedule_delay_distribution(),
-        get_batch_count(),
-        run_in_threadpool(get_scheduled_posts_count),
-        get_cached_channel_analytics(),
+        asyncio.gather(
+            stats.get_daily_stats(reset_if_new_day=False),
+            stats.get_total_stats(),
+            stats.get_performance_metrics(),
+            stats.get_busiest_hour(),
+            stats.get_source_acceptance(),
+        ),
+        asyncio.gather(
+            stats.get_processing_histogram(),
+            stats.get_daily_post_counts(),
+            stats.get_activity_series(),
+            stats.get_hourly_activity(),
+            stats.get_schedule_health(),
+        ),
+        asyncio.gather(
+            stats.get_schedule_delay_distribution(),
+            get_batch_count(),
+            run_in_threadpool(get_scheduled_posts_count),
+            get_cached_channel_analytics(),
+        ),
     )
     approval_24h, approval_total, success_24h = await asyncio.gather(
         stats.get_approval_rate_24h(daily),
@@ -1624,8 +1786,8 @@ async def _get_dashboard_payload() -> dict[str, object]:
     suggestions_count = sum(
         1
         for group in all_post_groups
-        if isinstance(group.get("submitter"), dict)
-        and group["submitter"].get("is_suggestion")
+        for submitter in [group.get("submitter")]
+        if isinstance(submitter, dict) and submitter.get("is_suggestion")
     )
     posts_count = len(all_post_groups) - suggestions_count
     next_scheduled: str | None = None
@@ -1644,6 +1806,46 @@ async def _get_dashboard_payload() -> dict[str, object]:
         "daily": daily,
         "recent_events": events_payload["items"],
     }
+
+
+async def _execute_action_for_paths(action: str, all_paths: Sequence[str]) -> list[str]:
+    """Execute one moderation action on ``all_paths`` and return resulting paths."""
+
+    result_paths: list[str] = []
+    if action == "push":
+        if len(all_paths) > 1:
+            sent_paths = await _push_post_group(list(all_paths))
+            if sent_paths == []:
+                raise HTTPException(
+                    status_code=404,
+                    detail="No valid media files found to publish",
+                )
+        else:
+            await _push_post(all_paths[0])
+        return []
+    if action == "schedule":
+        for item_path in all_paths:
+            scheduled_path = await _schedule_post(item_path)
+            if isinstance(scheduled_path, str):
+                result_paths.append(scheduled_path)
+        return result_paths
+    if action == "ok":
+        for item_path in all_paths:
+            batch_path = await _ok_post(item_path)
+            if isinstance(batch_path, str):
+                result_paths.append(batch_path)
+        return result_paths
+    if action == "notok":
+        for item_path in all_paths:
+            trash_path = await _notok_post(item_path)
+            if isinstance(trash_path, str):
+                result_paths.append(trash_path)
+        return result_paths
+    if action == "remove_batch":
+        for item_path in all_paths:
+            await _remove_batch(item_path)
+        return []
+    raise HTTPException(status_code=400, detail="Unsupported action")
 
 
 async def _perform_action(
@@ -1666,33 +1868,440 @@ async def _perform_action(
 
     metas = await _get_metas_for_paths(all_paths)
     try:
-        if action == "push":
-            if len(all_paths) > 1:
-                sent_paths = await _push_post_group(all_paths)
-                if sent_paths == []:
-                    raise HTTPException(
-                        status_code=404,
-                        detail="No valid media files found to publish",
-                    )
-            else:
-                await _push_post(all_paths[0])
-        elif action == "schedule":
-            for item_path in all_paths:
-                await _schedule_post(item_path)
-        elif action == "ok":
-            for item_path in all_paths:
-                await _ok_post(item_path)
-        elif action == "notok":
-            for item_path in all_paths:
-                await _notok_post(item_path)
-        elif action == "remove_batch":
-            for item_path in all_paths:
-                await _remove_batch(item_path)
+        result_paths = await _execute_action_for_paths(action, all_paths)
     finally:
         await _invalidate_posts_summary_cache()
 
     await _record_event(action, origin=validated_origin, request=request, items=metas)
-    return {"status": "ok"}
+    return {"status": "ok", "result_paths": result_paths}
+
+
+async def _perform_bulk_actions(
+    request: Request, payload: BulkActionRequest
+) -> dict[str, object]:
+    """Execute one moderation action independently across multiple media groups."""
+
+    validated_origin = _validate_origin(payload.origin)
+    if payload.action not in {"ok", "schedule", "notok", "push"}:
+        raise HTTPException(status_code=400, detail="Unsupported bulk action")
+    if not payload.groups:
+        raise HTTPException(status_code=400, detail="No groups provided")
+    if len(payload.groups) > MAX_BULK_ACTION_GROUPS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Too many groups (maximum {MAX_BULK_ACTION_GROUPS})",
+        )
+
+    normalized_groups = [_normalize_paths(None, group) for group in payload.groups]
+    if not any(normalized_groups):
+        raise HTTPException(status_code=400, detail="No paths provided")
+
+    processed = 0
+    failed = 0
+    result_groups: list[list[str]] = []
+    event_items: list[tuple[str, dict[str, object] | None]] = []
+
+    try:
+        for group_paths in normalized_groups:
+            if not group_paths:
+                failed += 1
+                continue
+            group_metas = await _get_metas_for_paths(group_paths)
+            try:
+                group_result = await _execute_action_for_paths(
+                    payload.action, group_paths
+                )
+            except Exception:
+                logger.exception(
+                    "Bulk action {} failed for group {}",
+                    payload.action,
+                    group_paths,
+                )
+                failed += 1
+                continue
+            processed += 1
+            result_groups.append(group_result)
+            event_items.extend(group_metas)
+    finally:
+        await _invalidate_posts_summary_cache()
+
+    if event_items:
+        await _record_event(
+            f"bulk_{payload.action}",
+            origin=validated_origin,
+            request=request,
+            items=event_items,
+            extra={"processed": processed, "failed": failed},
+        )
+
+    if processed == 0 and failed > 0:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Bulk action failed for all groups",
+        )
+
+    return {
+        "status": "ok",
+        "processed": processed,
+        "failed": failed,
+        "result_groups": result_groups,
+    }
+
+
+def _batch_undo_destination(path: str) -> tuple[str, str]:
+    """Validate a batch object path and return ``(source_path, restored_path)``."""
+
+    validated = _validate_media_path(
+        path,
+        allowed_prefixes=BATCH_ITEM_PREFIXES,
+        detail="Not a batch item",
+    )
+    if not _is_batch_item(validated):
+        raise HTTPException(status_code=400, detail="Not a batch item")
+
+    if validated.startswith(f"{PHOTOS_PATH}/batch_"):
+        suffix = validated[len(f"{PHOTOS_PATH}/batch_") :]
+        dest = f"{PHOTOS_PATH}/{suffix}"
+    elif validated.startswith(f"{VIDEOS_PATH}/batch_"):
+        suffix = validated[len(f"{VIDEOS_PATH}/batch_") :]
+        dest = f"{VIDEOS_PATH}/{suffix}"
+    else:
+        raise HTTPException(status_code=400, detail="Not a batch item")
+
+    _validate_media_path(
+        dest,
+        allowed_prefixes=(f"{PHOTOS_PATH}/", f"{VIDEOS_PATH}/"),
+        detail="Not a batch item",
+    )
+    return validated, dest
+
+
+async def _undo_batch_items(
+    request: Request,
+    *,
+    path: str | None,
+    paths: Sequence[str],
+) -> dict[str, object]:
+    """Move batch items back to processed media and migrate full metadata."""
+
+    all_paths = _normalize_paths(path, paths)
+    if not all_paths:
+        raise HTTPException(status_code=400, detail="No paths provided")
+
+    move_plan = [_batch_undo_destination(item_path) for item_path in all_paths]
+    restored_paths: list[str] = []
+    event_items: list[tuple[str, dict[str, object] | None]] = []
+
+    try:
+        for src, dest in move_plan:
+            if not await storage.file_exists(src, BUCKET_MAIN):
+                raise HTTPException(status_code=404, detail="Batch item not found")
+
+            meta = await storage.get_submission_metadata(src)
+            review = await storage.get_review_message(src)
+            moved = await storage.move_file(src, dest, BUCKET_MAIN)
+            if not moved:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to restore batch item",
+                )
+
+            if meta:
+                media_type = str(
+                    meta.get("media_type")
+                    or ("photo" if _media_kind(dest) == "image" else "video")
+                )
+                await storage.store_submission_metadata(
+                    dest,
+                    user_id=_optional_int(meta.get("user_id")),
+                    chat_id=_optional_int(meta.get("chat_id")),
+                    media_type=media_type,
+                    message_id=_optional_int(meta.get("message_id")),
+                    media_hash=_optional_str(meta.get("hash")),
+                    group_id=_optional_str(meta.get("group_id")),
+                    caption=_optional_str(meta.get("caption")),
+                    source=_optional_str(meta.get("source")),
+                    ocr_text=_optional_str(meta.get("ocr_text")),
+                    ocr_status=_optional_str(meta.get("ocr_status")),
+                    ocr_error=_optional_str(meta.get("ocr_error")),
+                    ocr_checked_at=_optional_str(meta.get("ocr_checked_at")),
+                    ocr_duration_seconds=_optional_float(
+                        meta.get("ocr_duration_seconds")
+                    ),
+                    ocr_languages=_optional_str(meta.get("ocr_languages")),
+                    include_attribution=_optional_bool(meta.get("include_attribution")),
+                )
+                extra_updates: dict[str, object] = {}
+                if meta.get("timestamp"):
+                    extra_updates["timestamp"] = meta["timestamp"]
+                if meta.get("notified"):
+                    extra_updates["notified"] = True
+                if extra_updates:
+                    await storage.update_submission_metadata(dest, **extra_updates)
+
+            if review:
+                await storage.store_review_message(dest, review[0], review[1])
+
+            await storage.delete_submission_metadata(src)
+            await decrement_batch_count(1)
+            restored_paths.append(dest)
+            event_items.append((dest, meta))
+    finally:
+        await _invalidate_posts_summary_cache()
+
+    await _record_event(
+        "undo_batch",
+        origin="batch",
+        request=request,
+        items=event_items,
+    )
+    return {"status": "ok", "restored_paths": restored_paths}
+
+
+async def _update_media_caption(
+    request: Request, payload: MediaCaptionRequest
+) -> dict[str, object]:
+    """Update stored caption and/or submitter attribution flag for media item(s)."""
+
+    all_paths = _normalize_paths(payload.path, payload.paths)
+    if not all_paths:
+        raise HTTPException(status_code=400, detail="No paths provided")
+
+    validated_paths = [
+        _validate_media_path(
+            item_path,
+            allowed_prefixes=EDITABLE_MEDIA_PREFIXES,
+            detail="Invalid media path",
+        )
+        for item_path in all_paths
+    ]
+
+    caption_provided = "caption" in payload.model_fields_set
+    normalized_caption: str | None = None
+    if caption_provided and payload.caption is not None:
+        stripped = payload.caption.strip()
+        if len(stripped) > MAX_CAPTION_LENGTH:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Caption exceeds maximum length of {MAX_CAPTION_LENGTH} characters"
+                ),
+            )
+        normalized_caption = stripped if stripped else None
+
+    update_fields: dict[str, object | None] = {}
+    if caption_provided:
+        update_fields["caption"] = normalized_caption
+    if payload.include_attribution is not None:
+        update_fields["include_attribution"] = payload.include_attribution
+
+    updated_metas: list[tuple[str, dict[str, object] | None]] = []
+    try:
+        for item_path in validated_paths:
+            if update_fields:
+                updated_meta = await storage.update_submission_metadata(
+                    item_path, **update_fields
+                )
+            else:
+                updated_meta = await storage.get_submission_metadata(item_path) or {}
+            updated_metas.append((item_path, updated_meta))
+    finally:
+        await _invalidate_posts_summary_cache()
+
+    first_meta = updated_metas[0][1] if updated_metas else None
+    resolved_caption = (
+        normalized_caption
+        if caption_provided
+        else (
+            _optional_str(first_meta.get("caption"))
+            if isinstance(first_meta, Mapping)
+            else None
+        )
+    )
+    resolved_include_attribution = (
+        payload.include_attribution
+        if payload.include_attribution is not None
+        else _resolve_include_attribution(first_meta)
+    )
+
+    await _record_event(
+        "edit_caption",
+        origin="posts",
+        request=request,
+        items=updated_metas,
+        extra={
+            "caption": resolved_caption,
+            "include_attribution": resolved_include_attribution,
+        },
+    )
+    return {
+        "status": "ok",
+        "caption": resolved_caption,
+        "include_attribution": resolved_include_attribution,
+    }
+
+
+async def _generate_media_caption(payload: GenerateCaptionRequest) -> dict[str, object]:
+    """Generate a caption suggestion for one media object using OCR + Gemini."""
+
+    validated_path = _validate_media_path(
+        payload.path.strip(),
+        allowed_prefixes=EDITABLE_MEDIA_PREFIXES,
+        detail="Invalid media path",
+    )
+    gemini_key = (
+        CONFIG.gemini.api_key.get_secret_value().strip()
+        if CONFIG.gemini.api_key is not None
+        else ""
+    )
+    if not gemini_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Gemini API key is not configured",
+        )
+
+    meta = await storage.get_submission_metadata(validated_path)
+    existing_ocr = meta.get("ocr_text") if isinstance(meta, Mapping) else None
+    ocr_text = existing_ocr.strip() if isinstance(existing_ocr, str) else ""
+
+    if not ocr_text:
+        temp_path: str | None = None
+        try:
+            temp_path, _ = await download_from_minio(validated_path, BUCKET_MAIN)
+            if not temp_path or _safe_file_size(temp_path) == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Media file not found or empty",
+                )
+            ocr_result = await run_in_threadpool(extract_ocr_text, temp_path)
+            ocr_text = (
+                ocr_result.text.strip() if ocr_result.status == "completed" else ""
+            )
+        finally:
+            cleanup_temp_file(temp_path)
+
+    if not ocr_text:
+        raise HTTPException(
+            status_code=422,
+            detail="No text found in media to generate caption",
+        )
+
+    caption = await run_in_threadpool(
+        generate_caption_from_text,
+        ocr_text,
+        CONFIG.caption.target_lang,
+    )
+    normalized = caption.strip() if isinstance(caption, str) else ""
+    if not normalized:
+        raise HTTPException(
+            status_code=422,
+            detail="Could not generate caption for media",
+        )
+    if len(normalized) > MAX_CAPTION_LENGTH:
+        normalized = normalized[:MAX_CAPTION_LENGTH]
+    return {"status": "ok", "caption": normalized}
+
+
+async def _get_stream_snapshot() -> dict[str, object]:
+    """Build a lightweight counts snapshot for SSE live updates."""
+
+    (
+        all_post_groups,
+        batch_count,
+        trash_count,
+        scheduled_count,
+        latest_events,
+    ) = await asyncio.gather(
+        _collect_all_post_summary_groups(),
+        get_batch_count(),
+        get_trashed_posts_count(),
+        run_in_threadpool(get_scheduled_posts_count),
+        get_event_history(offset=0, limit=1),
+    )
+    suggestions_count = sum(
+        1
+        for group in all_post_groups
+        for submitter in [group.get("submitter")]
+        if isinstance(submitter, dict) and submitter.get("is_suggestion")
+    )
+    posts_count = len(all_post_groups) - suggestions_count
+    latest_event_ts = (
+        _parse_iso_timestamp(latest_events[0].get("timestamp"))
+        if latest_events
+        else None
+    )
+    return {
+        "suggestions_count": suggestions_count,
+        "posts_count": posts_count,
+        "batch_count": batch_count,
+        "scheduled_count": scheduled_count,
+        "trash_count": trash_count,
+        "latest_event_ts": latest_event_ts,
+    }
+
+
+async def _event_stream_generator(
+    request: Request,
+    *,
+    once: bool = False,
+    poll_interval: float | None = None,
+    heartbeat_interval: float | None = None,
+) -> AsyncIterator[str]:
+    """Yield SSE ``snapshot`` events on changes and periodic heartbeat comments."""
+
+    interval = (
+        SSE_POLL_INTERVAL_SECONDS if poll_interval is None else max(0.01, poll_interval)
+    )
+    heartbeat = (
+        SSE_HEARTBEAT_INTERVAL_SECONDS
+        if heartbeat_interval is None
+        else max(0.01, heartbeat_interval)
+    )
+    shutdown_event = _get_shutdown_event(request)
+
+    try:
+        snapshot = await _get_stream_snapshot()
+        last_payload = json.dumps(snapshot, separators=(",", ":"), sort_keys=True)
+        last_emit_at = time.monotonic()
+        yield f"event: snapshot\ndata: {last_payload}\n\n"
+        if once:
+            return
+
+        while not shutdown_event.is_set():
+            if await request.is_disconnected():
+                return
+
+            try:
+                await asyncio.wait_for(shutdown_event.wait(), timeout=interval)
+                return
+            except asyncio.TimeoutError:
+                pass
+
+            if shutdown_event.is_set() or await request.is_disconnected():
+                return
+
+            try:
+                next_snapshot = await _get_stream_snapshot()
+            except Exception:
+                logger.exception("Failed to build SSE snapshot")
+                next_snapshot = None
+
+            now = time.monotonic()
+            if next_snapshot is not None:
+                encoded = json.dumps(
+                    next_snapshot, separators=(",", ":"), sort_keys=True
+                )
+                if encoded != last_payload:
+                    last_payload = encoded
+                    last_emit_at = now
+                    yield f"event: snapshot\ndata: {encoded}\n\n"
+                    continue
+
+            if now - last_emit_at >= heartbeat:
+                last_emit_at = now
+                yield ": ping\n\n"
+    except asyncio.CancelledError:
+        return
 
 
 async def _send_batch_now(request: Request) -> dict[str, object]:
@@ -1707,7 +2316,9 @@ async def _send_batch_now(request: Request) -> dict[str, object]:
         [
             item["path"]
             for post in posts
-            for item in post["items"]
+            for post_items in [post.get("items")]
+            if isinstance(post_items, list)
+            for item in post_items
             if isinstance(item, dict) and isinstance(item.get("path"), str)
         ],
     )
@@ -2003,13 +2614,13 @@ async def _push_post(path: str) -> None:
     scheduled_ts = await run_in_threadpool(get_scheduled_time, validated_path)
     caption = ""
     meta = await storage.get_submission_metadata(file_name)
-    if meta and meta.get("user_id"):
+    if meta and meta.get("user_id") and _resolve_include_attribution(meta) is not False:
         caption = CONFIG.branding.suggestion_caption or SUGGESTION_CAPTION
 
     temp_path, _ = await download_from_minio(validated_path, BUCKET_MAIN)
     size = _safe_file_size(temp_path)
 
-    if size == 0:
+    if temp_path is None or size == 0:
         logger.warning("Downloaded file appears empty, retrying: {}", validated_path)
         cleanup_temp_file(temp_path)
         temp_path, _ = await download_from_minio(validated_path, BUCKET_MAIN)
@@ -2022,7 +2633,7 @@ async def _push_post(path: str) -> None:
                 detail="Downloaded media file is empty or unavailable",
             )
 
-    item = {
+    item: dict[str, object] = {
         "file_name": file_name,
         "media_type": media_type,
         "temp_path": temp_path,
@@ -2066,6 +2677,12 @@ async def _push_post_group(paths: list[str]) -> list[str]:
             "No non-empty media items prepared for group push: {}", validated_paths
         )
         return []
+    if caption and any(
+        _resolve_include_attribution(item.get("meta")) is False
+        for item in items
+        if isinstance(item.get("meta"), Mapping)
+    ):
+        caption = ""
 
     scheduled_values = await asyncio.gather(
         *[run_in_threadpool(get_scheduled_time, path) for path in validated_paths]
@@ -2130,7 +2747,7 @@ async def _finalize_post(item: dict[str, object], dest_count: int) -> None:
     )
 
 
-async def _schedule_post_at(path: str, scheduled_ts: int) -> None:
+async def _schedule_post_at(path: str, scheduled_ts: int) -> str:
     """Move a processed post into the scheduled queue at ``scheduled_ts``."""
 
     validated_path = _validate_media_path(
@@ -2158,19 +2775,20 @@ async def _schedule_post_at(path: str, scheduled_ts: int) -> None:
         file_name,
         f"Post scheduled for {scheduled_dt.isoformat()}!",
     )
+    return new_object_name
 
 
-async def _schedule_post(path: str) -> None:
+async def _schedule_post(path: str) -> str:
     """Move a processed post into the next available scheduled slot."""
 
     scheduled_posts = await run_in_threadpool(get_scheduled_posts)
     next_slot = find_next_available_slot(
         now_utc(), scheduled_posts, QUIET_START, QUIET_END
     )
-    await _schedule_post_at(path, int(next_slot.timestamp()))
+    return await _schedule_post_at(path, int(next_slot.timestamp()))
 
 
-async def _ok_post(path: str) -> None:
+async def _ok_post(path: str) -> str:
     """Move a processed post into the batch queue preserving full metadata."""
 
     validated_path = _validate_media_path(
@@ -2199,12 +2817,12 @@ async def _ok_post(path: str) -> None:
             temp_path,
             BUCKET_MAIN,
             dest_path,
-            user_id=meta.get("user_id") if meta else None,  # type: ignore[arg-type]
-            chat_id=meta.get("chat_id") if meta else None,  # type: ignore[arg-type]
-            message_id=meta.get("message_id") if meta else None,  # type: ignore[arg-type]
-            media_hash=meta.get("hash") if meta else None,  # type: ignore[arg-type]
-            group_id=meta.get("group_id") if meta else None,  # type: ignore[arg-type]
-            source=meta.get("source") if meta else None,  # type: ignore[arg-type]
+            user_id=_optional_int(meta.get("user_id")) if meta else None,
+            chat_id=_optional_int(meta.get("chat_id")) if meta else None,
+            message_id=_optional_int(meta.get("message_id")) if meta else None,
+            media_hash=_optional_str(meta.get("hash")) if meta else None,
+            group_id=_optional_str(meta.get("group_id")) if meta else None,
+            source=_optional_str(meta.get("source")) if meta else None,
         )
         if not uploaded:
             raise HTTPException(
@@ -2215,20 +2833,21 @@ async def _ok_post(path: str) -> None:
         if meta:
             await storage.store_submission_metadata(
                 dest_path,
-                user_id=meta.get("user_id"),  # type: ignore[arg-type]
-                chat_id=meta.get("chat_id"),  # type: ignore[arg-type]
+                user_id=_optional_int(meta.get("user_id")),
+                chat_id=_optional_int(meta.get("chat_id")),
                 media_type=str(meta.get("media_type") or media_type),
-                message_id=meta.get("message_id"),  # type: ignore[arg-type]
-                media_hash=meta.get("hash"),  # type: ignore[arg-type]
-                group_id=meta.get("group_id"),  # type: ignore[arg-type]
-                caption=meta.get("caption"),  # type: ignore[arg-type]
-                source=meta.get("source"),  # type: ignore[arg-type]
-                ocr_text=meta.get("ocr_text"),  # type: ignore[arg-type]
-                ocr_status=meta.get("ocr_status"),  # type: ignore[arg-type]
-                ocr_error=meta.get("ocr_error"),  # type: ignore[arg-type]
-                ocr_checked_at=meta.get("ocr_checked_at"),  # type: ignore[arg-type]
-                ocr_duration_seconds=meta.get("ocr_duration_seconds"),  # type: ignore[arg-type]
-                ocr_languages=meta.get("ocr_languages"),  # type: ignore[arg-type]
+                message_id=_optional_int(meta.get("message_id")),
+                media_hash=_optional_str(meta.get("hash")),
+                group_id=_optional_str(meta.get("group_id")),
+                caption=_optional_str(meta.get("caption")),
+                source=_optional_str(meta.get("source")),
+                ocr_text=_optional_str(meta.get("ocr_text")),
+                ocr_status=_optional_str(meta.get("ocr_status")),
+                ocr_error=_optional_str(meta.get("ocr_error")),
+                ocr_checked_at=_optional_str(meta.get("ocr_checked_at")),
+                ocr_duration_seconds=_optional_float(meta.get("ocr_duration_seconds")),
+                ocr_languages=_optional_str(meta.get("ocr_languages")),
+                include_attribution=_optional_bool(meta.get("include_attribution")),
             )
             extra_updates: dict[str, object] = {}
             if meta.get("timestamp"):
@@ -2252,9 +2871,10 @@ async def _ok_post(path: str) -> None:
         f"Post added to batch! There are {count} posts in the batch.",
         review=review,
     )
+    return dest_path
 
 
-async def _notok_post(path: str) -> None:
+async def _notok_post(path: str) -> str:
     """Move a processed post into trash and record rejection metrics."""
 
     validated_path = _validate_media_path(
@@ -2267,24 +2887,32 @@ async def _notok_post(path: str) -> None:
     meta = await storage.get_submission_metadata(file_name)
     review = await storage.get_review_message(file_name)
     try:
-        await move_to_trash(validated_path)
+        moved_result: object = await move_to_trash(validated_path)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         status_code = 404 if "not found" in str(exc).lower() else 502
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    trash_path = (
+        moved_result[0]
+        if isinstance(moved_result, tuple)
+        and len(moved_result) > 0
+        and isinstance(moved_result[0], str)
+        else f"{TRASH_PATH}/{validated_path}"
+    )
     if _is_batch_item(validated_path):
         await decrement_batch_count(1)
     await stats.record_rejected(
         media_type,
         filename=file_name,
-        source=meta.get("source") if meta else None,
+        source=_optional_str(meta.get("source")) if meta else None,
     )
     await _try_edit_review_caption(
         file_name,
         f"Post rejected: {file_name}",
         review=review,
     )
+    return trash_path
 
 
 async def _remove_batch(path: str) -> None:
@@ -2306,12 +2934,12 @@ async def _remove_batch(path: str) -> None:
     await decrement_batch_count(1)
 
 
-def _serve_frontend_asset(filename: str) -> Response:
+def _serve_frontend_asset(filename: str, *, media_type: str | None = None) -> Response:
     """Serve a file from the frontend build directory."""
 
     asset_path = FRONTEND_DIST_DIR / filename
     if asset_path.exists():
-        return FileResponse(asset_path)
+        return FileResponse(asset_path, media_type=media_type)
     raise HTTPException(status_code=404, detail="Asset not found")
 
 
@@ -2381,13 +3009,7 @@ def _render_spa_shell() -> HTMLResponse:
 def _parse_telegram_user_id(data: Mapping[str, object]) -> int | None:
     """Extract and validate an integer Telegram user ID from ``data``."""
 
-    raw_id = data.get("id")
-    if raw_id is None or isinstance(raw_id, bool):
-        return None
-    try:
-        return int(raw_id)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
+    return _optional_int(data.get("id"))
 
 
 @app.get("/health", response_class=JSONResponse)
@@ -2888,6 +3510,21 @@ async def api_leaderboard() -> JSONResponse:
     return JSONResponse(await stats.get_leaderboard())
 
 
+@app.get("/api/stream")
+async def api_stream(request: Request, once: bool = False) -> StreamingResponse:
+    """Stream live dashboard count snapshots over Server-Sent Events."""
+
+    return StreamingResponse(
+        _event_stream_generator(request, once=once),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @app.post("/api/actions")
 async def api_actions(request: Request, payload: ActionRequest) -> JSONResponse:
     """Execute one moderation action."""
@@ -2900,6 +3537,42 @@ async def api_actions(request: Request, payload: ActionRequest) -> JSONResponse:
         origin=payload.origin,
     )
     return JSONResponse(result)
+
+
+@app.post("/api/actions/bulk")
+async def api_actions_bulk(
+    request: Request, payload: BulkActionRequest
+) -> JSONResponse:
+    """Execute one moderation action across multiple media groups."""
+
+    return JSONResponse(await _perform_bulk_actions(request, payload))
+
+
+@app.post("/api/batch/undo")
+async def api_batch_undo(request: Request, payload: PathListRequest) -> JSONResponse:
+    """Restore batch items back to processed media."""
+
+    return JSONResponse(
+        await _undo_batch_items(request, path=payload.path, paths=payload.paths)
+    )
+
+
+@app.post("/api/media/caption")
+async def api_media_caption(
+    request: Request, payload: MediaCaptionRequest
+) -> JSONResponse:
+    """Update media caption and submitter attribution metadata."""
+
+    return JSONResponse(await _update_media_caption(request, payload))
+
+
+@app.post("/api/media/generate-caption")
+async def api_media_generate_caption(
+    payload: GenerateCaptionRequest,
+) -> JSONResponse:
+    """Generate an AI caption suggestion for a media item."""
+
+    return JSONResponse(await _generate_media_caption(payload))
 
 
 @app.post("/api/batch/send")
@@ -3015,6 +3688,36 @@ async def placeholder() -> Response:
     """Serve the frontend placeholder asset."""
 
     return _serve_frontend_asset("placeholder.svg")
+
+
+@app.get("/manifest.webmanifest")
+async def webmanifest() -> Response:
+    """Serve the PWA web app manifest."""
+
+    return _serve_frontend_asset(
+        "manifest.webmanifest", media_type="application/manifest+json"
+    )
+
+
+@app.get("/icon.svg")
+async def icon_svg() -> Response:
+    """Serve the PWA vector app icon."""
+
+    return _serve_frontend_asset("icon.svg", media_type="image/svg+xml")
+
+
+@app.get("/icon-192.png")
+async def icon_192() -> Response:
+    """Serve the 192px PWA app icon."""
+
+    return _serve_frontend_asset("icon-192.png", media_type="image/png")
+
+
+@app.get("/icon-512.png")
+async def icon_512() -> Response:
+    """Serve the 512px PWA app icon."""
+
+    return _serve_frontend_asset("icon-512.png", media_type="image/png")
 
 
 @app.get("/pydoc/{module:path}", response_class=HTMLResponse)

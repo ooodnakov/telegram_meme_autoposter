@@ -9,6 +9,7 @@ from typing import Any, Mapping
 from unittest.mock import MagicMock
 from urllib.parse import urlparse
 
+import aiohttp
 import telegram_auto_poster.utils.stats as stats_module
 from loguru import logger
 from miniopy_async import Minio
@@ -67,6 +68,27 @@ def _minio_connection_params() -> tuple[str, bool, str, str, str]:
 def _to_int(value: str | None) -> int | None:
     """Convert a string to ``int`` if not ``None``."""
     return int(value) if value is not None else None
+
+
+def _to_optional_bool(value: object) -> bool | None:
+    """Convert a stored boolean flag into ``True``, ``False``, or ``None``."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return None
+    normalized = str(value).strip().lower()
+    if normalized in {"1", "true", "yes"}:
+        return True
+    if normalized in {"0", "false", "no"}:
+        return False
+    return None
+
+
+def _serialize_metadata_value(key: str, value: object) -> str:
+    """Serialize a metadata field value for storage in a Valkey hash."""
+    if key == "include_attribution" and isinstance(value, bool):
+        return "1" if value else "0"
+    return str(value)
 
 
 def _metadata_candidates(object_name: str) -> list[str]:
@@ -192,6 +214,7 @@ def _deserialize_submission_metadata(data: Mapping[str, str]) -> dict[str, objec
         "search_text_updated_at": data.get("search_text_updated_at"),
         "trashed_at": data.get("trashed_at"),
         "trash_expires_at": data.get("trash_expires_at"),
+        "include_attribution": _to_optional_bool(data.get("include_attribution")),
     }
 
 
@@ -353,6 +376,7 @@ class MinioStorage:
         ocr_checked_at: str | None = None,
         ocr_duration_seconds: float | None = None,
         ocr_languages: str | None = None,
+        include_attribution: bool | None = None,
     ) -> None:
         """Store information about who submitted a particular media object.
 
@@ -389,6 +413,7 @@ class MinioStorage:
             "ocr_checked_at": ocr_checked_at,
             "ocr_duration_seconds": ocr_duration_seconds,
             "ocr_languages": ocr_languages,
+            "include_attribution": include_attribution,
         }
         meta["search_text"] = build_submission_search_text(object_name, meta)
         meta["search_text_updated_at"] = now_utc().isoformat()
@@ -397,7 +422,11 @@ class MinioStorage:
             r = get_async_redis_client()
             await r.hset(
                 _redis_key("submissions", object_name),
-                mapping={k: str(v) for k, v in meta.items() if v is not None},
+                mapping={
+                    k: _serialize_metadata_value(k, v)
+                    for k, v in meta.items()
+                    if v is not None
+                },
             )
         except Exception as e:
             logger.error(f"Failed to store submission metadata in Redis: {e}")
@@ -494,8 +523,14 @@ class MinioStorage:
 
         storage_key = await self.resolve_submission_metadata_key(object_name)
         meta = await self.get_submission_metadata(storage_key) or {}
-        to_set = {k: v for k, v in fields.items() if v is not None}
-        to_delete = [k for k, v in fields.items() if v is None]
+        normalized_fields: dict[str, object | None] = {}
+        for key, value in fields.items():
+            if key == "include_attribution" and value is not None:
+                normalized_fields[key] = _to_optional_bool(value)
+            else:
+                normalized_fields[key] = value
+        to_set = {k: v for k, v in normalized_fields.items() if v is not None}
+        to_delete = [k for k, v in normalized_fields.items() if v is None]
 
         meta.update(to_set)
         for key in to_delete:
@@ -520,7 +555,12 @@ class MinioStorage:
             pipe = r.pipeline()
             has_commands = False
             if to_set:
-                pipe.hset(redis_key, mapping={k: str(v) for k, v in to_set.items()})
+                pipe.hset(
+                    redis_key,
+                    mapping={
+                        k: _serialize_metadata_value(k, v) for k, v in to_set.items()
+                    },
+                )
                 has_commands = True
             for field in to_delete:
                 pipe.hdel(redis_key, field)
@@ -838,26 +878,29 @@ class MinioStorage:
 
         """
         response = None
-        try:
-            response = await self.client.get_object(
-                bucket_name=bucket, object_name=object_name
-            )
-            return await response.read()
-        except S3Error as err:
-            logger.error(f"Error getting object {bucket}/{object_name}: {err}")
-            raise
-        finally:
-            if response is not None:
-                if iscoroutinefunction(response.close):
-                    await response.close()
-                else:
-                    response.close()
-                if hasattr(response, "release_conn"):
-                    release = response.release_conn
-                    if iscoroutinefunction(release):
-                        await release()
+        async with aiohttp.ClientSession() as session:
+            try:
+                response = await self.client.get_object(
+                    bucket_name=bucket,
+                    object_name=object_name,
+                    session=session,
+                )
+                return await response.read()
+            except S3Error as err:
+                logger.error(f"Error getting object {bucket}/{object_name}: {err}")
+                raise
+            finally:
+                if response is not None:
+                    if iscoroutinefunction(response.close):
+                        await response.close()
                     else:
-                        release()
+                        response.close()
+                    if hasattr(response, "release_conn"):
+                        release = response.release_conn
+                        if iscoroutinefunction(release):
+                            await release()
+                        else:
+                            release()
 
     async def delete_file(
         self,

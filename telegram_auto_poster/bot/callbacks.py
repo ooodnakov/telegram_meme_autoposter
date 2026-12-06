@@ -4,12 +4,13 @@ import asyncio
 import datetime
 import os
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, cast
 
 from loguru import logger
 from telegram import (
     Bot,
     CallbackQuery,
+    InaccessibleMessage,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
@@ -89,6 +90,62 @@ from telegram_auto_poster.utils.ui import (
 _VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
 _PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 _IN_FLIGHT_KEYS: set[str] = set()
+
+
+def _get_query_message(query: CallbackQuery | None) -> Message | None:
+    """Return an accessible :class:`Message` from ``query`` when available."""
+    if query is None:
+        return None
+    message = query.message
+    if message is None or isinstance(message, InaccessibleMessage):
+        return None
+    return cast(Message, message)
+
+
+def _opt_int(value: object) -> int | None:
+    """Return ``value`` as ``int`` when valid, else ``None``."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _opt_float(value: object) -> float | None:
+    """Return ``value`` as ``float`` when valid, else ``None``."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _opt_str(value: object) -> str | None:
+    """Return ``value`` if it is a ``str``, else ``None``."""
+    return value if isinstance(value, str) else None
+
+
+def _opt_bool(value: object) -> bool | None:
+    """Return ``value`` as ``bool`` when explicitly represented, else ``None``."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"1", "true", "yes"}:
+            return True
+        if lowered in {"0", "false", "no"}:
+            return False
+    return None
 
 
 def _is_streaming_video(file_path: str) -> bool:
@@ -222,22 +279,17 @@ async def _notify_submitter(
     storage_name: str,
 ) -> None:
     """Send a templated notification to the submitting user if possible."""
-    if (
-        user_metadata
-        and not user_metadata.get("notified")
-        and user_metadata.get("user_id")
-    ):
+    user_id = _opt_int(user_metadata.get("user_id")) if user_metadata else None
+    if user_metadata and not user_metadata.get("notified") and user_id:
         translated = _translated_media_type(media_type)
         await notify_user(
             context,
-            user_metadata.get("user_id"),
+            user_id,
             template.format(translated_media_type=translated),
-            reply_to_message_id=user_metadata.get("message_id"),
+            reply_to_message_id=_opt_int(user_metadata.get("message_id")),
         )
         await storage.mark_notified(storage_name)
-        logger.info(
-            f"Notified user {user_metadata.get('user_id')} about {storage_name}"
-        )
+        logger.info(f"Notified user {user_id} about {storage_name}")
 
 
 def _compute_media_hash(temp_path: str, media_type: str) -> str | None:
@@ -271,9 +323,10 @@ async def _add_media_hash(
             else:
                 temp_created = False
             try:
-                media_hash = await asyncio.to_thread(
-                    _compute_media_hash, temp_path, media_type
-                )
+                if temp_path is not None:
+                    media_hash = await asyncio.to_thread(
+                        _compute_media_hash, temp_path, media_type
+                    )
             finally:
                 if temp_created:
                     cleanup_temp_file(temp_path)
@@ -294,7 +347,9 @@ async def _edit_message(
     query: CallbackQuery, text: str, *, reply_markup: InlineKeyboardMarkup | None = None
 ) -> None:
     """Edit ``query``'s message content (media caption or text) safely."""
-    message = query.message
+    message = _get_query_message(query)
+    if message is None:
+        return
     has_media = bool(
         getattr(message, "caption", None) is not None
         or getattr(message, "photo", None)
@@ -334,7 +389,8 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     """Handle scheduling a post."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_SCHEDULE} callback from user {getattr(query.from_user, 'id', None)}"
@@ -343,7 +399,7 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         return
     await query.answer()
 
-    paths = extract_paths_from_message(query.message)
+    paths = extract_paths_from_message(message)
     if not paths:
         return
 
@@ -414,7 +470,7 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     except Exception as e:
         logger.exception("Error in schedule_callback")
         await stats.record_error("processing", f"Error in schedule_callback: {str(e)}")
-        await query.message.reply_text(
+        await message.reply_text(
             i18n_("Sorry, an unexpected error occurred. Please try again later.")
         )
     finally:
@@ -425,7 +481,8 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     """Handle approval: add post to batch."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_OK} callback from user {getattr(query.from_user, 'id', None)}"
@@ -436,7 +493,7 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     await query.answer()
 
-    paths = extract_paths_from_message(query.message)
+    paths = extract_paths_from_message(message)
     if not paths:
         return
 
@@ -488,20 +545,25 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             if meta_source or media_hash:
                 await storage.store_submission_metadata(
                     dest_path,
-                    user_id=meta_source.get("user_id"),
-                    chat_id=meta_source.get("chat_id"),
+                    user_id=_opt_int(meta_source.get("user_id")),
+                    chat_id=_opt_int(meta_source.get("chat_id")),
                     media_type=str(meta_source.get("media_type") or media_type),
-                    message_id=meta_source.get("message_id"),
-                    media_hash=media_hash or meta_source.get("hash"),
-                    group_id=meta_source.get("group_id"),
-                    caption=meta_source.get("caption"),
-                    source=meta_source.get("source"),
-                    ocr_text=meta_source.get("ocr_text"),
-                    ocr_status=meta_source.get("ocr_status"),
-                    ocr_error=meta_source.get("ocr_error"),
-                    ocr_checked_at=meta_source.get("ocr_checked_at"),
-                    ocr_duration_seconds=meta_source.get("ocr_duration_seconds"),
-                    ocr_languages=meta_source.get("ocr_languages"),
+                    message_id=_opt_int(meta_source.get("message_id")),
+                    media_hash=media_hash or _opt_str(meta_source.get("hash")),
+                    group_id=_opt_str(meta_source.get("group_id")),
+                    caption=_opt_str(meta_source.get("caption")),
+                    source=_opt_str(meta_source.get("source")),
+                    ocr_text=_opt_str(meta_source.get("ocr_text")),
+                    ocr_status=_opt_str(meta_source.get("ocr_status")),
+                    ocr_error=_opt_str(meta_source.get("ocr_error")),
+                    ocr_checked_at=_opt_str(meta_source.get("ocr_checked_at")),
+                    ocr_duration_seconds=_opt_float(
+                        meta_source.get("ocr_duration_seconds")
+                    ),
+                    ocr_languages=_opt_str(meta_source.get("ocr_languages")),
+                    include_attribution=_opt_bool(
+                        meta_source.get("include_attribution")
+                    ),
                 )
                 if meta_source.get("notified"):
                     await storage.mark_notified(dest_path)
@@ -535,14 +597,14 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
     except MinioError as e:
         logger.error(f"MinIO error in ok_callback: {e}")
-        await query.message.reply_text(get_user_friendly_error_message(e))
+        await message.reply_text(get_user_friendly_error_message(e))
     except TelegramMediaError as e:
         logger.error(f"Telegram error in ok_callback: {e}")
-        await query.message.reply_text(get_user_friendly_error_message(e))
+        await message.reply_text(get_user_friendly_error_message(e))
     except Exception as e:
         logger.exception("Unexpected error in ok_callback")
         await stats.record_error("processing", f"Error in ok_callback: {str(e)}")
-        await query.message.reply_text(
+        await message.reply_text(
             i18n_("Sorry, an unexpected error occurred. Please try again later.")
         )
     finally:
@@ -586,7 +648,8 @@ async def push_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     """Handle direct publish of approved media."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_PUSH} callback from user {getattr(query.from_user, 'id', None)}"
@@ -607,10 +670,10 @@ async def push_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             target_channels = [selected]
 
     if not target_channels:
-        await query.message.reply_text("Target channel ID not set!")
+        await message.reply_text("Target channel ID not set!")
         return
 
-    paths = extract_paths_from_message(query.message)
+    paths = extract_paths_from_message(message)
     if not paths:
         return
 
@@ -621,13 +684,13 @@ async def push_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     media_items: list[dict[str, Any]] = []
     try:
         await _clear_reply_markup(query)
-        comment_enabled = comment_enabled_from_message(query.message)
+        comment_enabled = comment_enabled_from_message(message)
         media_items, caption_to_send = await prepare_group_items(
             paths,
             include_suggestion_caption=comment_enabled,
         )
         if not media_items:
-            await query.message.reply_text("No media files could be prepared.")
+            await message.reply_text("No media files could be prepared.")
             return
 
         sent_counts = {"photo": 0, "video": 0}
@@ -681,14 +744,14 @@ async def push_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
     except MinioError as e:
         logger.error(f"MinIO error in push_callback: {e}")
-        await query.message.reply_text(get_user_friendly_error_message(e))
+        await message.reply_text(get_user_friendly_error_message(e))
     except TelegramMediaError as e:
         logger.error(f"Telegram error in push_callback: {e}")
-        await query.message.reply_text(get_user_friendly_error_message(e))
+        await message.reply_text(get_user_friendly_error_message(e))
     except Exception as e:
         logger.error(f"Error in push_callback: {e}")
         await stats.record_error("processing", f"Error in push_callback: {str(e)}")
-        await query.message.reply_text(f"Error sending to channel: {str(e)}")
+        await message.reply_text(f"Error sending to channel: {str(e)}")
     finally:
         for item in media_items:
             fh = item.get("file_obj")
@@ -705,7 +768,8 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     """Handle rejection of media submissions."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_NOTOK} callback from user {getattr(query.from_user, 'id', None)}"
@@ -716,7 +780,7 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     await query.answer()
 
-    paths = extract_paths_from_message(query.message)
+    paths = extract_paths_from_message(message)
     if not paths:
         return
 
@@ -739,7 +803,7 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             await stats.record_rejected(
                 media_type,
                 filename=file_name,
-                source=user_metadata.get("source") if user_metadata else None,
+                source=_opt_str(user_metadata.get("source")) if user_metadata else None,
             )
 
             await _notify_submitter(
@@ -763,7 +827,7 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             )
     except Exception as e:
         logger.error(f"Error in notok_callback: {e}")
-        await query.message.reply_text(get_user_friendly_error_message(e))
+        await message.reply_text(get_user_friendly_error_message(e))
     finally:
         _release_moderation_keys(claimed)
 
@@ -772,7 +836,8 @@ async def restore_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     """Restore media from the trash back into the review queue."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_RESTORE} callback from user {getattr(query.from_user, 'id', None)}"
@@ -781,7 +846,7 @@ async def restore_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
     await query.answer()
 
-    paths = extract_paths_from_message(query.message)
+    paths = extract_paths_from_message(message)
     if not paths:
         return
 
@@ -813,7 +878,7 @@ async def restore_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await _edit_message(query, "\n".join(text_lines), reply_markup=keyboard)
     except Exception as e:
         logger.error(f"Error in restore_callback: {e}")
-        await query.message.reply_text(get_user_friendly_error_message(e))
+        await message.reply_text(get_user_friendly_error_message(e))
     finally:
         _release_moderation_keys(claimed)
 
@@ -824,7 +889,8 @@ async def unschedule_callback(
     """Handle removal of scheduled posts from Redis and MinIO."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received /unschedule callback from user {getattr(query.from_user, 'id', None)}"
@@ -837,13 +903,13 @@ async def unschedule_callback(
     try:
         data = query.data or ""
         if not data.startswith("/unschedule:"):
-            await query.message.reply_text("Invalid request")
+            await message.reply_text("Invalid request")
             return
 
         try:
             idx = int(data.split(":", 1)[1])
         except (ValueError, IndexError):
-            await query.message.reply_text("Invalid request")
+            await message.reply_text("Invalid request")
             return
         scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
         if not scheduled_posts or idx < 0 or idx >= len(scheduled_posts):
@@ -884,7 +950,7 @@ async def unschedule_callback(
         )
     except Exception as e:
         logger.error(f"Error in unschedule_callback: {e}")
-        await query.message.reply_text(f"Failed to remove scheduled post: {str(e)}")
+        await message.reply_text(f"Failed to remove scheduled post: {str(e)}")
     finally:
         if claimed:
             _release_moderation_keys(claimed)
@@ -896,7 +962,8 @@ async def undo_schedule_callback(
     """Move a scheduled post back into the review queue."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_UNDO_SCHEDULE} callback from user {getattr(query.from_user, 'id', None)}"
@@ -909,24 +976,24 @@ async def undo_schedule_callback(
     try:
         timestamp = int(data.split(":", 1)[1])
     except (ValueError, IndexError):
-        await query.message.reply_text("Invalid request")
+        await message.reply_text("Invalid request")
         return
 
     try:
-        entries = await _scheduled_entries_from_message(query.message)
+        entries = await _scheduled_entries_from_message(message)
     except Exception as e:
         logger.exception("Error loading scheduled entries in undo_schedule_callback")
         await stats.record_error(
             "processing", f"Error in undo_schedule_callback: {str(e)}"
         )
-        await query.message.reply_text(
+        await message.reply_text(
             i18n_("Sorry, an unexpected error occurred. Please try again later.")
         )
         return
 
     entry = next((item for item in entries if item[1] == timestamp), None)
     if entry is None:
-        await query.message.reply_text("This post is no longer scheduled.")
+        await message.reply_text("This post is no longer scheduled.")
         return
 
     file_path, _, file_name = entry
@@ -961,9 +1028,9 @@ async def undo_schedule_callback(
                     f"Failed to restore schedule entry for {file_path} after undo error"
                 )
             if isinstance(e, MinioError):
-                await query.message.reply_text(get_user_friendly_error_message(e))
+                await message.reply_text(get_user_friendly_error_message(e))
             else:
-                await query.message.reply_text(
+                await message.reply_text(
                     i18n_(
                         "Sorry, an unexpected error occurred. Please try again later."
                     )
@@ -984,7 +1051,7 @@ async def undo_schedule_callback(
                         [(ts, name) for _, ts, name in remaining]
                     ),
                 )
-                await query.message.reply_text("This post is no longer available.")
+                await message.reply_text("This post is no longer available.")
             else:
                 await _edit_message(query, "This post is no longer available.")
             return
@@ -1006,7 +1073,7 @@ async def undo_schedule_callback(
                     [(ts, name) for _, ts, name in remaining]
                 ),
             )
-            await query.message.reply_text(review_text, reply_markup=keyboard)
+            await message.reply_text(review_text, reply_markup=keyboard)
         else:
             await _edit_message(query, review_text, reply_markup=keyboard)
     except Exception as e:
@@ -1014,7 +1081,7 @@ async def undo_schedule_callback(
         await stats.record_error(
             "processing", f"Error in undo_schedule_callback: {str(e)}"
         )
-        await query.message.reply_text(
+        await message.reply_text(
             i18n_("Sorry, an unexpected error occurred. Please try again later.")
         )
     finally:
@@ -1027,7 +1094,8 @@ async def reschedule_callback(
     """Prompt the admin to reply with a new time for a scheduled post."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_RESCHEDULE} callback from user {getattr(query.from_user, 'id', None)}"
@@ -1040,7 +1108,7 @@ async def reschedule_callback(
     try:
         timestamp = int(data.split(":", 1)[1])
     except (ValueError, IndexError):
-        await query.message.reply_text("Invalid request")
+        await message.reply_text("Invalid request")
         return
 
     try:
@@ -1050,7 +1118,7 @@ async def reschedule_callback(
         await stats.record_error(
             "processing", f"Error in reschedule_callback: {str(e)}"
         )
-        await query.message.reply_text(
+        await message.reply_text(
             i18n_("Sorry, an unexpected error occurred. Please try again later.")
         )
         return
@@ -1058,10 +1126,10 @@ async def reschedule_callback(
     scheduled = {int(ts): path for path, ts in scheduled_posts}
     file_path = scheduled.get(timestamp)
     if file_path is None:
-        await query.message.reply_text("This post is no longer scheduled.")
+        await message.reply_text("This post is no longer scheduled.")
         return
 
-    await query.message.reply_text(
+    await message.reply_text(
         "Reply to this message with the new time:\n"
         f"{file_path}\n"
         "/schedule YYYY-MM-DD HH:MM"
@@ -1074,7 +1142,8 @@ async def open_schedule_callback(
     """Open the scheduled post browser from a confirmation message."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_OPEN_SCHEDULE} callback from user {getattr(query.from_user, 'id', None)}"
@@ -1086,13 +1155,13 @@ async def open_schedule_callback(
     try:
         scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
         if not scheduled_posts:
-            await query.message.reply_text("No posts scheduled.")
+            await message.reply_text("No posts scheduled.")
             return
 
         bot_data = _get_bot_data(context)
         await send_schedule_preview(
             context.bot,
-            query.message.chat_id,
+            message.chat_id,
             scheduled_posts[0][0],
             0,
             bot_data.get("target_channel_ids"),
@@ -1103,9 +1172,7 @@ async def open_schedule_callback(
         await stats.record_error(
             "processing", f"Error in open_schedule_callback: {str(e)}"
         )
-        await query.message.reply_text(
-            "Sorry, there was an error retrieving the schedule."
-        )
+        await message.reply_text("Sorry, there was an error retrieving the schedule.")
 
 
 async def undo_batch_callback(
@@ -1114,7 +1181,8 @@ async def undo_batch_callback(
     """Move posts added to the batch back into the review queue."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_UNDO_BATCH} callback from user {getattr(query.from_user, 'id', None)}"
@@ -1124,7 +1192,7 @@ async def undo_batch_callback(
     await query.answer()
 
     targets: list[tuple[str, str]] = []
-    for file_path in extract_paths_from_message(query.message):
+    for file_path in extract_paths_from_message(message):
         file_name = os.path.basename(file_path)
         if not file_name.startswith("batch_"):
             continue
@@ -1132,7 +1200,7 @@ async def undo_batch_callback(
         targets.append((file_path, destination))
 
     if not targets:
-        await query.message.reply_text("Nothing to undo.")
+        await message.reply_text("Nothing to undo.")
         return
 
     lock_paths = [p for pair in targets for p in pair]
@@ -1156,20 +1224,23 @@ async def undo_batch_callback(
             if metadata:
                 await storage.store_submission_metadata(
                     destination,
-                    user_id=metadata.get("user_id"),
-                    chat_id=metadata.get("chat_id"),
-                    media_type=metadata.get("media_type"),
-                    message_id=metadata.get("message_id"),
-                    media_hash=metadata.get("hash"),
-                    group_id=metadata.get("group_id"),
-                    caption=metadata.get("caption"),
-                    source=metadata.get("source"),
-                    ocr_text=metadata.get("ocr_text"),
-                    ocr_status=metadata.get("ocr_status"),
-                    ocr_error=metadata.get("ocr_error"),
-                    ocr_checked_at=metadata.get("ocr_checked_at"),
-                    ocr_duration_seconds=metadata.get("ocr_duration_seconds"),
-                    ocr_languages=metadata.get("ocr_languages"),
+                    user_id=_opt_int(metadata.get("user_id")),
+                    chat_id=_opt_int(metadata.get("chat_id")),
+                    media_type=_opt_str(metadata.get("media_type")),
+                    message_id=_opt_int(metadata.get("message_id")),
+                    media_hash=_opt_str(metadata.get("hash")),
+                    group_id=_opt_str(metadata.get("group_id")),
+                    caption=_opt_str(metadata.get("caption")),
+                    source=_opt_str(metadata.get("source")),
+                    ocr_text=_opt_str(metadata.get("ocr_text")),
+                    ocr_status=_opt_str(metadata.get("ocr_status")),
+                    ocr_error=_opt_str(metadata.get("ocr_error")),
+                    ocr_checked_at=_opt_str(metadata.get("ocr_checked_at")),
+                    ocr_duration_seconds=_opt_float(
+                        metadata.get("ocr_duration_seconds")
+                    ),
+                    ocr_languages=_opt_str(metadata.get("ocr_languages")),
+                    include_attribution=_opt_bool(metadata.get("include_attribution")),
                 )
                 if metadata.get("notified"):
                     await storage.mark_notified(destination)
@@ -1179,7 +1250,7 @@ async def undo_batch_callback(
             restored.append(destination)
 
         if not restored:
-            await query.message.reply_text("Nothing to undo.")
+            await message.reply_text("Nothing to undo.")
             return
 
         include_comment = False
@@ -1202,13 +1273,13 @@ async def undo_batch_callback(
         )
     except MinioError as e:
         logger.error(f"MinIO error undoing batch: {e}")
-        await query.message.reply_text(get_user_friendly_error_message(e))
+        await message.reply_text(get_user_friendly_error_message(e))
     except Exception as e:
         logger.exception("Error undoing batch")
         await stats.record_error(
             "processing", f"Error in undo_batch_callback: {str(e)}"
         )
-        await query.message.reply_text(
+        await message.reply_text(
             i18n_("Sorry, an unexpected error occurred. Please try again later.")
         )
     finally:
@@ -1221,7 +1292,8 @@ async def send_batch_callback(
     """Send every batch item to the configured target channels."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received {CALLBACK_SEND_BATCH} callback from user {getattr(query.from_user, 'id', None)}"
@@ -1233,7 +1305,7 @@ async def send_batch_callback(
     bot_data = _get_bot_data(context)
     target_channels = bot_data.get("target_channel_ids")
     if not target_channels:
-        await query.message.reply_text("Target channel ID not set!")
+        await message.reply_text("Target channel ID not set!")
         return
 
     claimed = _claim_moderation_keys(
@@ -1304,6 +1376,8 @@ async def send_schedule_preview(
     temp_path = None
     try:
         temp_path, _ = await download_from_minio(file_path, BUCKET_MAIN)
+        if temp_path is None:
+            raise MinioError(f"Failed to download {file_path} from MinIO")
         message = await send_media_to_telegram(
             bot,
             chat_id,
@@ -1311,6 +1385,8 @@ async def send_schedule_preview(
             caption=file_path,
             supports_streaming=_is_streaming_video(temp_path),
         )
+        if message is None:
+            raise TelegramMediaError(f"Failed to send schedule preview for {file_path}")
         await message.edit_reply_markup(reply_markup=markup)
         return message
     finally:
@@ -1330,13 +1406,16 @@ async def _remove_post_and_show_next(
         await _edit_message(query, "No posts scheduled.")
         return
 
-    await query.message.delete()
+    message = _get_query_message(query)
+    if message is None:
+        return
+    await message.delete()
     idx = min(index, len(scheduled_posts) - 1)
     next_path = scheduled_posts[idx][0]
     bot_data = _get_bot_data(context)
     await send_schedule_preview(
         context.bot,
-        query.message.chat_id,
+        message.chat_id,
         next_path,
         idx,
         bot_data.get("target_channel_ids"),
@@ -1350,7 +1429,8 @@ async def schedule_browser_callback(
     """Handle navigation and actions for scheduled posts."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received schedule browser callback from user {getattr(query.from_user, 'id', None)}"
@@ -1371,7 +1451,7 @@ async def schedule_browser_callback(
             try:
                 idx = int(payload_parts[0])
             except (ValueError, IndexError):
-                await query.message.reply_text("Invalid request")
+                await message.reply_text("Invalid request")
                 return
             scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
             if not scheduled_posts:
@@ -1383,11 +1463,11 @@ async def schedule_browser_callback(
             else:
                 idx = (idx + 1) % len(scheduled_posts)
 
-            await query.message.delete()
+            await message.delete()
             file_path = scheduled_posts[idx][0]
             await send_schedule_preview(
                 context.bot,
-                query.message.chat_id,
+                message.chat_id,
                 file_path,
                 idx,
                 bot_data.get("target_channel_ids"),
@@ -1399,12 +1479,12 @@ async def schedule_browser_callback(
             try:
                 idx = int(payload_parts[0])
             except (ValueError, IndexError):
-                await query.message.reply_text("Invalid request")
+                await message.reply_text("Invalid request")
                 return
             scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
             scheduled_paths = [p[0] for p in scheduled_posts]
             file_path, resolved_idx = _resolve_indexed_target(
-                scheduled_paths, idx, query.message
+                scheduled_paths, idx, message
             )
             if file_path is None or resolved_idx is None:
                 await _edit_message(query, "No posts scheduled.")
@@ -1424,13 +1504,13 @@ async def schedule_browser_callback(
             try:
                 idx = int(payload_parts[0])
             except (ValueError, IndexError):
-                await query.message.reply_text("Invalid request")
+                await message.reply_text("Invalid request")
                 return
             selected = payload_parts[1] if len(payload_parts) > 1 else None
             scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
             scheduled_paths = [p[0] for p in scheduled_posts]
             file_path, resolved_idx = _resolve_indexed_target(
-                scheduled_paths, idx, query.message
+                scheduled_paths, idx, message
             )
             if file_path is None or resolved_idx is None:
                 await _edit_message(query, "No posts scheduled.")
@@ -1441,7 +1521,7 @@ async def schedule_browser_callback(
             if prompt and selected and selected != "all":
                 target_channels = [selected]
             if not target_channels:
-                await query.message.reply_text("Target channel ID not set!")
+                await message.reply_text("Target channel ID not set!")
                 return
 
             claimed = _claim_moderation_keys(
@@ -1461,6 +1541,8 @@ async def schedule_browser_callback(
             temp_path = None
             try:
                 temp_path, _ = await download_from_minio(file_path, BUCKET_MAIN)
+                if temp_path is None:
+                    raise MinioError(f"Failed to download {file_path} from MinIO")
                 await send_media_to_telegram(
                     context.bot,
                     target_channels,
@@ -1477,7 +1559,7 @@ async def schedule_browser_callback(
                 await stats.record_approved(
                     media_type,
                     filename=file_name,
-                    source=meta.get("source") if meta else None,
+                    source=_opt_str(meta.get("source")) if meta else None,
                 )
                 await _notify_submitter(
                     context,
@@ -1491,7 +1573,7 @@ async def schedule_browser_callback(
             await _remove_post_and_show_next(query, context, resolved_idx, file_path)
     except Exception as e:
         logger.error(f"Error in schedule_browser_callback: {e}")
-        await query.message.reply_text("Failed to process request")
+        await message.reply_text("Failed to process request")
     finally:
         if claimed:
             _release_moderation_keys(claimed)
@@ -1541,6 +1623,8 @@ async def send_batch_preview(
     temp_path = None
     try:
         temp_path, _ = await download_from_minio(file_path, BUCKET_MAIN)
+        if temp_path is None:
+            raise MinioError(f"Failed to download {file_path} from MinIO")
         message = await send_media_to_telegram(
             bot,
             chat_id,
@@ -1548,6 +1632,8 @@ async def send_batch_preview(
             caption=file_path,
             supports_streaming=_is_streaming_video(temp_path),
         )
+        if message is None:
+            raise TelegramMediaError(f"Failed to send batch preview for {file_path}")
         await message.edit_reply_markup(reply_markup=markup)
         return message
     finally:
@@ -1560,7 +1646,8 @@ async def batch_browser_callback(
     """Handle navigation and actions for batch posts."""
     set_locale(resolve_locale(update))
     query = update.callback_query
-    if query is None or query.message is None:
+    message = _get_query_message(query)
+    if query is None or message is None:
         return
     logger.info(
         f"Received batch browser callback from user {getattr(query.from_user, 'id', None)}"
@@ -1583,17 +1670,17 @@ async def batch_browser_callback(
             try:
                 idx = int(payload_parts[0])
             except (ValueError, IndexError):
-                await query.message.reply_text("Invalid request")
+                await message.reply_text("Invalid request")
                 return
             if action == "prev":
                 idx = (idx - 1) % len(batch_files)
             else:
                 idx = (idx + 1) % len(batch_files)
-            await query.message.delete()
+            await message.delete()
             file_path = batch_files[idx]
             await send_batch_preview(
                 context.bot,
-                query.message.chat_id,
+                message.chat_id,
                 file_path,
                 idx,
                 bot_data.get("target_channel_ids"),
@@ -1604,11 +1691,9 @@ async def batch_browser_callback(
             try:
                 idx = int(payload_parts[0])
             except (ValueError, IndexError):
-                await query.message.reply_text("Invalid request")
+                await message.reply_text("Invalid request")
                 return
-            file_path, resolved_idx = _resolve_indexed_target(
-                batch_files, idx, query.message
-            )
+            file_path, resolved_idx = _resolve_indexed_target(batch_files, idx, message)
             if file_path is None or resolved_idx is None:
                 await _edit_message(query, "No items in batch.")
                 return
@@ -1626,11 +1711,11 @@ async def batch_browser_callback(
             if not batch_files:
                 await _edit_message(query, "No items in batch.")
                 return
-            await query.message.delete()
+            await message.delete()
             next_idx = min(resolved_idx, len(batch_files) - 1)
             await send_batch_preview(
                 context.bot,
-                query.message.chat_id,
+                message.chat_id,
                 batch_files[next_idx],
                 next_idx,
                 bot_data.get("target_channel_ids"),
@@ -1641,12 +1726,10 @@ async def batch_browser_callback(
             try:
                 idx = int(payload_parts[0])
             except (ValueError, IndexError):
-                await query.message.reply_text("Invalid request")
+                await message.reply_text("Invalid request")
                 return
             selected = payload_parts[1] if len(payload_parts) > 1 else None
-            file_path, resolved_idx = _resolve_indexed_target(
-                batch_files, idx, query.message
-            )
+            file_path, resolved_idx = _resolve_indexed_target(batch_files, idx, message)
             if file_path is None or resolved_idx is None:
                 await _edit_message(query, "No items in batch.")
                 return
@@ -1656,7 +1739,7 @@ async def batch_browser_callback(
             if prompt and selected and selected != "all":
                 target_channels = [selected]
             if not target_channels:
-                await query.message.reply_text("Target channel ID not set!")
+                await message.reply_text("Target channel ID not set!")
                 return
 
             claimed = _claim_moderation_keys(
@@ -1675,6 +1758,8 @@ async def batch_browser_callback(
             temp_path = None
             try:
                 temp_path, _ = await download_from_minio(file_path, BUCKET_MAIN)
+                if temp_path is None:
+                    raise MinioError(f"Failed to download {file_path} from MinIO")
                 await send_media_to_telegram(
                     context.bot,
                     target_channels,
@@ -1688,7 +1773,7 @@ async def batch_browser_callback(
                 await stats.record_approved(
                     media_type,
                     filename=file_name,
-                    source=meta.get("source") if meta else None,
+                    source=_opt_str(meta.get("source")) if meta else None,
                 )
                 await _notify_submitter(
                     context,
@@ -1705,11 +1790,11 @@ async def batch_browser_callback(
             if not batch_files:
                 await _edit_message(query, "No items in batch.")
                 return
-            await query.message.delete()
+            await message.delete()
             next_idx = min(resolved_idx, len(batch_files) - 1)
             await send_batch_preview(
                 context.bot,
-                query.message.chat_id,
+                message.chat_id,
                 batch_files[next_idx],
                 next_idx,
                 bot_data.get("target_channel_ids"),
@@ -1717,7 +1802,7 @@ async def batch_browser_callback(
             )
     except Exception as e:
         logger.error(f"Error in batch_browser_callback: {e}")
-        await query.message.reply_text("Failed to process request")
+        await message.reply_text("Failed to process request")
     finally:
         if claimed:
             _release_moderation_keys(claimed)

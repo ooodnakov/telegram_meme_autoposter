@@ -479,7 +479,17 @@ async def prepare_group_items(
             )
 
             meta = await storage.get_submission_metadata(path)
-            if include_suggestion_caption and meta and meta.get("user_id"):
+            raw_attribution = meta.get("include_attribution") if meta else None
+            attribution_disabled = raw_attribution is False or (
+                isinstance(raw_attribution, str)
+                and raw_attribution.strip().lower() in {"0", "false", "no"}
+            )
+            if (
+                include_suggestion_caption
+                and meta
+                and meta.get("user_id")
+                and not attribution_disabled
+            ):
                 caption = CONFIG.branding.suggestion_caption
 
             temp_path, _ = await download_from_minio(path, BUCKET_MAIN)

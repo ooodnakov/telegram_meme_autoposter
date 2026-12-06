@@ -93,6 +93,8 @@ async def _prepare_batch_media_items(
     try:
         for file_path in batch_files:
             temp_path, _mime = await download_from_minio(file_path, BUCKET_MAIN)
+            if temp_path is None:
+                raise MinioError(f"Failed to download {file_path} from MinIO")
             ext = os.path.splitext(temp_path)[1].lower()
             try:
                 file_obj: IO[bytes] = open(temp_path, "rb")
@@ -304,9 +306,10 @@ async def daily_stats_callback(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send daily statistics report to the admin chat at midnight."""
     try:
         report = await stats.generate_stats_report(reset_daily=False)
+        job = getattr(context, "job", None)
         chat_id = (
-            context.job.chat_id
-            if getattr(context, "job", None) and context.job.chat_id
+            job.chat_id
+            if job is not None and job.chat_id
             else context.application.bot_data.get("chat_id")
         )
         if not chat_id:
@@ -368,6 +371,8 @@ async def ok_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             temp_path: str | None = None
             try:
                 temp_path, _mime = await download_from_minio(path, BUCKET_MAIN)
+                if temp_path is None:
+                    raise MinioError(f"Failed to download {path} from MinIO")
                 ext = os.path.splitext(temp_path)[1].lower()
                 media_type = "photo" if ext in _PHOTO_EXTENSIONS else "video"
 
@@ -388,16 +393,26 @@ async def ok_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
                     "ok_command",
                 )
 
-                if meta and meta.get("user_id") and not meta.get("notified"):
+                meta_user_id = meta.get("user_id") if meta else None
+                meta_message_id = meta.get("message_id") if meta else None
+                meta_source = meta.get("source") if meta else None
+                if (
+                    meta
+                    and isinstance(meta_user_id, int)
+                    and meta_user_id
+                    and not meta.get("notified")
+                ):
                     translated = "фото" if media_type == "photo" else "видео"
                     try:
                         await notify_user(
                             context,
-                            meta.get("user_id"),
+                            meta_user_id,
                             "Отличные новости! Ваша {translated_media_type} публикация была одобрена и размещена в канале. Спасибо за ваш вклад!".format(
                                 translated_media_type=translated
                             ),
-                            reply_to_message_id=meta.get("message_id"),
+                            reply_to_message_id=meta_message_id
+                            if isinstance(meta_message_id, int)
+                            else None,
                         )
                         await storage.mark_notified(path)
                     except Exception as exc:
@@ -410,7 +425,7 @@ async def ok_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
                 await stats.record_approved(
                     media_type,
                     filename=file_name,
-                    source=meta.get("source") if meta else None,
+                    source=meta_source if isinstance(meta_source, str) else None,
                 )
                 published_count += 1
             finally:
@@ -467,22 +482,32 @@ async def notok_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
         file_name = os.path.basename(path)
         media_type = _media_type_from_path(path)
+        meta_user_id = meta.get("user_id") if meta else None
+        meta_message_id = meta.get("message_id") if meta else None
+        meta_source = meta.get("source") if meta else None
         await stats.record_rejected(
             media_type,
             filename=file_name,
-            source=meta.get("source") if meta else None,
+            source=meta_source if isinstance(meta_source, str) else None,
         )
 
-        if meta and meta.get("user_id") and not meta.get("notified"):
+        if (
+            meta
+            and isinstance(meta_user_id, int)
+            and meta_user_id
+            and not meta.get("notified")
+        ):
             translated = "фото" if media_type == "photo" else "видео"
             try:
                 await notify_user(
                     context,
-                    meta.get("user_id"),
+                    meta_user_id,
                     "Ваша {translated_media_type} публикация была рассмотрена, но не была опубликована. Вы можете попробовать еще раз в будущем!".format(
                         translated_media_type=translated
                     ),
-                    reply_to_message_id=meta.get("message_id"),
+                    reply_to_message_id=meta_message_id
+                    if isinstance(meta_message_id, int)
+                    else None,
                 )
                 await storage.mark_notified(path)
             except Exception as exc:
@@ -674,6 +699,8 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                     else None
                 )
                 temp_path, _mime = await download_from_minio(file_path, BUCKET_MAIN)
+                if temp_path is None:
+                    raise MinioError(f"Failed to download {file_path} from MinIO")
                 is_video = os.path.splitext(temp_path)[1].lower() in _VIDEO_EXTENSIONS
 
                 delivered_channels = 0
@@ -705,16 +732,26 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                 file_name = os.path.basename(file_path)
                 media_type = "video" if is_video else "photo"
 
-                if meta and meta.get("user_id") and not meta.get("notified"):
+                meta_user_id = meta.get("user_id") if meta else None
+                meta_message_id = meta.get("message_id") if meta else None
+                meta_source = meta.get("source") if meta else None
+                if (
+                    meta
+                    and isinstance(meta_user_id, int)
+                    and meta_user_id
+                    and not meta.get("notified")
+                ):
                     translated = "фото" if media_type == "photo" else "видео"
                     try:
                         await notify_user(
                             context,
-                            meta.get("user_id"),
+                            meta_user_id,
                             "Отличные новости! Ваша {translated_media_type} публикация была одобрена и размещена в канале. Спасибо за ваш вклад!".format(
                                 translated_media_type=translated
                             ),
-                            reply_to_message_id=meta.get("message_id"),
+                            reply_to_message_id=meta_message_id
+                            if isinstance(meta_message_id, int)
+                            else None,
                         )
                         await storage.mark_notified(file_path)
                     except Exception as notify_exc:
@@ -730,7 +767,7 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                     await stats.record_approved(
                         media_type,
                         filename=file_name,
-                        source=meta.get("source") if meta else None,
+                        source=meta_source if isinstance(meta_source, str) else None,
                     )
                 except Exception as stats_exc:
                     logger.error(
@@ -770,11 +807,12 @@ async def schedule_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await message.reply_text("Reply to a post to schedule it")
         return
 
-    if not getattr(context, "args", None):
+    args = getattr(context, "args", None)
+    if not args:
         await message.reply_text("Usage: /schedule <YYYY-MM-DD HH:MM>")
         return
 
-    dt_str = " ".join(context.args)
+    dt_str = " ".join(args)
     try:
         utc_ts = parse_to_utc_timestamp(dt_str)
     except ValueError:
@@ -921,7 +959,13 @@ async def send_batch_to_channels(
                         )
                         continue
             else:
-                media_group = [item["input_media"] for item in group]
+                media_group = [
+                    cast(
+                        InputMediaPhoto | InputMediaVideo | InputMediaDocument,
+                        item["input_media"],
+                    )
+                    for item in group
+                ]
                 for channel in target_channels:
                     try:
                         for item in group:
@@ -951,10 +995,11 @@ async def send_batch_to_channels(
                     dict[str, object] | None, item.get("user_metadata")
                 )
 
+                raw_source = user_metadata.get("source") if user_metadata else None
                 await stats.record_approved(
                     media_type,
                     filename=base_name,
-                    source=user_metadata.get("source") if user_metadata else None,
+                    source=raw_source if isinstance(raw_source, str) else None,
                 )
                 if user_metadata and not user_metadata.get("notified"):
                     user_id = user_metadata.get("user_id")

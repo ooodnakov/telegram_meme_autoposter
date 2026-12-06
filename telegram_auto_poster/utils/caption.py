@@ -9,7 +9,7 @@ from loguru import logger
 from telegram_auto_poster.config import CONFIG
 
 try:
-    import google.generativeai as genai
+    import google.generativeai as genai  # ty: ignore[import-not-found]
 except ImportError:  # pragma: no cover - optional dependency
     genai = None
 

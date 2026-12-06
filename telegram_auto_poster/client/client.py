@@ -1,6 +1,7 @@
 """Telethon-based client for monitoring source channels and forwarding media."""
 
 import asyncio
+import inspect
 import os
 import tempfile
 import time
@@ -208,8 +209,11 @@ class TelegramMemeClient:
                     if request_id is not None:
                         await mark_channel_analytics_refresh_completed(request_id)
 
-                    channels_result = (
+                    raw_channels = (
                         result.get("channels", []) if isinstance(result, dict) else []
+                    )
+                    channels_result = (
+                        raw_channels if isinstance(raw_channels, list) else []
                     )
                     all_failed = bool(channels_result) and all(
                         isinstance(item, dict) and bool(item.get("error"))
@@ -389,7 +393,7 @@ class TelegramMemeClient:
             )
             if stats_module.stats:
                 await stats_module.stats.record_rejected(
-                    media_type, basename, "duplicate", source=source_name
+                    media_type, filename=basename, source=source_name
                 )
             return True, media_hash
         return False, media_hash
@@ -403,7 +407,7 @@ class TelegramMemeClient:
             or str(event.chat_id)
         )
 
-    async def _handle_album_event(self, event: EventCommon) -> None:
+    async def _handle_album_event(self, event: events.Album.Event) -> None:
         """Process an incoming Telethon album event."""
         if not any(
             self._classify_message_media(msg) for msg in getattr(event, "messages", [])
@@ -457,7 +461,7 @@ class TelegramMemeClient:
             if not downloaded_any:
                 log.info("New non photo/video album in channel")
 
-    async def _handle_new_message_event(self, event: EventCommon) -> None:
+    async def _handle_new_message_event(self, event: events.NewMessage.Event) -> None:
         """Process an incoming Telethon single message event."""
         if getattr(event.message, "grouped_id", None):
             return
@@ -515,13 +519,13 @@ class TelegramMemeClient:
 
         @self.client.on(events.Album())
         async def handle_album(
-            event: EventCommon,
+            event: events.Album.Event,
         ) -> None:  # pragma: no cover - telemetry
             await self._handle_album_event(event)
 
         @self.client.on(events.NewMessage())
         async def handle_new_message(
-            event: EventCommon,
+            event: events.NewMessage.Event,
         ) -> None:  # pragma: no cover - telemetry
             await self._handle_new_message_event(event)
 
@@ -529,7 +533,9 @@ class TelegramMemeClient:
         while self._running:
             analytics_task: asyncio.Task[None] | None = None
             try:
-                await self.client.start()
+                start_result = self.client.start()
+                if inspect.isawaitable(start_result):
+                    await start_result
                 cached_channels = await asyncio.to_thread(
                     ensure_selected_chats_cached, self._default_selected_chats
                 )

@@ -46,16 +46,21 @@ async def upload_processed_media(
         lookup = os.path.basename(original_name or file_path)
         meta = await storage.get_submission_metadata(lookup)
 
+    meta_dict = meta or {}
+    raw_user_id = meta_dict.get("user_id")
+    raw_chat_id = meta_dict.get("chat_id")
+    raw_message_id = meta_dict.get("message_id")
+    raw_source = meta_dict.get("source")
     uploaded = await storage.upload_file(
         file_path,
         bucket,
         object_name,
-        user_id=(meta or {}).get("user_id"),
-        chat_id=(meta or {}).get("chat_id"),
-        message_id=(meta or {}).get("message_id"),
+        user_id=raw_user_id if isinstance(raw_user_id, int) else None,
+        chat_id=raw_chat_id if isinstance(raw_chat_id, int) else None,
+        message_id=raw_message_id if isinstance(raw_message_id, int) else None,
         media_hash=media_hash,
         group_id=group_id,
-        source=(meta or {}).get("source"),
+        source=raw_source if isinstance(raw_source, str) else None,
     )
 
     if not uploaded:

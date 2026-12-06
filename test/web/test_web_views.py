@@ -583,7 +583,7 @@ def test_action_api_push_group(mocker, auth_client: TestClient):
         },
     )
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok"}
+    assert resp.json() == {"status": "ok", "result_paths": []}
     group.assert_awaited_once_with([f"{PHOTOS_PATH}/a.jpg", f"{PHOTOS_PATH}/b.jpg"])
     record.assert_awaited_once()
 

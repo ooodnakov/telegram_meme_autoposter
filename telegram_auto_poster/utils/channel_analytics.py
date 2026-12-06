@@ -204,7 +204,7 @@ async def _serialize_graph(
         for series_key in keyed_columns
     ]
     if key == "top_hours":
-        points = _normalize_top_hours_points(points, [item["key"] for item in series])
+        points = _normalize_top_hours_points(points, list(keyed_columns))
 
     if not series or not points:
         return None
@@ -230,7 +230,7 @@ def _message_link(username: str | None, msg_id: int) -> str | None:
 async def _serialize_broadcast_stats(
     client: TelegramClient,
     raw_channel: str,
-    entity: types.TypeChannel,
+    entity: object,
     stats: types.stats.BroadcastStats,
 ) -> dict[str, object]:
     """Serialize broadcast channel stats."""
@@ -291,7 +291,7 @@ async def _serialize_broadcast_stats(
 async def _serialize_megagroup_stats(
     client: TelegramClient,
     raw_channel: str,
-    entity: types.TypeChannel,
+    entity: object,
     stats: types.stats.MegagroupStats,
 ) -> dict[str, object]:
     """Serialize megagroup stats."""
@@ -340,6 +340,8 @@ async def _fetch_channel_payload(
     """Fetch and serialize Telegram stats for one channel."""
 
     entity = await client.get_entity(channel)
+    if isinstance(entity, list):
+        entity = entity[0]
     stats = await client.get_stats(entity)
     if isinstance(stats, types.stats.BroadcastStats):
         return await _serialize_broadcast_stats(client, channel, entity, stats)

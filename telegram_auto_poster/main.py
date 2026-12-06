@@ -57,8 +57,8 @@ async def main() -> None:
 
     try:
         bot = TelegramMemeBot(config)
-        await bot.setup()
-        client = TelegramMemeClient(bot.application, config)
+        application = await bot.setup()
+        client = TelegramMemeClient(application, config)
 
         await bot.start_polling()
         client_task = asyncio.create_task(client.start(), name="telegram_client")

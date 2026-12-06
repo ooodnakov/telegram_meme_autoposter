@@ -24,7 +24,7 @@ def _apply_watermark_sync(
 ) -> None:
     """Apply watermark and EXIF metadata synchronously on a worker thread."""
     with Image.open(input_path) as raw_base:
-        transposed = ImageOps.exif_transpose(raw_base)
+        transposed = ImageOps.exif_transpose(raw_base) or raw_base
         base = transposed.convert("RGB")
         if transposed is not raw_base:
             transposed.close()

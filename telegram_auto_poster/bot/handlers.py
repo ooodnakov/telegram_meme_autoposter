@@ -180,12 +180,12 @@ async def handle_media_type(
         )
 
         media_hash = await asyncio.to_thread(hash_function, temp_path)
-        if await asyncio.to_thread(is_duplicate_hash, media_hash):
+        if media_hash and await asyncio.to_thread(is_duplicate_hash, media_hash):
             logger.info(
                 f"Duplicate {media_type} detected, hash: {media_hash}. Skipping."
             )
             await stats.record_rejected(
-                media_type, file_name, "duplicate", source=source_name
+                media_type, filename=file_name, source=source_name
             )
             await message.reply_text(
                 _("Этот пост уже есть в канале."),
@@ -302,10 +302,14 @@ async def notify_user(
 
     """
     try:
-        params = {"chat_id": user_id, "text": message}
         if reply_to_message_id and user_id:
-            params["reply_to_message_id"] = reply_to_message_id
-        await context.bot.send_message(**params)
+            await context.bot.send_message(
+                chat_id=user_id,
+                text=message,
+                reply_to_message_id=reply_to_message_id,
+            )
+        else:
+            await context.bot.send_message(chat_id=user_id, text=message)
         logger.info(
             f"Sent notification to user {user_id} with reply_to {reply_to_message_id}"
         )
@@ -350,6 +354,8 @@ async def _send_to_review(
     temp_path: str | None = None
     try:
         temp_path, _ = await download_from_minio(object_path, BUCKET_MAIN, extension)
+        if temp_path is None:
+            raise MinioError(f"Failed to download {object_path} from MinIO")
 
         caption = ""
         ocr_text = ""
@@ -430,7 +436,7 @@ async def process_photo(
     custom_text: str,
     input_path: str,
     original_name: str,
-    bot_chat_id: str,
+    bot_chat_id: int | str,
     application: Application,
     user_metadata: dict[str, Any] | None = None,
     media_hash: str | None = None,
@@ -519,7 +525,7 @@ async def process_video(
     custom_text: str,
     input_path: str,
     original_name: str,
-    bot_chat_id: str,
+    bot_chat_id: int | str,
     application: Application,
     user_metadata: dict[str, Any] | None = None,
     media_hash: str | None = None,
@@ -606,13 +612,20 @@ async def process_video(
     return False
 
 
+def _get_video_file_id(msg: Message) -> str:
+    """Return the video ``file_id`` from ``msg``."""
+    if msg.video is None:
+        raise ValueError("Message does not contain a video")
+    return msg.video.file_id
+
+
 MEDIA_TYPE_CONFIG: dict[str, MediaConfig] = {
     "photo": {
         "get_file_id": lambda msg: msg.photo[-1].file_id,
         "process_func": process_photo,
     },
     "video": {
-        "get_file_id": lambda msg: msg.video.file_id,
+        "get_file_id": _get_video_file_id,
         "process_func": process_video,
     },
 }
@@ -621,7 +634,7 @@ MEDIA_TYPE_CONFIG: dict[str, MediaConfig] = {
 async def process_media_group(
     custom_text: str,
     media_files: list[tuple[str, str, str]],
-    bot_chat_id: str,
+    bot_chat_id: int | str,
     application: Application,
     user_metadata: dict[str, Any] | None = None,
     media_hashes: dict[str, str | None] | None = None,
@@ -662,21 +675,26 @@ async def process_media_group(
                 chunk_items: list[tuple[str, str, str, object, IO[bytes]]] = []
                 try:
                     for processed_name, media_type in chunk_specs:
-                        _, path_prefix, extension, media_cls = media_config[media_type]
+                        _, path_prefix, extension, _media_cls = media_config[media_type]
                         object_path = f"{path_prefix}/{processed_name}"
                         temp_path, _ = await download_from_minio(
                             object_path, BUCKET_MAIN, extension
                         )
+                        if temp_path is None:
+                            raise MinioError(
+                                f"Failed to download {object_path} from MinIO"
+                            )
                         try:
                             fh = open(temp_path, "rb")
                         except Exception:
                             cleanup_temp_file(temp_path)
                             raise
                         chunk_temp_files.append((temp_path, fh))
+                        im: InputMediaPhoto | InputMediaVideo
                         if media_type == "photo":
-                            im = media_cls(fh)
+                            im = InputMediaPhoto(fh)
                         else:
-                            im = media_cls(fh, supports_streaming=True)
+                            im = InputMediaVideo(fh, supports_streaming=True)
                         chunk_items.append(
                             (processed_name, object_path, media_type, im, fh)
                         )

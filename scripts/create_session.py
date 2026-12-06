@@ -17,6 +17,7 @@ Environment variables:
 """
 
 import asyncio
+import inspect
 import os
 import sys
 
@@ -36,7 +37,9 @@ async def _create_session(session_file: str, api_id: int, api_hash: str) -> None
 
     client = TelegramClient(session_file, api_id, api_hash)
     try:
-        await client.start()
+        start_result = client.start()
+        if inspect.isawaitable(start_result):
+            await start_result
         me = await client.get_me()
     finally:
         await client.disconnect()

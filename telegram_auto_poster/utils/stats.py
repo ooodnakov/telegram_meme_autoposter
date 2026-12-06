@@ -587,14 +587,14 @@ class MediaStats:
             )
         return entries
 
-    async def get_processing_histogram(self) -> dict[str, list[dict[str, float | int]]]:
+    async def get_processing_histogram(self) -> dict[str, list[dict[str, str | int]]]:
         """Return histogram buckets for photo and video processing durations."""
 
-        result: dict[str, list[dict[str, float | int]]] = {}
+        result: dict[str, list[dict[str, str | int]]] = {}
         for media_type in ("photo", "video"):
             key = _redis_key("hist", f"{media_type}_processing")
             raw = await self.r.hgetall(key) or {}
-            processed: list[dict[str, float | int]] = []
+            processed: list[dict[str, str | int]] = []
             for label in self.processing_histogram_labels:
                 value = raw.get(label)
                 if value is None and isinstance(raw, dict):

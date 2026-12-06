@@ -252,6 +252,8 @@ class TelegramMemeBot:
         )
 
         # Schedule daily statistics report at midnight in configured display timezone
+        if application.job_queue is None:
+            raise RuntimeError("Telegram bot Application job_queue is not configured")
         application.job_queue.run_daily(
             daily_stats_callback,
             time=datetime.time(hour=0, minute=0, tzinfo=get_display_tz()),

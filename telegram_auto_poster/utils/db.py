@@ -12,8 +12,36 @@ from telegram_auto_poster.config import CONFIG
 from valkey.exceptions import ResponseError, ValkeyError, WatchError
 
 if TYPE_CHECKING:  # pragma: no cover - imported only for type checking
-    from valkey import Valkey as ValkeyClient
-    from valkey.asyncio import Valkey as AsyncValkeyClient
+    from collections.abc import Awaitable, Mapping
+
+    from valkey import Valkey as _SyncValkey
+    from valkey.asyncio import Valkey as _AsyncValkey
+
+    class ValkeyClient(_SyncValkey):
+        def get(self, name: Any) -> str | None: ...  # type: ignore[override]
+
+    class AsyncValkeyClient(_AsyncValkey):
+        def eval(
+            self, script: str, numkeys: int, *keys_and_args: Any
+        ) -> Awaitable[Any]: ...  # type: ignore[override]
+        def hgetall(self, name: str) -> Awaitable[dict[str, str]]: ...  # type: ignore[override]
+        def hset(
+            self,
+            name: str,
+            key: str | None = None,
+            value: str | None = None,
+            mapping: Mapping[Any, Any] | None = None,
+            items: list[Any] | None = None,
+        ) -> Awaitable[int]: ...  # type: ignore[override]
+        def hget(self, name: str, key: str) -> Awaitable[str | None]: ...  # type: ignore[override]
+        def hincrby(self, name: str, key: str, amount: int = 1) -> Awaitable[int]: ...  # type: ignore[override]
+        def lpush(self, name: str, *values: Any) -> Awaitable[int]: ...  # type: ignore[override]
+        def ltrim(self, name: str, start: int, end: int) -> Awaitable[str]: ...
+        def lrange(self, name: str, start: int, end: int) -> Awaitable[list[str]]: ...  # type: ignore[override]
+        def llen(self, name: str) -> Awaitable[int]: ...  # type: ignore[override]
+        def sadd(self, name: str, *values: Any) -> Awaitable[int]: ...  # type: ignore[override]
+        def scard(self, name: str) -> Awaitable[int]: ...  # type: ignore[override]
+        def smembers(self, name: str) -> Awaitable[set[str]]: ...  # type: ignore[override]
 else:  # pragma: no cover - fall back to ``Any`` when dependency missing
     ValkeyClient = Any  # type: ignore[misc]
     AsyncValkeyClient = Any  # type: ignore[misc]
@@ -56,16 +84,20 @@ def get_redis_client() -> ValkeyClient:
         valkey_host = CONFIG.valkey.host
         valkey_port = CONFIG.valkey.port
         valkey_pass = CONFIG.valkey.password.get_secret_value()
-        _redis_client = Valkey(
-            host=valkey_host,
-            port=valkey_port,
-            password=valkey_pass,
-            decode_responses=True,
+        _redis_client = cast(
+            ValkeyClient,
+            Valkey(
+                host=valkey_host,
+                port=valkey_port,
+                password=valkey_pass,
+                decode_responses=True,
+            ),
         )
     else:
         # When using fakeredis in tests, ensure a clean database for each call
         if _redis_client.__class__.__module__.startswith("fakeredis"):
             _redis_client.flushdb()
+    assert _redis_client is not None
     return _redis_client
 
 
@@ -97,13 +129,17 @@ def get_async_redis_client() -> AsyncValkeyClient:
         valkey_host = CONFIG.valkey.host
         valkey_port = CONFIG.valkey.port
         valkey_pass = CONFIG.valkey.password.get_secret_value()
-        _async_redis_client = AsyncValkey(
-            host=valkey_host,
-            port=valkey_port,
-            password=valkey_pass,
-            decode_responses=True,
+        _async_redis_client = cast(
+            AsyncValkeyClient,
+            AsyncValkey(
+                host=valkey_host,
+                port=valkey_port,
+                password=valkey_pass,
+                decode_responses=True,
+            ),
         )
         _async_redis_client_loop = current_loop
+    assert _async_redis_client is not None
     return _async_redis_client
 
 
@@ -281,7 +317,7 @@ async def decrement_batch_count(amount: int) -> int:
     r = get_async_redis_client()
     key = _redis_key("batch", "size")
     try:
-        result = await r.eval(_DECREMENT_BATCH_SCRIPT, 1, key, amount)
+        result = await r.eval(_DECREMENT_BATCH_SCRIPT, 1, key, str(amount))
         return int(result)
     except (AttributeError, NotImplementedError, ResponseError, Exception) as exc:
         if not _is_eval_unsupported(exc):
