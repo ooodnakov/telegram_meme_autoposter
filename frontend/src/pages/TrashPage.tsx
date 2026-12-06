@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { CheckSquare, Clock3, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import {
+  CheckCheck,
+  CheckSquare,
+  Clock3,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 import {
   MediaGroupCard,
   TelegramInlineButton,
@@ -297,6 +304,22 @@ export function TrashPage() {
               <CheckSquare className="h-4 w-4" aria-hidden="true" />
               <span>{t("select")}</span>
             </Button>
+
+            {multiSelect.selectionMode && visible.items.length > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="header-select-all-button"
+                onClick={multiSelect.toggleSelectAll}
+                className="text-tg-link hover:bg-accent-soft hover:text-tg-link"
+              >
+                <CheckCheck className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {multiSelect.allSelected ? t("deselectAll") : t("selectAll")}
+                </span>
+              </Button>
+            ) : null}
 
             <Button
               variant="outline"

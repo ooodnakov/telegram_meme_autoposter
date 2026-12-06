@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
+  CheckCheck,
   CheckSquare,
   Clock,
   FileText,
@@ -673,6 +674,22 @@ export function PostsPage() {
               <CheckSquare className="h-4 w-4" aria-hidden="true" />
               <span>{t("select")}</span>
             </Button>
+
+            {multiSelect.selectionMode && visible.items.length > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="header-select-all-button"
+                onClick={multiSelect.toggleSelectAll}
+                className="text-tg-link hover:bg-accent-soft hover:text-tg-link"
+              >
+                <CheckCheck className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {multiSelect.allSelected ? t("deselectAll") : t("selectAll")}
+                </span>
+              </Button>
+            ) : null}
 
             <Popover>
               <PopoverTrigger

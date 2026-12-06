@@ -492,6 +492,30 @@ describe("Power UX features (Undo, CaptionEditor, Multi-Select, Keyboard Nav, SS
     renderAtRoute("/posts");
     expect(await screen.findByText("Post One")).toBeInTheDocument();
 
+    // Header "Select all" button is hidden until "Select" is clicked
+    expect(
+      screen.queryByTestId("header-select-all-button"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    const headerSelectAll = screen.getByTestId("header-select-all-button");
+    expect(headerSelectAll).toHaveTextContent("Select all");
+
+    // Clicking header "Select all" selects every visible post and toggles to "Deselect all"
+    fireEvent.click(headerSelectAll);
+    expect(screen.getByTestId("selection-count")).toHaveTextContent(
+      "4 selected",
+    );
+    expect(headerSelectAll).toHaveTextContent("Deselect all");
+
+    // Clicking again clears selection and hides the header "Select all" button
+    fireEvent.click(headerSelectAll);
+    expect(
+      screen.queryByTestId("selection-action-bar"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("header-select-all-button"),
+    ).not.toBeInTheDocument();
+
     // Shift+Click range selection: select p1 then Shift+Click p3 -> selects p1, p2, p3
     const selectButtons = screen.getAllByTestId("card-select-toggle");
     expect(selectButtons).toHaveLength(4);
