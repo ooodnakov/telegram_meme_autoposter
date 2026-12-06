@@ -907,7 +907,14 @@ export function PostsPage() {
         )}
       >
         {newPostsCount > 0 ? (
-          <div className="sticky top-3 z-20 flex justify-center">
+          <div
+            className={cn(
+              "sticky z-10 flex justify-center",
+              multiSelect.selectedCount > 0
+                ? "top-[7.5rem]"
+                : "top-[4.25rem]",
+            )}
+          >
             <button
               type="button"
               data-testid="new-posts-pill"

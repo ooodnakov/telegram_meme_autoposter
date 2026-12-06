@@ -28,7 +28,7 @@ export function SelectionActionBar({
       role="toolbar"
       aria-label={t("selectedCount", { count: selectedCount })}
       data-testid="selection-action-bar"
-      className="-mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
+      className="sticky top-14 z-[19] -mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
     >
       <div
         className={cn(
