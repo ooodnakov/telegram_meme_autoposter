@@ -58,6 +58,12 @@ const PostsPage = () => {
     placeholderData: (previousData) => previousData,
   });
 
+  useEffect(() => {
+    if (query.data && !query.isPlaceholderData && query.data.page !== page) {
+      setPage(query.data.page);
+    }
+  }, [page, query.data, query.isPlaceholderData]);
+
   const mutation = useMutation({
     mutationFn: (payload: { action: string; paths: string[] }) =>
       api.postAction({
@@ -279,6 +285,7 @@ const PostsPage = () => {
                     <>
                       <Button
                         size="sm"
+                        disabled={mutation.isPending}
                         onClick={() =>
                           mutation.mutate({
                             action: "ok",
@@ -291,6 +298,7 @@ const PostsPage = () => {
                       <Button
                         size="sm"
                         variant="secondary"
+                        disabled={mutation.isPending}
                         onClick={() =>
                           mutation.mutate({
                             action: "schedule",
@@ -303,6 +311,7 @@ const PostsPage = () => {
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={mutation.isPending}
                         onClick={() =>
                           mutation.mutate({
                             action: "push",
@@ -315,6 +324,7 @@ const PostsPage = () => {
                       <Button
                         size="sm"
                         variant="destructive"
+                        disabled={mutation.isPending}
                         onClick={() =>
                           mutation.mutate({
                             action: "notok",

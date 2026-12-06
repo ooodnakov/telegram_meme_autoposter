@@ -420,7 +420,11 @@ const LeaderboardPage = () => {
   const resetMutation = useMutation({
     mutationFn: api.resetLeaderboard,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["leaderboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["stats"] }),
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+      ]);
       toast.success(t("resetDone"));
     },
     onError: (error: Error) => toast.error(error.message),

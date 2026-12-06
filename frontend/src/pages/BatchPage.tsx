@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ContentLayoutSelect, {
   type ContentLayoutMode,
 } from "@/components/ContentLayoutSelect";
@@ -12,6 +12,7 @@ import SectionHeader from "@/components/SectionHeader";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/components/SessionProvider";
 import { api } from "@/lib/api";
+import { normalizeScheduledAtForApi } from "@/lib/datetime";
 
 type BatchAction = "push" | "schedule" | "remove_batch";
 
@@ -101,6 +102,12 @@ const BatchPage = () => {
     queryFn: () => api.getBatch(page),
     placeholderData: (previousData) => previousData,
   });
+
+  useEffect(() => {
+    if (query.data && !query.isPlaceholderData && query.data.page !== page) {
+      setPage(query.data.page);
+    }
+  }, [page, query.data, query.isPlaceholderData]);
 
   if (query.isLoading) {
     return <LoadingState label={t("loading")} />;
@@ -196,13 +203,17 @@ const BatchPage = () => {
                     [groupKey]: nextValue,
                   }))
                 }
-                onManualSchedule={() =>
+                onManualSchedule={() => {
+                  const scheduledAt = normalizeScheduledAtForApi(scheduleInputs[groupKey]);
+                  if (!scheduledAt) {
+                    return;
+                  }
                   scheduleMutation.mutate({
                     groupKey,
                     paths: group.items.map((item) => item.path),
-                    scheduled_at: scheduleInputs[groupKey] ?? "",
-                  })
-                }
+                    scheduled_at: scheduledAt,
+                  });
+                }}
                 onAction={(action) =>
                   actionMutation.mutate({
                     action,
@@ -212,6 +223,7 @@ const BatchPage = () => {
                 }
                 activeAction={activeAction}
                 isScheduling={isSchedulingGroup}
+                disabled={sendMutation.isPending}
               />
             );
           })}

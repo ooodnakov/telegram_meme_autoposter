@@ -26,6 +26,17 @@ import { ErrorState, LoadingState } from "@/components/PageState";
 import SectionHeader from "@/components/SectionHeader";
 import StatCard from "@/components/StatCard";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import {
   ChartContainer,
   ChartLegend,
   ChartLegendContent,
@@ -58,11 +69,54 @@ function percentDelta(current: number, previous: number): number {
   return ((current - previous) / previous) * 100;
 }
 
+function clampPercent(value: number): number {
+  return Math.min(100, Math.max(0, value));
+}
+
+function computeSuccessWindowRate(received: number, errors: number): number {
+  if (received <= 0) {
+    return errors > 0 ? 0 : 100;
+  }
+  return clampPercent(((received - errors) / received) * 100);
+}
+
+function computeApprovalWindowRate(approved: number, processed: number): number {
+  if (processed <= 0) {
+    return 0;
+  }
+  return clampPercent((approved / processed) * 100);
+}
+
 function formatShortDate(value: string): string {
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    if (
+      Number.isNaN(parsed.getTime()) ||
+      parsed.getUTCFullYear() !== year ||
+      parsed.getUTCMonth() !== month - 1 ||
+      parsed.getUTCDate() !== day
+    ) {
+      return value;
+    }
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(parsed);
+  }
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
   return new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
-  }).format(new Date(value));
+  }).format(parsed);
 }
 
 function formatHourLabel(hour: number): string {
@@ -272,20 +326,22 @@ const StatsPage = () => {
     sumMetric(currentWindow, "published"),
     sumMetric(previousWindow, "published"),
   );
-  const currentApprovalWindow =
-    (sumMetric(currentWindow, "approved") / Math.max(1, sumMetric(currentWindow, "processed"))) *
-    100;
-  const previousApprovalWindow =
-    (sumMetric(previousWindow, "approved") / Math.max(1, sumMetric(previousWindow, "processed"))) *
-    100;
-  const currentSuccessWindow =
-    ((sumMetric(currentWindow, "received") - sumMetric(currentWindow, "errors")) /
-      Math.max(1, sumMetric(currentWindow, "received"))) *
-    100;
-  const previousSuccessWindow =
-    ((sumMetric(previousWindow, "received") - sumMetric(previousWindow, "errors")) /
-      Math.max(1, sumMetric(previousWindow, "received"))) *
-    100;
+  const currentApprovalWindow = computeApprovalWindowRate(
+    sumMetric(currentWindow, "approved"),
+    sumMetric(currentWindow, "processed"),
+  );
+  const previousApprovalWindow = computeApprovalWindowRate(
+    sumMetric(previousWindow, "approved"),
+    sumMetric(previousWindow, "processed"),
+  );
+  const currentSuccessWindow = computeSuccessWindowRate(
+    sumMetric(currentWindow, "received"),
+    sumMetric(currentWindow, "errors"),
+  );
+  const previousSuccessWindow = computeSuccessWindowRate(
+    sumMetric(previousWindow, "received"),
+    sumMetric(previousWindow, "errors"),
+  );
   const queuePressure = currentBatchCount + currentScheduledCount;
   const published14d = dailyPostCounts.reduce((total, item) => total + item.count, 0);
   const busiestHourLabel =
@@ -332,9 +388,31 @@ const StatsPage = () => {
             <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
               {t("refresh")}
             </Button>
-            <Button variant="outline" size="sm" onClick={() => resetMutation.mutate()}>
-              {t("resetStats")}
-            </Button>
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" size="sm" disabled={resetMutation.isPending}>
+                  {resetMutation.isPending ? t("resetting") : t("resetStats")}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t("statsResetTitle")}</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t("statsResetDescription")}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+                  <AlertDialogAction
+                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    disabled={resetMutation.isPending}
+                    onClick={() => resetMutation.mutate()}
+                  >
+                    {t("resetStats")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </>
         }
       />
@@ -616,6 +694,7 @@ const StatsPage = () => {
               trend={{
                 value: Number(receivedTrend.toFixed(1)),
                 positive: receivedTrend >= 0,
+                label: t("trendVsPrev7d"),
               }}
             />
             <StatCard
@@ -626,6 +705,7 @@ const StatsPage = () => {
               trend={{
                 value: Number(approvedTrend.toFixed(1)),
                 positive: approvedTrend >= 0,
+                label: t("trendVsPrev7d"),
               }}
             />
             <StatCard
@@ -636,6 +716,7 @@ const StatsPage = () => {
               trend={{
                 value: Number(publishedTrend.toFixed(1)),
                 positive: publishedTrend >= 0,
+                label: t("trendVsPrev7d"),
               }}
             />
             <StatCard
@@ -652,6 +733,7 @@ const StatsPage = () => {
               trend={{
                 value: Number((currentApprovalWindow - previousApprovalWindow).toFixed(1)),
                 positive: currentApprovalWindow >= previousApprovalWindow,
+                label: t("trendVsPrev7d"),
               }}
             />
             <StatCard
@@ -662,6 +744,7 @@ const StatsPage = () => {
               trend={{
                 value: Number((currentSuccessWindow - previousSuccessWindow).toFixed(1)),
                 positive: currentSuccessWindow >= previousSuccessWindow,
+                label: t("trendVsPrev7d"),
               }}
             />
           </div>
@@ -735,7 +818,7 @@ const StatsPage = () => {
             </p>
           </div>
           <ChartContainer config={hourlyChartConfig} className="h-[320px] w-full aspect-auto">
-            <BarChart data={hourlyActivity}>
+            <ComposedChart data={hourlyActivity}>
               <CartesianGrid vertical={false} />
               <XAxis dataKey="hour" tickFormatter={formatHourLabel} interval={3} />
               <YAxis allowDecimals={false} />
@@ -758,7 +841,7 @@ const StatsPage = () => {
                 strokeWidth={2}
                 dot={false}
               />
-            </BarChart>
+            </ComposedChart>
           </ChartContainer>
         </div>
           </div>

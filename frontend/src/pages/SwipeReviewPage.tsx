@@ -170,7 +170,7 @@ const SwipeReviewPage = () => {
             isMutating={mutation.isPending}
             onRefresh={() => void suggestionsQuery.refetch()}
             onAction={(action, paths) =>
-              mutation.mutate({
+              mutation.mutateAsync({
                 action,
                 origin: "suggestions",
                 paths,
@@ -186,7 +186,7 @@ const SwipeReviewPage = () => {
             isMutating={mutation.isPending}
             onRefresh={() => void postsQuery.refetch()}
             onAction={(action, paths) =>
-              mutation.mutate({
+              mutation.mutateAsync({
                 action,
                 origin: "posts",
                 paths,

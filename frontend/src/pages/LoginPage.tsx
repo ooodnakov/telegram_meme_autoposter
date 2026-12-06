@@ -1,19 +1,35 @@
 import { useEffect, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Send } from "lucide-react";
 import { useSession } from "@/components/SessionProvider";
+import { api } from "@/lib/api";
 import { getPublicConfig } from "@/lib/config";
 
 const LoginPage = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { t } = useSession();
-  const { botUsername } = getPublicConfig();
+  const initialConfig = getPublicConfig();
+
+  const configQuery = useQuery({
+    queryKey: ["public-config"],
+    queryFn: api.getPublicConfig,
+    enabled: !initialConfig.botUsername,
+    retry: false,
+  });
+
+  const botUsername =
+    initialConfig.botUsername ||
+    configQuery.data?.botUsername?.trim() ||
+    configQuery.data?.bot_username?.trim() ||
+    undefined;
 
   useEffect(() => {
-    if (!botUsername || !containerRef.current) {
+    const container = containerRef.current;
+    if (!botUsername || !container) {
       return;
     }
 
-    containerRef.current.innerHTML = "";
+    container.innerHTML = "";
     const script = document.createElement("script");
     script.async = true;
     script.src = "https://telegram.org/js/telegram-widget.js?22";
@@ -21,8 +37,14 @@ const LoginPage = () => {
     script.setAttribute("data-size", "large");
     script.setAttribute("data-auth-url", `${window.location.origin}/auth`);
     script.setAttribute("data-request-access", "write");
-    containerRef.current.appendChild(script);
+    container.appendChild(script);
+
+    return () => {
+      container.innerHTML = "";
+    };
   }, [botUsername]);
+
+  const isLoadingConfig = !botUsername && configQuery.isLoading;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -44,9 +66,13 @@ const LoginPage = () => {
 
           <div className="glass-card flex min-h-[320px] flex-col items-center justify-center gap-5 p-8">
             <div ref={containerRef} />
-            {!botUsername ? (
+            {isLoadingConfig ? (
+              <p className="text-center text-sm text-muted-foreground">
+                {t("loading")}
+              </p>
+            ) : !botUsername ? (
               <p className="text-center text-sm text-destructive">
-                Telegram bot username is not configured.
+                {t("botUsernameNotConfigured")}
               </p>
             ) : null}
           </div>

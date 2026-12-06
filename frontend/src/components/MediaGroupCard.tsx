@@ -18,6 +18,9 @@ const MediaGroupCard = ({
 }: MediaGroupCardProps) => {
   const { t } = useSession();
   const submitter = group.submitter;
+  const shouldShowSubmitter = Boolean(
+    submitter && (submitter.is_suggestion || submitter.is_admin || submitter.user_id),
+  );
 
   return (
     <div className="glass-card overflow-hidden">
@@ -65,14 +68,14 @@ const MediaGroupCard = ({
           ) : null}
         </div>
 
-        {submitter ? (
+        {shouldShowSubmitter && submitter ? (
           <p className="text-xs text-muted-foreground">
             {t("suggestedBy")}:{" "}
             {submitter.is_admin && submitter.source
               ? `${submitter.source} (${t("admin")})`
               : submitter.user_id
                 ? t("userId", { id: submitter.user_id })
-                : t("unknown")}
+                : submitter.source || t("unknown")}
           </p>
         ) : null}
 

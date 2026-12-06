@@ -36,6 +36,12 @@ const SuggestionsPage = () => {
     queryFn: () => api.getSuggestions(page, sort),
   });
 
+  useEffect(() => {
+    if (query.data && query.data.page !== page) {
+      setPage(query.data.page);
+    }
+  }, [page, query.data]);
+
   const mutation = useMutation({
     mutationFn: (payload: { action: string; paths: string[] }) =>
       api.postAction({
@@ -111,6 +117,7 @@ const SuggestionsPage = () => {
                 <>
                   <Button
                     size="sm"
+                    disabled={mutation.isPending}
                     onClick={() =>
                       mutation.mutate({
                         action: "ok",
@@ -123,6 +130,7 @@ const SuggestionsPage = () => {
                   <Button
                     size="sm"
                     variant="secondary"
+                    disabled={mutation.isPending}
                     onClick={() =>
                       mutation.mutate({
                         action: "schedule",
@@ -135,6 +143,7 @@ const SuggestionsPage = () => {
                   <Button
                     size="sm"
                     variant="outline"
+                    disabled={mutation.isPending}
                     onClick={() =>
                       mutation.mutate({
                         action: "push",
@@ -147,6 +156,7 @@ const SuggestionsPage = () => {
                   <Button
                     size="sm"
                     variant="destructive"
+                    disabled={mutation.isPending}
                     onClick={() =>
                       mutation.mutate({
                         action: "notok",

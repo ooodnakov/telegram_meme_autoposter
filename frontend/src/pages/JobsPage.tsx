@@ -207,12 +207,16 @@ const JobsPage = () => {
   const query = useQuery({
     queryKey: ["jobs"],
     queryFn: api.getJobs,
-    refetchInterval: (queryState) =>
-      queryState.state.data?.items.some(
+    refetchInterval: (queryState) => {
+      if (queryState.state.error) {
+        return false;
+      }
+      return queryState.state.data?.items.some(
         (item) => item.status === "running" || item.status === "paused",
       )
         ? 3000
-        : 15000,
+        : 15000;
+    },
   });
 
   const runMutation = useMutation({

@@ -33,15 +33,18 @@ function formatActorLabel(
   return String(actor);
 }
 
+const DATETIME_STRING_RE =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?$/;
+
 function formatExtraValue(value: unknown): string {
   if (value == null) {
     return "—";
   }
 
   if (typeof value === "string") {
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) {
-      return formatDisplayDate(value);
+    const trimmed = value.trim();
+    if (DATETIME_STRING_RE.test(trimmed)) {
+      return formatDisplayDate(trimmed);
     }
     return value;
   }

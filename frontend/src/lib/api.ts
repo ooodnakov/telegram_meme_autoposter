@@ -279,7 +279,21 @@ export interface LeaderboardPayload {
   rejected: LeaderboardEntry[];
 }
 
-export type EventsPayload = PaginatedResponse<EventEntry>;
+export interface EventsFilters {
+  q?: string;
+  origin?: string;
+}
+
+export interface EventsPayload extends PaginatedResponse<EventEntry> {
+  origins?: string[];
+}
+
+export interface PublicConfigPayload {
+  botUsername?: string;
+  defaultLanguage?: string;
+  bot_username?: string;
+  default_language?: string;
+}
 
 export interface ChannelSettingsPayload {
   selected_chats: string[];
@@ -287,40 +301,102 @@ export interface ChannelSettingsPayload {
   valkey_key: string;
 }
 
+export function formatErrorDetail(data: unknown, fallback = "Request failed"): string {
+  if (typeof data === "string") {
+    return data.trim() || fallback;
+  }
+  if (data && typeof data === "object") {
+    const record = data as Record<string, unknown>;
+    const rawDetail = record.detail ?? record.message;
+    if (typeof rawDetail === "string") {
+      return rawDetail.trim() || fallback;
+    }
+    if (Array.isArray(rawDetail)) {
+      const messages = rawDetail
+        .map((entry) => {
+          if (typeof entry === "string") {
+            return entry.trim();
+          }
+          if (entry && typeof entry === "object") {
+            const item = entry as Record<string, unknown>;
+            const msg = typeof item.msg === "string" ? item.msg.trim() : "";
+            const loc = Array.isArray(item.loc)
+              ? item.loc
+                  .filter((part) => typeof part === "string" || typeof part === "number")
+                  .join(".")
+              : "";
+            if (msg && loc) {
+              return `${loc}: ${msg}`;
+            }
+            if (msg) {
+              return msg;
+            }
+          }
+          return "";
+        })
+        .filter(Boolean);
+      if (messages.length > 0) {
+        return messages.join("; ");
+      }
+    }
+    if (rawDetail && typeof rawDetail === "object") {
+      try {
+        return JSON.stringify(rawDetail);
+      } catch {
+        return fallback;
+      }
+    }
+  }
+  return fallback;
+}
+
 async function apiRequest<T>(
   input: string,
   init?: RequestInit,
 ): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
   const response = await fetch(input, {
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
     ...init,
+    credentials: init?.credentials ?? "same-origin",
+    headers,
   });
 
   if (response.status === 204) {
     return undefined as T;
   }
 
-  const contentType = response.headers.get("content-type") ?? "";
-  const data = contentType.includes("application/json")
-    ? await response.json()
-    : await response.text();
+  const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+  const isJson = contentType.includes("application/json");
+  let data: unknown;
+
+  if (isJson) {
+    try {
+      data = await response.json();
+    } catch {
+      throw new ApiError(response.status, "Invalid JSON response from server");
+    }
+  } else {
+    data = await response.text();
+  }
 
   if (!response.ok) {
-    const detail =
-      typeof data === "string"
-        ? data
-        : (data?.detail ?? data?.message ?? "Request failed");
+    const detail = formatErrorDetail(data, response.statusText || "Request failed");
     throw new ApiError(response.status, detail);
+  }
+
+  if (!isJson) {
+    throw new ApiError(response.status, "Unexpected non-JSON response from server");
   }
 
   return data as T;
 }
 
 export const api = {
+  getPublicConfig: () => apiRequest<PublicConfigPayload>("/api/config"),
   getSession: () => apiRequest<SessionPayload>("/api/session"),
   setLanguage: (language: string) =>
     apiRequest<{ status: string; language: string }>("/api/session/language", {
@@ -356,8 +432,17 @@ export const api = {
     apiRequest<PaginatedResponse<MediaGroup>>(`/api/trash?page=${page}`),
   getQueue: (page: number) =>
     apiRequest<PaginatedResponse<QueueItem>>(`/api/queue?page=${page}`),
-  getEvents: (page: number) =>
-    apiRequest<EventsPayload>(`/api/events?page=${page}`),
+  getEvents: (page: number, filters?: EventsFilters) => {
+    const params = new URLSearchParams({ page: String(page) });
+    const q = filters?.q?.trim();
+    if (q) {
+      params.set("q", q);
+    }
+    if (filters?.origin && filters.origin !== "all") {
+      params.set("origin", filters.origin);
+    }
+    return apiRequest<EventsPayload>(`/api/events?${params.toString()}`);
+  },
   getStats: () => apiRequest<StatsPayload>("/api/stats"),
   getJobs: () => apiRequest<JobsPayload>("/api/jobs"),
   getChannelSettings: () =>

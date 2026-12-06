@@ -50,7 +50,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
         <button
           className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm lg:hidden"
           onClick={() => setSidebarOpen(false)}
-          aria-label="Close sidebar"
+          aria-label={t("closeSidebar")}
         />
       ) : null}
 
@@ -134,7 +134,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
                 variant="outline"
                 size="sm"
                 className="gap-2"
-                onClick={() => void setLanguage(nextLanguage)}
+                onClick={() => void setLanguage(nextLanguage).catch(() => undefined)}
               >
                 <Languages className="h-4 w-4" />
                 {nextLanguage.toUpperCase()}
@@ -143,7 +143,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
                 variant="outline"
                 size="sm"
                 className="gap-2"
-                onClick={() => void logout()}
+                onClick={() => void logout().catch(() => undefined)}
               >
                 <LogOut className="h-4 w-4" />
                 {t("logout")}

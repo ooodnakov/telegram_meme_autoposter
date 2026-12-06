@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ContentLayoutSelect, {
   type ContentLayoutMode,
 } from "@/components/ContentLayoutSelect";
@@ -12,7 +12,7 @@ import SectionHeader from "@/components/SectionHeader";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/components/SessionProvider";
 import { api, type QueueItem } from "@/lib/api";
-import { formatDateTimeForApi, parseDateTimeValue } from "@/lib/datetime";
+import { normalizeScheduledAtForApi } from "@/lib/datetime";
 
 function QueueSummaryCard({
   icon: Icon,
@@ -51,6 +51,11 @@ const QueuePage = () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["queue"] }),
       queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      queryClient.invalidateQueries({ queryKey: ["posts"] }),
+      queryClient.invalidateQueries({ queryKey: ["batch"] }),
+      queryClient.invalidateQueries({ queryKey: ["swipe-review"] }),
+      queryClient.invalidateQueries({ queryKey: ["stats"] }),
+      queryClient.invalidateQueries({ queryKey: ["events"] }),
     ]);
   };
 
@@ -61,6 +66,12 @@ const QueuePage = () => {
     queryFn: () => api.getQueue(page),
     placeholderData: (previousData) => previousData,
   });
+
+  useEffect(() => {
+    if (query.data && !query.isPlaceholderData && query.data.page !== page) {
+      setPage(query.data.page);
+    }
+  }, [page, query.data, query.isPlaceholderData]);
 
   const scheduleMutation = useMutation({
     mutationFn: (payload: { path: string; scheduled_at: string }) =>
@@ -160,6 +171,10 @@ const QueuePage = () => {
         >
           {query.data.items.map((item) => {
             const draftValue = getDraftValue(item);
+            const normalizedDraft = normalizeScheduledAtForApi(draftValue);
+            const normalizedOriginal = normalizeScheduledAtForApi(item.scheduled_at);
+            const canSave =
+              Boolean(normalizedDraft) && normalizedDraft !== normalizedOriginal;
             const isSavingItem =
               scheduleMutation.isPending && scheduleMutation.variables?.path === item.path;
             const isUnschedulingItem =
@@ -170,20 +185,23 @@ const QueuePage = () => {
                 key={item.path}
                 item={item}
                 draftValue={draftValue}
+                canSave={canSave}
                 onDraftChange={(nextValue) =>
                   setDrafts((current) => ({
                     ...current,
                     [item.path]: nextValue,
                   }))
                 }
-                onSave={() =>
+                onSave={() => {
+                  const scheduledAt = normalizedDraft ?? normalizedOriginal;
+                  if (!scheduledAt) {
+                    return;
+                  }
                   scheduleMutation.mutate({
                     path: item.path,
-                    scheduled_at:
-                      draftValue ??
-                      formatDateTimeForApi(parseDateTimeValue(item.scheduled_at) ?? new Date()),
-                  })
-                }
+                    scheduled_at: scheduledAt,
+                  });
+                }}
                 onUnschedule={() => unscheduleMutation.mutate(item.path)}
                 isSaving={isSavingItem}
                 isUnscheduling={isUnschedulingItem}

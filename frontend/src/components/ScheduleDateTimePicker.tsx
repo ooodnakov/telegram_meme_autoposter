@@ -13,6 +13,7 @@ import {
 import { useSession } from "@/components/SessionProvider";
 import {
   formatDateTimeForApi,
+  getLocalTimeZoneLabel,
   parseDateTimeValue,
 } from "@/lib/datetime";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,7 @@ const ScheduleDateTimePicker = ({
 }: ScheduleDateTimePickerProps) => {
   const { language, t } = useSession();
   const selected = useMemo(() => parseDateTimeValue(value), [value]);
+  const localTimeZone = useMemo(() => getLocalTimeZoneLabel(), []);
   const locale = language === "ru" ? ru : enUS;
   const timeValue = selected
     ? `${String(selected.getHours()).padStart(2, "0")}:${String(
@@ -78,14 +80,22 @@ const ScheduleDateTimePicker = ({
           />
 
           <div className="rounded-xl border border-border/70 bg-secondary/30 p-3">
-            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground">
-              <Clock3 className="h-3.5 w-3.5" />
-              {t("time")}
+            <div className="mb-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="flex items-center gap-2 uppercase tracking-wide">
+                <Clock3 className="h-3.5 w-3.5" />
+                {t("time")}
+              </span>
+              <span className="truncate text-[11px] normal-case">
+                {t("localTimeLabel", { tz: localTimeZone })}
+              </span>
             </div>
             <Input
               type="time"
               value={timeValue}
               onChange={(event) => {
+                if (!event.target.value) {
+                  return;
+                }
                 const base = selected ?? new Date();
                 updateValue(withTime(base, event.target.value));
               }}

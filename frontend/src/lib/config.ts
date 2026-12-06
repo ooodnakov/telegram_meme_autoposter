@@ -1,12 +1,19 @@
+export interface PublicConfig {
+  botUsername?: string;
+  defaultLanguage?: string;
+}
+
 declare global {
   interface Window {
-    __TELEGRAM_AUTO_POSTER__?: {
-      botUsername?: string;
-      defaultLanguage?: string;
-    };
+    __TELEGRAM_AUTO_POSTER__?: PublicConfig;
   }
 }
 
-export function getPublicConfig() {
-  return window.__TELEGRAM_AUTO_POSTER__ ?? {};
+export function getPublicConfig(): PublicConfig {
+  const injected = window.__TELEGRAM_AUTO_POSTER__ ?? {};
+  const envBotUsername = import.meta.env?.VITE_BOT_USERNAME?.trim() || undefined;
+  return {
+    botUsername: injected.botUsername?.trim() || envBotUsername || undefined,
+    defaultLanguage: injected.defaultLanguage?.trim() || undefined,
+  };
 }

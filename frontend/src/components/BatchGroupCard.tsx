@@ -18,6 +18,7 @@ interface BatchGroupCardProps {
   onAction: (action: BatchAction) => void;
   activeAction?: BatchAction | null;
   isScheduling?: boolean;
+  disabled?: boolean;
 }
 
 const BatchGroupCard = ({
@@ -28,13 +29,18 @@ const BatchGroupCard = ({
   onAction,
   activeAction = null,
   isScheduling = false,
+  disabled = false,
 }: BatchGroupCardProps) => {
   const { t } = useSession();
   const primaryItem = group.items[0];
   const title = group.caption || primaryItem?.caption || primaryItem?.name || t("unknown");
   const source = group.source || primaryItem?.source || null;
+  const submitter = group.submitter;
+  const shouldShowSubmitter = Boolean(
+    submitter && (submitter.is_suggestion || submitter.is_admin || submitter.user_id),
+  );
   const paths = group.items.map((item) => item.path);
-  const isBusy = isScheduling || activeAction !== null;
+  const isBusy = disabled || isScheduling || activeAction !== null;
   const kindSummary = Array.from(new Set(group.items.map((item) => item.kind.toUpperCase()))).join(
     " · ",
   );
@@ -101,14 +107,14 @@ const BatchGroupCard = ({
               <p className="text-sm text-muted-foreground">{t("submittedVia", { source })}</p>
             ) : null}
 
-            {group.submitter ? (
+            {shouldShowSubmitter && submitter ? (
               <p className="text-sm text-muted-foreground">
                 {t("suggestedBy")}:{" "}
-                {group.submitter.is_admin && group.submitter.source
-                  ? `${group.submitter.source} (${t("admin")})`
-                  : group.submitter.user_id
-                    ? t("userId", { id: group.submitter.user_id })
-                    : t("unknown")}
+                {submitter.is_admin && submitter.source
+                  ? `${submitter.source} (${t("admin")})`
+                  : submitter.user_id
+                    ? t("userId", { id: submitter.user_id })
+                    : submitter.source || t("unknown")}
               </p>
             ) : null}
           </div>

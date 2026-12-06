@@ -1,10 +1,31 @@
+function normalizeDateTimeString(value: string): string {
+  return value.trim().replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})/, "$1T$2");
+}
+
+export function parseDateTimeValue(value?: string | null): Date | null {
+  if (!value) {
+    return null;
+  }
+
+  const normalized = normalizeDateTimeString(value);
+  if (!normalized) {
+    return null;
+  }
+
+  const parsed = new Date(normalized);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return parsed;
+}
+
 export function formatDisplayDate(value?: string | null): string {
   if (!value) {
     return "—";
   }
 
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
+  const parsed = parseDateTimeValue(value);
+  if (!parsed) {
     return value;
   }
 
@@ -22,9 +43,9 @@ export function toDateTimeLocalValue(value?: string | null): string {
     return "";
   }
 
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value.replace(" ", "T").slice(0, 16);
+  const parsed = parseDateTimeValue(value);
+  if (!parsed) {
+    return normalizeDateTimeString(value).slice(0, 16);
   }
 
   const year = parsed.getFullYear();
@@ -35,28 +56,30 @@ export function toDateTimeLocalValue(value?: string | null): string {
   return `${year}-${month}-${day}T${hour}:${minute}`;
 }
 
+export function formatDateTimeForApi(value: Date | string): string {
+  const parsed = value instanceof Date ? value : parseDateTimeValue(value);
+  if (!parsed || Number.isNaN(parsed.getTime())) {
+    throw new RangeError("Invalid datetime value");
+  }
+  return parsed.toISOString();
+}
+
+export function normalizeScheduledAtForApi(value?: string | null): string | null {
+  const parsed = parseDateTimeValue(value);
+  if (!parsed) {
+    return null;
+  }
+  return parsed.toISOString();
+}
+
 export function fromDateTimeLocalValue(value: string): string {
-  return value.replace("T", " ");
+  return normalizeScheduledAtForApi(value) ?? value;
 }
 
-export function parseDateTimeValue(value?: string | null): Date | null {
-  if (!value) {
-    return null;
+export function getLocalTimeZoneLabel(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
   }
-
-  const normalized = value.includes("T") ? value : value.replace(" ", "T");
-  const parsed = new Date(normalized);
-  if (Number.isNaN(parsed.getTime())) {
-    return null;
-  }
-  return parsed;
-}
-
-export function formatDateTimeForApi(value: Date): string {
-  const year = value.getFullYear();
-  const month = String(value.getMonth() + 1).padStart(2, "0");
-  const day = String(value.getDate()).padStart(2, "0");
-  const hour = String(value.getHours()).padStart(2, "0");
-  const minute = String(value.getMinutes()).padStart(2, "0");
-  return `${year}-${month}-${day} ${hour}:${minute}`;
 }

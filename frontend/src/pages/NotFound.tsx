@@ -9,10 +9,10 @@ const NotFound = () => {
       <div className="glass-card max-w-md p-10 text-center">
         <h1 className="mb-3 text-5xl font-semibold">404</h1>
         <p className="mb-6 text-sm text-muted-foreground">
-          {t("dashboard")} page not found.
+          {t("pageNotFound")}
         </p>
         <Link className="text-primary underline" to="/">
-          {t("dashboard")}
+          {t("backToDashboard")}
         </Link>
       </div>
     </div>

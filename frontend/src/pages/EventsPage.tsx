@@ -7,6 +7,17 @@ import PagePagination from "@/components/PagePagination";
 import { ErrorState, LoadingState } from "@/components/PageState";
 import SectionHeader from "@/components/SectionHeader";
 import StatCard from "@/components/StatCard";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -18,7 +29,6 @@ import {
 } from "@/components/ui/select";
 import { useSession } from "@/components/SessionProvider";
 import { api } from "@/lib/api";
-import { buildEventSearchText } from "@/lib/event-log";
 
 const EventsPage = () => {
   const [page, setPage] = useState(1);
@@ -28,18 +38,30 @@ const EventsPage = () => {
   });
   const queryClient = useQueryClient();
   const { t } = useSession();
-  const deferredQuery = useDeferredValue(filters.q.trim().toLowerCase());
+  const deferredQuery = useDeferredValue(filters.q.trim());
 
   useEffect(() => {
     setPage(1);
   }, [deferredQuery, filters.origin]);
 
   const query = useQuery({
-    queryKey: ["events", page],
-    queryFn: () => api.getEvents(page),
+    queryKey: ["events", page, deferredQuery, filters.origin],
+    queryFn: () =>
+      api.getEvents(page, {
+        q: deferredQuery,
+        origin: filters.origin,
+      }),
     placeholderData: (previousData) => previousData,
   });
+
+  useEffect(() => {
+    if (query.data && !query.isPlaceholderData && query.data.page !== page) {
+      setPage(query.data.page);
+    }
+  }, [page, query.data, query.isPlaceholderData]);
+
   const events = query.data?.items;
+  const serverOrigins = query.data?.origins;
 
   const resetMutation = useMutation({
     mutationFn: api.resetEvents,
@@ -50,38 +72,25 @@ const EventsPage = () => {
     onError: (error: Error) => toast.error(error.message),
   });
 
-  const origins = useMemo(
-    () => {
-      const items = events ?? [];
-      return Array.from(
-        new Set(items.map((event) => event.origin).filter(Boolean) as string[]),
-      ).sort((left, right) => left.localeCompare(right));
-    },
-    [events],
-  );
+  const origins = useMemo(() => {
+    const baseOrigins =
+      serverOrigins && serverOrigins.length > 0
+        ? serverOrigins
+        : (events ?? [])
+            .map((event) => event.origin)
+            .filter((origin): origin is string => Boolean(origin));
+    const uniqueOrigins = new Set(baseOrigins);
+    if (filters.origin !== "all") {
+      uniqueOrigins.add(filters.origin);
+    }
+    return Array.from(uniqueOrigins).sort((left, right) => left.localeCompare(right));
+  }, [events, filters.origin, serverOrigins]);
 
-  const filteredEvents = useMemo(
-    () => {
-      const items = events ?? [];
-      return items.filter((event) => {
-        if (filters.origin !== "all" && event.origin !== filters.origin) {
-          return false;
-        }
-
-        if (deferredQuery.length > 0 && !buildEventSearchText(event).includes(deferredQuery)) {
-          return false;
-        }
-
-        return true;
-      });
-    },
-    [deferredQuery, events, filters.origin],
-  );
-
+  const visibleEvents = events ?? [];
   const activeFilters = deferredQuery.length > 0 || filters.origin !== "all";
-  const affectedItems = filteredEvents.reduce((total, event) => total + event.items.length, 0);
+  const affectedItems = visibleEvents.reduce((total, event) => total + event.items.length, 0);
   const uniqueActors = new Set(
-    filteredEvents
+    visibleEvents
       .map((event) => event.actor)
       .filter((actor): actor is string | number => actor != null && actor !== ""),
   ).size;
@@ -107,7 +116,10 @@ const EventsPage = () => {
         title={t("recentEvents")}
         description={
           activeFilters
-            ? t("matchingEvents", { count: filteredEvents.length })
+            ? `${t("matchingEvents", { count: query.data.total_items })} · ${t("pageOf", {
+                page: query.data.page,
+                total: query.data.total_pages,
+              })}`
             : `${t("totalItems", { count: query.data.total_items })} · ${t("pageOf", {
                 page: query.data.page,
                 total: query.data.total_pages,
@@ -132,9 +144,31 @@ const EventsPage = () => {
             <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
               {t("refresh")}
             </Button>
-            <Button variant="outline" size="sm" onClick={() => resetMutation.mutate()}>
-              {t("clearHistory")}
-            </Button>
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" size="sm" disabled={resetMutation.isPending}>
+                  {resetMutation.isPending ? t("resetting") : t("clearHistory")}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t("eventsResetTitle")}</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t("eventsResetDescription")}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+                  <AlertDialogAction
+                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    disabled={resetMutation.isPending}
+                    onClick={() => resetMutation.mutate()}
+                  >
+                    {t("clearHistory")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </>
         }
       />
@@ -142,11 +176,11 @@ const EventsPage = () => {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title={t("loggedActions")}
-          value={filteredEvents.length}
+          value={query.data.total_items}
           icon={Activity}
           description={
             activeFilters
-              ? t("matchingEvents", { count: filteredEvents.length })
+              ? t("matchingEvents", { count: query.data.total_items })
               : t("totalItems", { count: query.data.total_items })
           }
         />
@@ -160,7 +194,7 @@ const EventsPage = () => {
           title={t("uniqueActors")}
           value={uniqueActors}
           icon={Users}
-          description={t("count") + `: ${events?.length ?? 0}`}
+          description={t("count") + `: ${visibleEvents.length}`}
         />
       </div>
 
@@ -223,7 +257,7 @@ const EventsPage = () => {
       </div>
 
       <EventFeed
-        events={filteredEvents}
+        events={visibleEvents}
         emptyMessage={t("noEventsYet")}
         denseDesktop
       />

@@ -72,4 +72,35 @@ describe("MediaGroupCard", () => {
     expect(screen.getByText("Source: @source")).toBeInTheDocument();
     expect(screen.getByText(/User #42/)).toBeInTheDocument();
   });
+
+  it("omits 'Suggested by: Unknown' for channel-ingested posts", () => {
+    render(
+      <MediaGroupCard
+        group={{
+          items: [
+            {
+              path: "photos/channel.jpg",
+              name: "channel.jpg",
+              url: "https://example.com/channel.jpg",
+              kind: "image",
+              caption: "Channel post",
+              source: "@channel_source",
+            },
+          ],
+          count: 1,
+          is_group: false,
+          caption: "Channel post",
+          source: "@channel_source",
+          submitter: {
+            is_admin: false,
+            is_suggestion: false,
+            source: "@channel_source",
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Source: @channel_source")).toBeInTheDocument();
+    expect(screen.queryByText(/Suggested by/)).not.toBeInTheDocument();
+  });
 });

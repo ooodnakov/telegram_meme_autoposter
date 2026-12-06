@@ -311,6 +311,22 @@ export const translations = {
     settingsDefaultList: "Config defaults",
     settingsValkeyKey: "Valkey key",
     settingsEmpty: "No source channels configured.",
+    botUsernameNotConfigured: "Telegram bot username is not configured.",
+    pageNotFound: "Page not found.",
+    backToDashboard: "Back to dashboard",
+    unexpectedError: "Something went wrong while rendering this page.",
+    closeSidebar: "Close sidebar",
+    fullscreenPreviewDescription: "Preview the selected media in full screen.",
+    deleteForeverTitle: "Delete permanently?",
+    deleteForeverDescription:
+      "This permanently removes the selected media from trash and cannot be undone.",
+    statsResetTitle: "Reset statistics?",
+    statsResetDescription: "This clears all daily counters and hourly activity metrics.",
+    eventsResetTitle: "Clear event history?",
+    eventsResetDescription:
+      "This permanently deletes all recorded moderation and operational events.",
+    trendVsPrev7d: "vs prev 7d",
+    localTimeLabel: "Local time ({tz})",
   },
   ru: {
     dashboard: "Панель",
@@ -625,8 +641,39 @@ export const translations = {
     settingsDefaultList: "Значения из config",
     settingsValkeyKey: "Ключ Valkey",
     settingsEmpty: "Список исходных каналов пуст.",
+    botUsernameNotConfigured: "Имя пользователя Telegram-бота не настроено.",
+    pageNotFound: "Страница не найдена.",
+    backToDashboard: "Вернуться на панель",
+    unexpectedError: "При отображении этой страницы произошла ошибка.",
+    closeSidebar: "Закрыть меню",
+    fullscreenPreviewDescription: "Просмотр выбранного медиа на весь экран.",
+    deleteForeverTitle: "Удалить навсегда?",
+    deleteForeverDescription:
+      "Выбранные медиа будут безвозвратно удалены из корзины. Это действие нельзя отменить.",
+    statsResetTitle: "Сбросить статистику?",
+    statsResetDescription: "Это очистит все дневные счётчики и почасовые метрики активности.",
+    eventsResetTitle: "Очистить историю событий?",
+    eventsResetDescription:
+      "Это безвозвратно удалит всю историю модерации и системных событий.",
+    trendVsPrev7d: "к пред. 7д",
+    localTimeLabel: "Местное время ({tz})",
   },
 } as const;
 
 export type TranslationKey = keyof typeof translations.en;
 export type SupportedLanguage = keyof typeof translations;
+
+export function normalizeLanguage(value?: string | null): SupportedLanguage {
+  if (!value) {
+    return "en";
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized in translations) {
+    return normalized as SupportedLanguage;
+  }
+  const primary = normalized.split(/[-_]/)[0];
+  if (primary && primary in translations) {
+    return primary as SupportedLanguage;
+  }
+  return "en";
+}

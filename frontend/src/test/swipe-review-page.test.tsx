@@ -144,4 +144,79 @@ describe("SwipeReviewPage", () => {
       });
     });
   });
+
+  it("recovers controls and card state when an action mutation fails", async () => {
+    apiMock.postAction
+      .mockRejectedValueOnce(new Error("Server unavailable"))
+      .mockResolvedValueOnce({ status: "ok" });
+
+    renderPage();
+    expect(await screen.findByText("Suggestion card")).toBeInTheDocument();
+
+    const rejectButton = screen.getAllByRole("button", { name: "reject" })[0];
+    fireEvent.click(rejectButton);
+
+    await waitFor(() => {
+      expect(apiMock.postAction).toHaveBeenCalledTimes(1);
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: "reject" })[0]).not.toBeDisabled();
+    });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "reject" })[0]);
+
+    await waitFor(() => {
+      expect(apiMock.postAction).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("cancels drag on pointercancel, suppresses preview click after aborted drag, and shows all album thumbnails", async () => {
+    apiMock.getSuggestions.mockResolvedValue({
+      items: [
+        {
+          items: Array.from({ length: 6 }, (_, index) => ({
+            path: `photos/album_${index + 1}.jpg`,
+            name: `album_${index + 1}.jpg`,
+            url: `https://example.com/album_${index + 1}.jpg`,
+            kind: "image",
+            caption: `Album item ${index + 1}`,
+          })),
+          count: 6,
+          is_group: true,
+          caption: "Big album",
+        },
+      ],
+      page: 1,
+      per_page: 20,
+      total_pages: 1,
+      total_items: 1,
+    });
+
+    renderPage();
+    expect(await screen.findByText("Big album")).toBeInTheDocument();
+
+    // All 6 album thumbnails are accessible (not capped at 4)
+    expect(screen.getByAltText("Album item 6")).toBeInTheDocument();
+
+    const card = screen.getByText("Big album").closest("article");
+    expect(card).not.toBeNull();
+
+    // pointerCancel after dragging > 120px must NOT trigger postAction
+    fireEvent.pointerDown(card!, { button: 0, pointerId: 1, clientX: 200, clientY: 200 });
+    fireEvent.pointerMove(card!, { pointerId: 1, clientX: 20, clientY: 200 });
+    fireEvent.pointerCancel(card!, { pointerId: 1, clientX: 20, clientY: 200 });
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(apiMock.postAction).not.toHaveBeenCalled();
+
+    // Aborted short drag (<120px, >8px) followed by click on image must NOT open preview dialog
+    const mainImage = screen.getAllByAltText("Album item 1")[0];
+    fireEvent.pointerDown(card!, { button: 0, pointerId: 2, clientX: 200, clientY: 200 });
+    fireEvent.pointerMove(card!, { pointerId: 2, clientX: 240, clientY: 200 });
+    fireEvent.pointerUp(card!, { pointerId: 2, clientX: 240, clientY: 200 });
+    fireEvent.click(mainImage);
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
 });

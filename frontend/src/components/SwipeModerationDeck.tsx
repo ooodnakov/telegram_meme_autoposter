@@ -29,11 +29,13 @@ import {
   DrawerTrigger,
 } from "@/components/ui/drawer";
 import { useIsMobile } from "@/hooks/use-mobile";
+import type { TranslationKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { MediaAsset, MediaGroup } from "@/lib/api";
 
 type SwipeAction = "notok" | "schedule" | "push" | "ok";
 type SwipeDirection = "left" | "right" | "up" | "down";
+type TranslateFn = (key: TranslationKey, params?: Record<string, string | number>) => string;
 
 const PREVIEW_THRESHOLD = 36;
 const COMMIT_THRESHOLD = 120;
@@ -71,10 +73,7 @@ const swipeDirections: Array<{
   },
 ];
 
-function getActionLabel(
-  action: SwipeAction,
-  t: (key: string, params?: Record<string, string | number>) => string,
-) {
+function getActionLabel(action: SwipeAction, t: TranslateFn) {
   if (action === "notok") {
     return t("reject");
   }
@@ -87,10 +86,7 @@ function getActionLabel(
   return t("sendToBatch");
 }
 
-function getDirectionLabel(
-  direction: SwipeDirection,
-  t: (key: string, params?: Record<string, string | number>) => string,
-) {
+function getDirectionLabel(direction: SwipeDirection, t: TranslateFn) {
   if (direction === "left") {
     return t("swipeLeft");
   }
@@ -126,7 +122,7 @@ function getDismissOffset(action: SwipeAction) {
   return { x: 0, y: 520 };
 }
 
-function buildIdentity(group: MediaGroup, t: (key: string, params?: Record<string, string | number>) => string) {
+function buildIdentity(group: MediaGroup, t: TranslateFn) {
   if (group.submitter?.is_admin && group.submitter.source) {
     return `${group.submitter.source} (${t("admin")})`;
   }
@@ -139,7 +135,7 @@ function buildIdentity(group: MediaGroup, t: (key: string, params?: Record<strin
   return t("unknown");
 }
 
-function getAvatarText(group: MediaGroup, t: (key: string, params?: Record<string, string | number>) => string) {
+function getAvatarText(group: MediaGroup, t: TranslateFn) {
   const source = group.source?.trim();
   if (source) {
     return source.replace(/^@/, "").slice(0, 2).toUpperCase();
@@ -179,7 +175,7 @@ interface SwipeModerationDeckProps {
   groups: MediaGroup[];
   isFetching: boolean;
   isMutating: boolean;
-  onAction: (action: SwipeAction, paths: string[]) => void;
+  onAction: (action: SwipeAction, paths: string[]) => Promise<unknown> | void;
   onRefresh: () => void;
 }
 
@@ -201,19 +197,26 @@ const SwipeModerationDeck = ({
   const startRef = useRef<{ x: number; y: number } | null>(null);
   const pointerIdRef = useRef<number | null>(null);
   const timeoutRef = useRef<number | null>(null);
+  const movedResetTimeoutRef = useRef<number | null>(null);
   const movedRef = useRef(false);
   const activeGroup = groups[0];
+  const activeGroupKey = activeGroup
+    ? `${activeGroup.group_id ?? ""}|${activeGroup.items[0]?.path ?? ""}`
+    : "";
+  const activeGroupKeyRef = useRef(activeGroupKey);
+  activeGroupKeyRef.current = activeGroupKey;
+  const wasMutatingRef = useRef(isMutating);
   const nextGroups = groups.slice(1, 3);
   const activeItem = activeGroup?.items[Math.min(selectedIndex, (activeGroup?.items.length ?? 1) - 1)];
   const previewAction = dismissedAction ?? resolveSwipeAction(dragOffset.x, dragOffset.y);
   const isBusy = isMutating || dismissedAction !== null;
 
   useEffect(() => {
-    if (!activeGroup) {
+    if (!activeGroupKey) {
       return;
     }
     return preloadImages(groups);
-  }, [groups, activeGroup?.group_id, activeGroup?.items[0]?.path]);
+  }, [groups, activeGroupKey]);
 
   useEffect(() => {
     setDragOffset({ x: 0, y: 0 });
@@ -226,7 +229,20 @@ const SwipeModerationDeck = ({
       window.clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
     }
-  }, [activeGroup?.group_id, activeGroup?.items[0]?.path]);
+    if (movedResetTimeoutRef.current !== null) {
+      window.clearTimeout(movedResetTimeoutRef.current);
+      movedResetTimeoutRef.current = null;
+    }
+  }, [activeGroupKey]);
+
+  useEffect(() => {
+    const wasMutating = wasMutatingRef.current;
+    wasMutatingRef.current = isMutating;
+    if (wasMutating && !isMutating && dismissedAction !== null && timeoutRef.current === null) {
+      setDismissedAction(null);
+      setDragOffset({ x: 0, y: 0 });
+    }
+  }, [dismissedAction, isMutating]);
 
   useEffect(() => {
     setIsInfoOpen(false);
@@ -236,6 +252,9 @@ const SwipeModerationDeck = ({
     return () => {
       if (timeoutRef.current !== null) {
         window.clearTimeout(timeoutRef.current);
+      }
+      if (movedResetTimeoutRef.current !== null) {
+        window.clearTimeout(movedResetTimeoutRef.current);
       }
     };
   }, []);
@@ -261,20 +280,42 @@ const SwipeModerationDeck = ({
     setDragOffset({ x: 0, y: 0 });
     startRef.current = null;
     pointerIdRef.current = null;
-    movedRef.current = false;
+    if (movedRef.current) {
+      if (movedResetTimeoutRef.current !== null) {
+        window.clearTimeout(movedResetTimeoutRef.current);
+      }
+      movedResetTimeoutRef.current = window.setTimeout(() => {
+        movedRef.current = false;
+        movedResetTimeoutRef.current = null;
+      }, 0);
+    }
   }
 
   function commitAction(action: SwipeAction) {
     if (!activeGroup || isBusy) {
       return;
     }
+    const targetKey = activeGroupKey;
+    const paths = activeGroup.items.map((item) => item.path);
     setDismissedAction(action);
     setDragOffset(getDismissOffset(action));
     timeoutRef.current = window.setTimeout(() => {
-      onAction(
-        action,
-        activeGroup.items.map((item) => item.path),
-      );
+      timeoutRef.current = null;
+      const resetIfStillCurrent = () => {
+        if (activeGroupKeyRef.current === targetKey) {
+          setDismissedAction(null);
+          setDragOffset({ x: 0, y: 0 });
+        }
+      };
+
+      try {
+        const result = onAction(action, paths);
+        if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+          void Promise.resolve(result).then(resetIfStillCurrent, resetIfStillCurrent);
+        }
+      } catch {
+        resetIfStillCurrent();
+      }
     }, 140);
   }
 
@@ -287,14 +328,20 @@ const SwipeModerationDeck = ({
     }
 
     const target = event.target;
-    if (target instanceof HTMLElement && target.closest("button, a, video")) {
+    if (target instanceof HTMLElement && target.closest("button, a, video, [data-swipe-ignore='true']")) {
       return;
     }
 
+    if (movedResetTimeoutRef.current !== null) {
+      window.clearTimeout(movedResetTimeoutRef.current);
+      movedResetTimeoutRef.current = null;
+    }
     pointerIdRef.current = event.pointerId;
     startRef.current = { x: event.clientX, y: event.clientY };
     movedRef.current = false;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (typeof event.currentTarget.setPointerCapture === "function") {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLElement>) {
@@ -311,24 +358,52 @@ const SwipeModerationDeck = ({
     setDragOffset(nextOffset);
   }
 
+  function releasePointerCaptureIfHeld(event: ReactPointerEvent<HTMLElement>) {
+    if (
+      typeof event.currentTarget.hasPointerCapture === "function" &&
+      event.currentTarget.hasPointerCapture(event.pointerId)
+    ) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function handlePointerCancel(event: ReactPointerEvent<HTMLElement>) {
+    if (pointerIdRef.current !== event.pointerId) {
+      return;
+    }
+    releasePointerCaptureIfHeld(event);
+    resetDrag();
+  }
+
   function handlePointerEnd(event: ReactPointerEvent<HTMLElement>) {
     if (pointerIdRef.current !== event.pointerId) {
       return;
     }
 
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    releasePointerCaptureIfHeld(event);
+
+    const offset = startRef.current
+      ? {
+          x: event.clientX - startRef.current.x,
+          y: event.clientY - startRef.current.y,
+        }
+      : dragOffset;
+
+    if (Math.abs(offset.x) > TAP_THRESHOLD || Math.abs(offset.y) > TAP_THRESHOLD) {
+      movedRef.current = true;
     }
 
-    const action = resolveSwipeAction(dragOffset.x, dragOffset.y);
+    const action = resolveSwipeAction(offset.x, offset.y);
     const horizontalCommit =
-      Math.abs(dragOffset.x) >= Math.abs(dragOffset.y) &&
-      Math.abs(dragOffset.x) >= COMMIT_THRESHOLD;
+      Math.abs(offset.x) >= Math.abs(offset.y) &&
+      Math.abs(offset.x) >= COMMIT_THRESHOLD;
     const verticalCommit =
-      Math.abs(dragOffset.y) > Math.abs(dragOffset.x) &&
-      Math.abs(dragOffset.y) >= COMMIT_THRESHOLD;
+      Math.abs(offset.y) > Math.abs(offset.x) &&
+      Math.abs(offset.y) >= COMMIT_THRESHOLD;
 
     if (action && (horizontalCommit || verticalCommit)) {
+      startRef.current = null;
+      pointerIdRef.current = null;
       commitAction(action);
       return;
     }
@@ -356,7 +431,11 @@ const SwipeModerationDeck = ({
   }
 
   function openPreview(item: MediaAsset) {
-    if (movedRef.current || item.kind !== "image") {
+    if (movedRef.current) {
+      movedRef.current = false;
+      return;
+    }
+    if (item.kind !== "image") {
       return;
     }
     setPreviewAsset(item);
@@ -390,9 +469,9 @@ const SwipeModerationDeck = ({
     <>
       <Dialog open={previewAsset !== null} onOpenChange={(open) => !open && setPreviewAsset(null)}>
         <DialogContent className="z-[140] h-screen w-screen max-w-none border-none bg-black p-0 shadow-none sm:rounded-none">
-          <DialogTitle className="sr-only">{previewAsset?.caption ?? previewAsset?.name ?? "Preview"}</DialogTitle>
+          <DialogTitle className="sr-only">{previewAsset?.caption ?? previewAsset?.name ?? t("preview")}</DialogTitle>
           <DialogDescription className="sr-only">
-            Preview the selected media in full screen.
+            {t("fullscreenPreviewDescription")}
           </DialogDescription>
           {previewAsset ? (
             <div className="relative h-full w-full bg-black">
@@ -500,7 +579,7 @@ const SwipeModerationDeck = ({
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerEnd}
-              onPointerCancel={handlePointerEnd}
+              onPointerCancel={handlePointerCancel}
               onKeyDown={handleKeyboard}
               tabIndex={0}
             >
@@ -552,13 +631,16 @@ const SwipeModerationDeck = ({
                   )}
 
                   {activeGroup.items.length > 1 ? (
-                    <div className="absolute right-3 top-16 z-20 flex max-w-[34%] flex-col gap-2 md:right-4 md:top-20">
-                      {activeGroup.items.slice(0, 4).map((item, index) => (
+                    <div
+                      data-swipe-ignore="true"
+                      className="absolute right-3 top-16 z-20 flex max-h-[55%] max-w-[34%] flex-col gap-2 overflow-y-auto pr-1 md:right-4 md:top-20"
+                    >
+                      {activeGroup.items.map((item, index) => (
                         <button
                           key={item.path}
                           type="button"
                           className={cn(
-                            "overflow-hidden rounded-2xl border border-white/15 bg-black/35 backdrop-blur transition",
+                            "shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-black/35 backdrop-blur transition",
                             index === selectedIndex ? "scale-[1.02] border-primary/70 shadow-[0_0_0_1px_rgba(255,255,255,0.16)]" : "opacity-75 hover:opacity-100",
                           )}
                           onClick={() => setSelectedIndex(index)}
@@ -584,7 +666,12 @@ const SwipeModerationDeck = ({
                     </div>
                   ) : null}
 
-                  <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black via-black/72 to-transparent px-4 pb-4 pt-20 md:px-6 md:pb-6">
+                  <div
+                    className={cn(
+                      "absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black via-black/72 to-transparent px-4 pt-20 md:px-6 md:pb-6",
+                      isMobile ? "pb-24" : "pb-4",
+                    )}
+                  >
                     <div className="flex items-end gap-3">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-sm font-semibold text-white backdrop-blur">
                         {avatarText || <UserRound className="h-5 w-5" />}
@@ -724,10 +811,7 @@ function InfoRow({
   );
 }
 
-function tabDirectionLabel(
-  action: SwipeAction | null,
-  t: (key: string, params?: Record<string, string | number>) => string,
-) {
+function tabDirectionLabel(action: SwipeAction | null, t: TranslateFn) {
   if (!action) {
     return t("swipeReview");
   }

@@ -13,6 +13,7 @@ interface QueueItemCardProps {
   onDraftChange: (value: string) => void;
   onSave: () => void;
   onUnschedule: () => void;
+  canSave?: boolean;
   isSaving?: boolean;
   isUnscheduling?: boolean;
 }
@@ -23,6 +24,7 @@ const QueueItemCard = ({
   onDraftChange,
   onSave,
   onUnschedule,
+  canSave = true,
   isSaving = false,
   isUnscheduling = false,
 }: QueueItemCardProps) => {
@@ -110,7 +112,7 @@ const QueueItemCard = ({
               <Button
                 className="xl:min-w-28"
                 onClick={onSave}
-                disabled={isSaving || isUnscheduling}
+                disabled={!canSave || isSaving || isUnscheduling}
               >
                 <Save className="h-4 w-4" />
                 {isSaving ? t("loading") : t("save")}

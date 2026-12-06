@@ -5,14 +5,14 @@ interface StatCardProps {
   value: string | number;
   icon: LucideIcon;
   description?: string;
-  trend?: { value: number; positive: boolean };
+  trend?: { value: number; positive: boolean; label?: string };
 }
 
 const StatCard = ({ title, value, icon: Icon, description, trend }: StatCardProps) => {
   return (
     <div className="glass-card group flex h-full flex-col p-5 transition-all duration-300 hover:border-primary/30">
       {trend ? (
-        <div className="mb-2 flex justify-start">
+        <div className="mb-2 flex items-center gap-2">
           <span
             className={`rounded-full px-2 py-1 text-xs font-medium ${
               trend.positive
@@ -23,6 +23,9 @@ const StatCard = ({ title, value, icon: Icon, description, trend }: StatCardProp
             {trend.positive ? "+" : ""}
             {trend.value}%
           </span>
+          {trend.label ? (
+            <span className="text-[11px] text-muted-foreground">{trend.label}</span>
+          ) : null}
         </div>
       ) : null}
       <div className="mb-1 flex items-center justify-between gap-3">
