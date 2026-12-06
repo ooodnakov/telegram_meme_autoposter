@@ -52,7 +52,8 @@ COPY --chown=${APP_UID}:${APP_GID} pyproject.toml uv.lock ./
 COPY --chown=${APP_UID}:${APP_GID} telegram_auto_poster ./telegram_auto_poster
 COPY --chown=${APP_UID}:${APP_GID} frontend/package.json ./frontend/package.json
 COPY --from=frontend-builder --chown=${APP_UID}:${APP_GID} /frontend/dist ./frontend/dist
-COPY --chmod=0755 run_bg.sh /run_bg.sh
+COPY run_bg.sh /run_bg.sh
+RUN chmod 0755 /run_bg.sh
 
 # Keep default runtime user compatible with host bind-mounts (photos/, videos/,
 # and Telethon SQLite *.session files). To run non-root, build with host
