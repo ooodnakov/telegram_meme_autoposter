@@ -39,10 +39,12 @@ def validate_telegram_login(
     payload is fresh, ``False`` otherwise.
     """
 
-    data: dict[str, str] = {k: str(v) for k, v in payload.items()}
+    if not isinstance(payload, Mapping):
+        return False
+    data: dict[str, str] = {str(k): str(v) for k, v in payload.items()}
     received_hash = data.pop("hash", None)
     auth_date = data.get("auth_date")
-    if received_hash is None or auth_date is None:
+    if not received_hash or auth_date is None:
         return False
     try:
         auth_date_ts = int(auth_date)

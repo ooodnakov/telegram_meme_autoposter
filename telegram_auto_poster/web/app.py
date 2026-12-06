@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import importlib
+import inspect
 import json
 import mimetypes
 import os
 import pydoc
+from contextlib import asynccontextmanager
 from pathlib import Path
-from pydoc import locate
-from typing import Awaitable, Callable, Mapping, Sequence
+from typing import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, status
@@ -24,11 +26,13 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
-from miniopy_async.commonconfig import CopySource
+from miniopy_async.error import MinioException, S3Error
 from pydantic import BaseModel, Field
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from telegram import Bot
+from telegram.error import TelegramError
+from valkey.exceptions import ValkeyError
 
 from telegram_auto_poster.config import (
     BUCKET_MAIN,
@@ -52,12 +56,13 @@ from telegram_auto_poster.utils.channels import (
 )
 from telegram_auto_poster.utils.db import (
     EVENT_HISTORY_LIMIT,
+    _redis_key,
     add_event_history_entry,
     add_scheduled_post,
     clear_event_history,
     decrement_batch_count,
-    get_batch_count,
     get_async_redis_client,
+    get_batch_count,
     get_event_history,
     get_event_history_count,
     get_scheduled_posts,
@@ -72,13 +77,14 @@ from telegram_auto_poster.utils.deduplication import (
     calculate_video_hash,
 )
 from telegram_auto_poster.utils.general import (
+    MinioError,
+    TelegramMediaError,
     cleanup_temp_file,
     download_from_minio,
     prepare_group_items,
     send_group_media,
     send_media_to_telegram,
 )
-from telegram_auto_poster.utils.i18n import set_locale
 from telegram_auto_poster.utils.jobs import job_manager
 from telegram_auto_poster.utils.scheduler import find_next_available_slot
 from telegram_auto_poster.utils.stats import stats
@@ -103,13 +109,14 @@ LANGUAGES: dict[str, str] = {
 }
 if CONFIG.i18n.default not in LANGUAGES:
     LANGUAGES[CONFIG.i18n.default] = CONFIG.i18n.default
-LANGUAGE_CODES = list(LANGUAGES)
 
 SPA_PUBLIC_PATHS = {
     "/login",
     "/auth",
     "/logout",
     "/language",
+    "/health",
+    "/api/config",
     "/favicon.ico",
     "/robots.txt",
     "/placeholder.svg",
@@ -120,13 +127,57 @@ SPA_RESERVED_PATHS = {
     "auth",
     "logout",
     "language",
+    "health",
+    "pydoc",
     "favicon.ico",
     "robots.txt",
     "placeholder.svg",
 }
+ALLOWED_ORIGINS = frozenset({"suggestions", "posts", "batch", "queue", "trash"})
+CSRF_PROTECTED_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+TELEGRAM_AUTH_MAX_AGE_SECONDS = 86400
+HEALTH_CHECK_TIMEOUT_SECONDS = 1.5
+ALLOWED_PYDOC_MODULES = frozenset(
+    {
+        "telegram_auto_poster",
+        "telegram_auto_poster.config",
+        "telegram_auto_poster.main",
+        "telegram_auto_poster.bot",
+        "telegram_auto_poster.bot.bot",
+        "telegram_auto_poster.bot.callbacks",
+        "telegram_auto_poster.bot.commands",
+        "telegram_auto_poster.bot.handlers",
+        "telegram_auto_poster.bot.permissions",
+        "telegram_auto_poster.client",
+        "telegram_auto_poster.client.client",
+        "telegram_auto_poster.media",
+        "telegram_auto_poster.media.photo",
+        "telegram_auto_poster.media.video",
+        "telegram_auto_poster.utils",
+        "telegram_auto_poster.utils.caption",
+        "telegram_auto_poster.utils.channel_analytics",
+        "telegram_auto_poster.utils.channels",
+        "telegram_auto_poster.utils.db",
+        "telegram_auto_poster.utils.deduplication",
+        "telegram_auto_poster.utils.general",
+        "telegram_auto_poster.utils.i18n",
+        "telegram_auto_poster.utils.jobs",
+        "telegram_auto_poster.utils.logger_setup",
+        "telegram_auto_poster.utils.scheduler",
+        "telegram_auto_poster.utils.stats",
+        "telegram_auto_poster.utils.storage",
+        "telegram_auto_poster.utils.timezone",
+        "telegram_auto_poster.utils.trash",
+        "telegram_auto_poster.utils.ui",
+        "telegram_auto_poster.web",
+        "telegram_auto_poster.web.app",
+        "telegram_auto_poster.web.auth",
+    }
+)
 METADATA_LOOKUP_BATCH_SIZE = 50
 POSTS_SUMMARY_CACHE_TTL_SECONDS = 30
 POSTS_SUMMARY_CACHE_KEY = "web:posts:summary:v1"
+_FRONTEND_INDEX_CACHE: dict[Path, tuple[int, str]] = {}
 
 
 class ActionRequest(BaseModel):
@@ -179,41 +230,204 @@ class ChannelSettingsRequest(BaseModel):
     selected_chats: list[str] = Field(default_factory=list)
 
 
-def _cycle_language(current: str) -> str:
-    """Return the next language code from :data:`LANGUAGES`."""
+def _is_https_only() -> bool:
+    """Return whether session cookies should set the ``Secure`` flag."""
 
-    if current in LANGUAGE_CODES:
-        index = LANGUAGE_CODES.index(current)
-        return LANGUAGE_CODES[(index + 1) % len(LANGUAGE_CODES)]
-    return LANGUAGE_CODES[0]
+    if bool(getattr(CONFIG.web, "https_only", False)):
+        return True
+    return os.getenv("WEB_HTTPS_ONLY", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _is_pydoc_enabled() -> bool:
+    """Return whether the administrative ``/pydoc`` endpoint is enabled."""
+
+    if bool(getattr(CONFIG.web, "enable_pydoc", False)):
+        return True
+    return os.getenv("WEB_ENABLE_PYDOC", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _check_session_secret_strength() -> None:
+    """Warn at startup if the configured session secret is weak or placeholder."""
+
+    secret = CONFIG.web.session_secret.get_secret_value()
+    if not secret or secret == "change_me" or len(secret) < 32:
+        logger.warning(
+            "Web session_secret is weak or uses the default placeholder (length={}); "
+            "configure a random secret of at least 32 characters.",
+            len(secret),
+        )
 
 
 def _safe_redirect_target(target: str) -> str:
-    """Return a safe redirect target limited to application paths."""
+    """Return a safe redirect target limited to local application paths."""
 
-    if not target:
+    if not isinstance(target, str) or not target:
+        return "/"
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        return "/"
+    if "\\" in target or not target.startswith("/") or target.startswith("//"):
         return "/"
     parsed = urlparse(target)
     if parsed.scheme or parsed.netloc:
         return "/"
-    if not target.startswith("/"):
+    if not parsed.path.startswith("/") or parsed.path.startswith("//"):
         return "/"
     return target
 
 
-def _redirect_after_post(next_url: str | None, default: str) -> RedirectResponse:
-    """Return a redirect response honoring ``next_url`` when safe."""
+def _validate_origin(origin: str) -> str:
+    """Validate that ``origin`` is within :data:`ALLOWED_ORIGINS`."""
 
-    destination = _safe_redirect_target(next_url or default)
-    return RedirectResponse(url=destination, status_code=status.HTTP_303_SEE_OTHER)
+    cleaned = origin.strip() if isinstance(origin, str) else ""
+    if cleaned not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=400, detail="Invalid origin")
+    return cleaned
+
+
+def _validate_media_path(
+    path: str,
+    *,
+    allowed_prefixes: Sequence[str],
+    detail: str = "Invalid media path",
+) -> str:
+    """Validate a MinIO object key against allowed prefixes and traversal rules."""
+
+    if not isinstance(path, str) or not path:
+        raise HTTPException(status_code=400, detail=detail)
+    if "\\" in path or path.startswith("/") or any(ord(ch) < 32 for ch in path):
+        raise HTTPException(status_code=400, detail=detail)
+    parts = path.split("/")
+    if len(parts) < 2 or any(part in {"", ".", ".."} for part in parts):
+        raise HTTPException(status_code=400, detail=detail)
+    if not path.startswith(tuple(allowed_prefixes)):
+        raise HTTPException(status_code=400, detail=detail)
+    return path
+
+
+def _normalize_host_value(raw: str, *, scheme: str | None = None) -> str | None:
+    """Normalize a Host/X-Forwarded-Host header value for comparison."""
+
+    candidate = raw.split(",")[0].strip().lower()
+    if not candidate or any(ch.isspace() for ch in candidate):
+        return None
+    parsed = urlparse(f"//{candidate}")
+    if not parsed.hostname:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    host = parsed.hostname.lower()
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    if port is None:
+        return host
+    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        return host
+    if scheme is None and port in {80, 443}:
+        return host
+    return f"{host}:{port}"
+
+
+def _extract_url_host(raw_url: str) -> str | None:
+    """Extract normalized ``host[:port]`` from an Origin or Referer URL."""
+
+    candidate = raw_url.strip()
+    if not candidate or candidate.lower() == "null":
+        return None
+    parsed = urlparse(candidate)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
+        return None
+    return _normalize_host_value(parsed.netloc, scheme=scheme)
+
+
+def _is_csrf_valid(request: Request) -> bool:
+    """Validate CSRF protections for state-changing requests."""
+
+    if request.method.upper() not in CSRF_PROTECTED_METHODS:
+        return True
+
+    sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        return False
+
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    if origin is None and referer is None:
+        return True
+
+    forwarded_proto = (
+        request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        or None
+    )
+    request_scheme = forwarded_proto or request.url.scheme.lower()
+    expected_hosts: set[str] = set()
+    for header_name in ("host", "x-forwarded-host"):
+        raw_host = request.headers.get(header_name)
+        if not raw_host:
+            continue
+        for scheme_hint in (request_scheme, None):
+            normalized = _normalize_host_value(raw_host, scheme=scheme_hint)
+            if normalized:
+                expected_hosts.add(normalized)
+
+    if not expected_hosts:
+        return False
+
+    if origin is not None:
+        origin_host = _extract_url_host(origin)
+        if origin_host is None or origin_host not in expected_hosts:
+            return False
+
+    if referer is not None:
+        referer_host = _extract_url_host(referer)
+        if referer_host is None or referer_host not in expected_hosts:
+            return False
+
+    return True
 
 
 def _set_session_username(request: Request, data: Mapping[str, object]) -> None:
-    """Store the username from ``data`` in the session when present."""
+    """Store or clear the session username based on ``data``."""
 
     username = data.get("username")
-    if isinstance(username, str) and username:
-        request.session["username"] = username
+    if isinstance(username, str) and username.strip():
+        request.session["username"] = username.strip()
+    else:
+        request.session.pop("username", None)
+
+
+def _establish_admin_session(
+    request: Request, user_id: int, data: Mapping[str, object]
+) -> None:
+    """Reset prior session auth data and establish a fresh admin session."""
+
+    preserved_language = request.session.get("language")
+    request.session.clear()
+    if isinstance(preserved_language, str) and preserved_language in LANGUAGES:
+        request.session["language"] = preserved_language
+    request.session["user_id"] = user_id
+    _set_session_username(request, data)
+
+
+async def _consume_telegram_auth_hash(received_hash: str) -> bool:
+    """Record ``received_hash`` as consumed in Valkey; return ``False`` on replay."""
+
+    client = get_async_redis_client()
+    replay_key = _redis_key("auth:used_hash", received_hash)
+    consumed = await client.set(
+        replay_key,
+        "1",
+        nx=True,
+        ex=TELEGRAM_AUTH_MAX_AGE_SECONDS,
+    )
+    return bool(consumed)
 
 
 def _get_request_language(request: Request) -> str:
@@ -239,11 +453,18 @@ def _session_payload(request: Request) -> dict[str, object]:
 
 
 def _normalize_paths(path: str | None, paths: Sequence[str]) -> list[str]:
-    """Merge singular and plural path arguments into a single list."""
+    """Merge and deduplicate singular and plural path arguments preserving order."""
 
-    merged = list(paths)
-    if path:
-        merged.append(path)
+    merged: list[str] = []
+    seen: set[str] = set()
+    for candidate in (*paths, path):
+        if not isinstance(candidate, str):
+            continue
+        cleaned = candidate.strip()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        merged.append(cleaned)
     return merged
 
 
@@ -262,7 +483,7 @@ def _is_spa_public_path(path: str) -> bool:
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
-    """Session-based authentication using Telegram user IDs."""
+    """Session-based authentication and CSRF checks for dashboard requests."""
 
     async def dispatch(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -273,7 +494,12 @@ class AuthMiddleware(BaseHTTPMiddleware):
             if isinstance(stored_lang, str) and stored_lang in LANGUAGES:
                 lang = stored_lang
         request.state.language = lang
-        set_locale(lang)
+
+        if not _is_csrf_valid(request):
+            return JSONResponse(
+                {"detail": "CSRF validation failed"},
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         path = request.url.path
         if request.method == "OPTIONS" or _is_spa_public_path(path):
@@ -292,10 +518,36 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
 
 
-app = FastAPI(title="Telegram Autoposter Admin")
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Manage startup initialization and clean shutdown of background resources."""
+
+    _check_session_secret_strength()
+    await stats.initialize()
+    await job_manager.initialize()
+    try:
+        yield
+    finally:
+        active_tasks = [
+            task for task in list(job_manager._tasks.values()) if not task.done()
+        ]
+        for task in active_tasks:
+            task.cancel()
+        if active_tasks:
+            await asyncio.gather(*active_tasks, return_exceptions=True)
+        try:
+            await bot.shutdown()
+        except Exception:
+            logger.exception("Failed to shut down Telegram bot cleanly")
+
+
+app = FastAPI(title="Telegram Autoposter Admin", lifespan=lifespan)
 app.add_middleware(AuthMiddleware)
 app.add_middleware(
-    SessionMiddleware, secret_key=CONFIG.web.session_secret.get_secret_value()
+    SessionMiddleware,
+    secret_key=CONFIG.web.session_secret.get_secret_value(),
+    https_only=_is_https_only(),
+    same_site="lax",
 )
 
 app.mount(
@@ -305,11 +557,84 @@ app.mount(
 )
 
 
-@app.on_event("startup")
-async def startup_event() -> None:
-    """Recover persisted background job states."""
+@app.exception_handler(S3Error)
+async def _handle_s3_error(_request: Request, exc: S3Error) -> JSONResponse:
+    """Map S3/MinIO object errors to structured HTTP responses."""
 
-    await job_manager.initialize()
+    logger.error("Storage S3Error: {}", exc)
+    if exc.code in {"NoSuchKey", "NoSuchObject", "NoSuchBucket"}:
+        return JSONResponse(
+            {"detail": "Media object not found"},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    return JSONResponse(
+        {"detail": "Object storage error"},
+        status_code=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+@app.exception_handler(MinioException)
+async def _handle_minio_exception(
+    _request: Request, exc: MinioException
+) -> JSONResponse:
+    """Map generic MinIO SDK exceptions to HTTP 502."""
+
+    logger.error("Storage MinioException: {}", exc)
+    return JSONResponse(
+        {"detail": "Object storage unavailable"},
+        status_code=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+@app.exception_handler(MinioError)
+async def _handle_minio_error(_request: Request, exc: MinioError) -> JSONResponse:
+    """Map MinioError helper failures to 404 or 502."""
+
+    logger.error("MinioError: {}", exc)
+    if "not found" in str(exc).lower():
+        return JSONResponse(
+            {"detail": "Media object not found"},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    return JSONResponse(
+        {"detail": "Object storage operation failed"},
+        status_code=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+@app.exception_handler(TelegramMediaError)
+async def _handle_telegram_media_error(
+    _request: Request, exc: TelegramMediaError
+) -> JSONResponse:
+    """Map Telegram media publishing failures to HTTP 502."""
+
+    logger.error("TelegramMediaError: {}", exc)
+    return JSONResponse(
+        {"detail": "Telegram publishing failed"},
+        status_code=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+@app.exception_handler(TelegramError)
+async def _handle_telegram_error(_request: Request, exc: TelegramError) -> JSONResponse:
+    """Map Telegram API errors to HTTP 502."""
+
+    logger.error("TelegramError: {}", exc)
+    return JSONResponse(
+        {"detail": "Telegram API error"},
+        status_code=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+@app.exception_handler(ValkeyError)
+async def _handle_valkey_error(_request: Request, exc: ValkeyError) -> JSONResponse:
+    """Map Valkey errors to HTTP 503."""
+
+    logger.error("ValkeyError: {}", exc)
+    return JSONResponse(
+        {"detail": "State store unavailable"},
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
 
 
 bot = Bot(token=CONFIG.bot.bot_token.get_secret_value())
@@ -402,32 +727,6 @@ def _media_kind(path: str, mime: str | None = None) -> str:
     if guessed_mime and guessed_mime.startswith("video/"):
         return "video"
     return "image"
-
-
-def _media_item(
-    path: str,
-    url: str,
-    meta: dict[str, object] | None,
-    *,
-    trashed_at: str | None = None,
-    expires_at: str | None = None,
-) -> dict[str, object]:
-    """Build a normalized media item payload."""
-
-    mime, _ = mimetypes.guess_type(path)
-    kind = _media_kind(path, mime)
-    return {
-        "path": path,
-        "name": os.path.basename(path),
-        "url": url,
-        "mime_type": mime,
-        "kind": kind,
-        "caption": meta.get("caption") if meta else None,
-        "source": meta.get("source") if meta else None,
-        "group_id": meta.get("group_id") if meta else None,
-        "trashed_at": trashed_at,
-        "expires_at": expires_at,
-    }
 
 
 def _group_payload(
@@ -764,45 +1063,50 @@ async def _hydrate_post_groups(
     for group in groups:
         raw_items = group.get("items")
         group_items = raw_items if isinstance(raw_items, list) else []
+        valid_items = [
+            item
+            for item in group_items
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        ]
         urls = await asyncio.gather(
-            *[
-                storage.get_presigned_url(str(item["path"]))
-                for item in group_items
-                if isinstance(item, dict) and isinstance(item.get("path"), str)
-            ]
+            *[storage.get_presigned_url(str(item["path"])) for item in valid_items]
         )
 
         hydrated_items: list[dict[str, object]] = []
-        for item, url in zip(group_items, urls):
-            if not isinstance(item, dict) or not url:
+        for item, url in zip(valid_items, urls):
+            if not url:
                 continue
-            hydrated_items.append(
-                {
-                    "path": item["path"],
-                    "name": item["name"],
-                    "url": url,
-                    "mime_type": item.get("mime_type"),
-                    "kind": item["kind"],
-                    "caption": item.get("caption"),
-                    "source": item.get("source"),
-                    "group_id": item.get("group_id"),
-                }
-            )
+            hydrated_item: dict[str, object] = {
+                "path": item["path"],
+                "name": item["name"],
+                "url": url,
+                "mime_type": item.get("mime_type"),
+                "kind": item["kind"],
+                "caption": item.get("caption"),
+                "source": item.get("source"),
+                "group_id": item.get("group_id"),
+            }
+            if "trashed_at" in item or "expires_at" in item:
+                hydrated_item["trashed_at"] = item.get("trashed_at")
+                hydrated_item["expires_at"] = item.get("expires_at")
+            hydrated_items.append(hydrated_item)
 
         if not hydrated_items:
             continue
 
-        hydrated_groups.append(
-            {
-                "items": hydrated_items,
-                "count": len(hydrated_items),
-                "is_group": len(hydrated_items) > 1,
-                "caption": group.get("caption"),
-                "source": group.get("source"),
-                "submitter": group.get("submitter"),
-                "group_id": group.get("group_id"),
-            }
-        )
+        hydrated_group: dict[str, object] = {
+            "items": hydrated_items,
+            "count": len(hydrated_items),
+            "is_group": len(hydrated_items) > 1,
+            "caption": group.get("caption"),
+            "source": group.get("source"),
+            "submitter": group.get("submitter"),
+            "group_id": group.get("group_id"),
+        }
+        if "trashed_at" in group or "expires_at" in group:
+            hydrated_group["trashed_at"] = group.get("trashed_at")
+            hydrated_group["expires_at"] = group.get("expires_at")
+        hydrated_groups.append(hydrated_group)
     return hydrated_groups
 
 
@@ -925,101 +1229,31 @@ async def _list_trash_media(*, offset: int = 0, limit: int | None = None) -> lis
     return objects
 
 
-async def _gather_posts(
-    only_suggestions: bool,
+def _group_summary_items(
+    meta_items: Sequence[tuple[str, dict[str, object] | None]],
     *,
-    offset: int = 0,
-    limit: int | None = None,
+    include_trash_dates: bool = False,
 ) -> list[dict[str, object]]:
-    """Collect processed posts for the dashboard API."""
+    """Group ``(path, meta)`` pairs by ``group_id`` before pagination/hydration."""
 
-    objects = await _list_media("processed", offset=offset, limit=limit)
     posts: list[dict[str, object]] = []
     grouped: dict[str, dict[str, object]] = {}
-    for obj in objects:
-        file_name = os.path.basename(obj)
-        meta = await storage.get_submission_metadata(file_name)
-        is_suggestion = bool(meta and meta.get("user_id"))
-        if only_suggestions and not is_suggestion:
-            continue
-        if not only_suggestions and is_suggestion:
-            continue
-        url = await storage.get_presigned_url(obj)
-        if not url:
-            continue
+    for path, meta in meta_items:
+        item = _build_post_summary_item(path, meta)
+        trashed_at: str | None = None
+        expires_at: str | None = None
+        if include_trash_dates:
+            trashed_at = _parse_iso_timestamp(meta.get("trashed_at") if meta else None)
+            expires_at = _parse_iso_timestamp(
+                meta.get("trash_expires_at") if meta else None
+            )
+            item["trashed_at"] = trashed_at
+            item["expires_at"] = expires_at
 
-        item = _media_item(obj, url, meta)
-        group_id = meta.get("group_id") if meta else None
-        if group_id:
-            bucket = grouped.setdefault(group_id, {"items": [], "meta": meta})
-            bucket["items"].append(item)
-        else:
-            posts.append(_group_payload([item], meta))
-
-    for bucket in grouped.values():
-        posts.append(_group_payload(bucket["items"], bucket.get("meta")))  # type: ignore[arg-type]
-    return posts
-
-
-async def _gather_batch(
-    *, offset: int = 0, limit: int | None = None
-) -> list[dict[str, object]]:
-    """Collect batch items for display or processing."""
-
-    objects = await _list_media("batch", offset=offset, limit=limit)
-    posts: list[dict[str, object]] = []
-    grouped: dict[str, dict[str, object]] = {}
-    for obj in objects:
-        file_name = os.path.basename(obj)
-        meta = await storage.get_submission_metadata(file_name)
-        url = await storage.get_presigned_url(obj)
-        if not url:
-            continue
-
-        item = _media_item(obj, url, meta)
-        group_id = meta.get("group_id") if meta else None
-        if group_id:
-            bucket = grouped.setdefault(group_id, {"items": [], "meta": meta})
-            bucket["items"].append(item)
-        else:
-            posts.append(_group_payload([item], meta))
-
-    for bucket in grouped.values():
-        posts.append(_group_payload(bucket["items"], bucket.get("meta")))  # type: ignore[arg-type]
-    return posts
-
-
-async def _gather_trash(
-    *, offset: int = 0, limit: int | None = None
-) -> list[dict[str, object]]:
-    """Collect trashed posts for display."""
-
-    await purge_expired_trash()
-    objects = await _list_trash_media(offset=offset, limit=limit)
-    posts: list[dict[str, object]] = []
-    grouped: dict[str, dict[str, object]] = {}
-    for obj in objects:
-        file_name = os.path.basename(obj)
-        meta = await storage.get_submission_metadata(file_name)
-        url = await storage.get_presigned_url(obj)
-        if not url:
-            continue
-
-        trashed_at = _parse_iso_timestamp(meta.get("trashed_at") if meta else None)
-        expires_at = _parse_iso_timestamp(
-            meta.get("trash_expires_at") if meta else None
-        )
-        item = _media_item(
-            obj,
-            url,
-            meta,
-            trashed_at=trashed_at,
-            expires_at=expires_at,
-        )
         group_id = meta.get("group_id") if meta else None
         if group_id:
             bucket = grouped.setdefault(
-                group_id,
+                str(group_id),
                 {
                     "items": [],
                     "meta": meta,
@@ -1028,127 +1262,214 @@ async def _gather_trash(
                 },
             )
             bucket["items"].append(item)
+            if include_trash_dates:
+                if bucket.get("trashed_at") is None and trashed_at is not None:
+                    bucket["trashed_at"] = trashed_at
+                if bucket.get("expires_at") is None and expires_at is not None:
+                    bucket["expires_at"] = expires_at
         else:
-            posts.append(
-                _group_payload(
-                    [item],
-                    meta,
-                    trashed_at=trashed_at,
-                    expires_at=expires_at,
-                )
+            payload = _group_payload(
+                [item],
+                meta,
+                trashed_at=trashed_at,
+                expires_at=expires_at,
             )
+            if not include_trash_dates:
+                payload.pop("trashed_at", None)
+                payload.pop("expires_at", None)
+            posts.append(payload)
 
     for bucket in grouped.values():
-        posts.append(
-            _group_payload(
-                bucket["items"],  # type: ignore[arg-type]
-                bucket.get("meta"),  # type: ignore[arg-type]
-                trashed_at=bucket.get("trashed_at"),  # type: ignore[arg-type]
-                expires_at=bucket.get("expires_at"),  # type: ignore[arg-type]
-            )
+        payload = _group_payload(
+            bucket["items"],  # type: ignore[arg-type]
+            bucket.get("meta"),  # type: ignore[arg-type]
+            trashed_at=bucket.get("trashed_at"),  # type: ignore[arg-type]
+            expires_at=bucket.get("expires_at"),  # type: ignore[arg-type]
         )
+        if not include_trash_dates:
+            payload.pop("trashed_at", None)
+            payload.pop("expires_at", None)
+        posts.append(payload)
     return posts
 
 
-async def _get_batch_count() -> int:
-    """Return the total number of files currently in the batch."""
+async def _collect_batch_summary_groups() -> list[dict[str, object]]:
+    """Collect all batch groups without generating presigned URLs."""
 
-    photos, videos = await asyncio.gather(
-        storage.list_files(BUCKET_MAIN, prefix=BATCH_ITEM_PREFIXES[0]),
-        storage.list_files(BUCKET_MAIN, prefix=BATCH_ITEM_PREFIXES[1]),
-    )
-    return len(photos) + len(videos)
+    objects = await _list_media("batch")
+    meta_items = await _get_metas_for_paths(objects)
+    return _group_summary_items(meta_items, include_trash_dates=False)
+
+
+async def _collect_trash_summary_groups(
+    *, purge: bool = True
+) -> list[dict[str, object]]:
+    """Collect all trashed groups without generating presigned URLs."""
+
+    if purge:
+        await purge_expired_trash()
+    objects = await _list_trash_media()
+    meta_items = await _get_metas_for_paths(objects)
+    return _group_summary_items(meta_items, include_trash_dates=True)
+
+
+async def _gather_batch(
+    *, offset: int = 0, limit: int | None = None
+) -> list[dict[str, object]]:
+    """Collect grouped batch items for display or processing."""
+
+    groups = await _collect_batch_summary_groups()
+    selected = groups[offset : offset + limit] if limit is not None else groups[offset:]
+    return await _hydrate_post_groups(selected)
+
+
+async def _gather_trash(
+    *, offset: int = 0, limit: int | None = None, purge: bool = True
+) -> list[dict[str, object]]:
+    """Collect grouped trashed posts for display."""
+
+    groups = await _collect_trash_summary_groups(purge=purge)
+    selected = groups[offset : offset + limit] if limit is not None else groups[offset:]
+    return await _hydrate_post_groups(selected)
+
+
+async def _get_batch_count() -> int:
+    """Return the total number of groups currently in the batch."""
+
+    return len(await _collect_batch_summary_groups())
 
 
 async def _get_suggestions_count() -> int:
-    """Count queued suggestions awaiting review."""
+    """Count queued suggestion groups awaiting review."""
 
-    photo_files, video_files = await asyncio.gather(
-        storage.list_files(BUCKET_MAIN, prefix=f"{PHOTOS_PATH}/processed_"),
-        storage.list_files(BUCKET_MAIN, prefix=f"{VIDEOS_PATH}/processed_"),
-    )
-    objects: list[str] = photo_files + video_files
-    meta_items = await _get_metas_for_paths(objects)
-    return sum(1 for _, meta in meta_items if meta and meta.get("user_id"))
+    return len(await _collect_post_summary_groups(True))
 
 
 async def _get_posts_count() -> int:
-    """Count processed posts ready for publishing."""
+    """Count processed post groups ready for publishing."""
 
-    photo_files, video_files = await asyncio.gather(
-        storage.list_files(BUCKET_MAIN, prefix=f"{PHOTOS_PATH}/processed_"),
-        storage.list_files(BUCKET_MAIN, prefix=f"{VIDEOS_PATH}/processed_"),
-    )
-    objects: list[str] = photo_files + video_files
-    meta_items = await _get_metas_for_paths(objects)
+    return len(await _collect_post_summary_groups(False))
 
-    count = 0
-    groups: set[str] = set()
-    for _, meta in meta_items:
-        if meta and meta.get("user_id"):
+
+async def _get_trash_count(*, purge: bool = True) -> int:
+    """Return the number of groups currently in the trash."""
+
+    return len(await _collect_trash_summary_groups(purge=purge))
+
+
+def _normalize_event_entry(entry: Mapping[str, object]) -> dict[str, object]:
+    """Normalize one raw Valkey event history entry into API format."""
+
+    items: list[dict[str, object]] = []
+    raw_items = entry.get("items")
+    for item in raw_items if isinstance(raw_items, list) else []:
+        if not isinstance(item, dict):
             continue
-        group_id = meta.get("group_id") if meta else None
-        if group_id:
-            groups.add(str(group_id))
-        else:
-            count += 1
-    return count + len(groups)
+        path = item.get("path")
+        if not isinstance(path, str):
+            continue
+        items.append(
+            {
+                "path": path,
+                "name": os.path.basename(path),
+                "media_type": item.get("media_type"),
+                "submitter": item.get("submitter"),
+            }
+        )
+    raw_extra = entry.get("extra")
+    return {
+        "timestamp": _parse_iso_timestamp(entry.get("timestamp")),
+        "action": entry.get("action"),
+        "origin": entry.get("origin"),
+        "actor": entry.get("actor_username") or entry.get("actor_id"),
+        "items": items,
+        "extra": raw_extra if isinstance(raw_extra, dict) else {},
+    }
 
 
-async def _get_trash_count() -> int:
-    """Return the number of items currently in the trash."""
+def _event_matches_query(event: Mapping[str, object], normalized_query: str) -> bool:
+    """Return whether normalized ``event`` matches ``normalized_query``."""
 
-    await purge_expired_trash()
-    photo_files, video_files = await asyncio.gather(
-        storage.list_files(BUCKET_MAIN, prefix=f"{TRASH_PATH}/{PHOTOS_PATH}/"),
-        storage.list_files(BUCKET_MAIN, prefix=f"{TRASH_PATH}/{VIDEOS_PATH}/"),
-    )
-    return len(photo_files) + len(video_files)
+    parts: list[str] = []
+    for field in ("action", "origin", "actor", "timestamp"):
+        val = event.get(field)
+        if val is not None and val != "":
+            parts.append(str(val))
+    raw_items = event.get("items")
+    if isinstance(raw_items, list):
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            for key in ("name", "path", "media_type"):
+                val = item.get(key)
+                if isinstance(val, str) and val:
+                    parts.append(val)
+            submitter = item.get("submitter")
+            if isinstance(submitter, dict):
+                for key in ("source", "user_id"):
+                    val = submitter.get(key)
+                    if val is not None and val != "":
+                        parts.append(str(val))
+    extra = event.get("extra")
+    if isinstance(extra, dict) and extra:
+        parts.append(json.dumps(extra, ensure_ascii=False, default=str))
+
+    return normalized_query in " ".join(parts).casefold()
 
 
 async def _get_events_payload(
-    *, page: int = 1, per_page: int = EVENT_HISTORY_PAGE_SIZE
+    *,
+    page: int = 1,
+    per_page: int = EVENT_HISTORY_PAGE_SIZE,
+    q: str | None = None,
+    origin: str | None = None,
 ) -> dict[str, object]:
-    """Return normalized administrative event history."""
+    """Return normalized, optionally filtered administrative event history."""
 
     clamped_per_page = max(1, min(per_page, EVENT_HISTORY_LIMIT))
-    count = await get_event_history_count()
+    total_stored = await get_event_history_count()
+    fetch_limit = min(total_stored, EVENT_HISTORY_LIMIT) if total_stored > 0 else 0
+    raw_history = (
+        await get_event_history(offset=0, limit=fetch_limit) if fetch_limit > 0 else []
+    )
+    all_events = [_normalize_event_entry(entry) for entry in raw_history]
+    origins = sorted(
+        {
+            event_origin
+            for event in all_events
+            for event_origin in [event.get("origin")]
+            if isinstance(event_origin, str) and event_origin
+        }
+    )
+
+    normalized_origin = origin.strip() if isinstance(origin, str) else ""
+    if normalized_origin == "all":
+        normalized_origin = ""
+    normalized_query = q.strip().casefold() if isinstance(q, str) else ""
+
+    filtered_events = all_events
+    if normalized_origin:
+        filtered_events = [
+            event
+            for event in filtered_events
+            if event.get("origin") == normalized_origin
+        ]
+    if normalized_query:
+        filtered_events = [
+            event
+            for event in filtered_events
+            if _event_matches_query(event, normalized_query)
+        ]
+
+    count = len(filtered_events)
     page, total_pages, offset = _paginate(count, page, clamped_per_page)
-    history = await get_event_history(offset=offset, limit=clamped_per_page)
-    events: list[dict[str, object]] = []
-    for entry in history:
-        items: list[dict[str, object]] = []
-        raw_items = entry.get("items")
-        for item in raw_items if isinstance(raw_items, list) else []:
-            if not isinstance(item, dict):
-                continue
-            path = item.get("path")
-            if not isinstance(path, str):
-                continue
-            items.append(
-                {
-                    "path": path,
-                    "name": os.path.basename(path),
-                    "media_type": item.get("media_type"),
-                    "submitter": item.get("submitter"),
-                }
-            )
-        events.append(
-            {
-                "timestamp": _parse_iso_timestamp(entry.get("timestamp")),
-                "action": entry.get("action"),
-                "origin": entry.get("origin"),
-                "actor": entry.get("actor_username") or entry.get("actor_id"),
-                "items": items,
-                "extra": entry.get("extra", {}),
-            }
-        )
     return {
-        "items": events,
+        "items": filtered_events[offset : offset + clamped_per_page],
         "page": page,
         "per_page": clamped_per_page,
         "total_pages": total_pages,
         "total_items": count,
+        "origins": origins,
     }
 
 
@@ -1286,22 +1607,27 @@ async def _get_dashboard_payload() -> dict[str, object]:
     """Return dashboard summary counts and recent activity."""
 
     (
-        suggestions_count,
-        batch_count,
-        posts_count,
-        trash_count,
+        all_post_groups,
+        batch_groups,
+        trash_groups,
         scheduled_count,
         daily,
         events_payload,
     ) = await asyncio.gather(
-        _get_suggestions_count(),
-        _get_batch_count(),
-        _get_posts_count(),
-        _get_trash_count(),
+        _collect_all_post_summary_groups(),
+        _collect_batch_summary_groups(),
+        _collect_trash_summary_groups(purge=True),
         run_in_threadpool(get_scheduled_posts_count),
         stats.get_daily_stats(reset_if_new_day=False),
         _get_events_payload(page=1, per_page=5),
     )
+    suggestions_count = sum(
+        1
+        for group in all_post_groups
+        if isinstance(group.get("submitter"), dict)
+        and group["submitter"].get("is_suggestion")
+    )
+    posts_count = len(all_post_groups) - suggestions_count
     next_scheduled: str | None = None
     next_items = await run_in_threadpool(get_scheduled_posts, offset=0, limit=1)
     if next_items:
@@ -1310,9 +1636,9 @@ async def _get_dashboard_payload() -> dict[str, object]:
         ).isoformat()
     return {
         "suggestions_count": suggestions_count,
-        "batch_count": batch_count,
+        "batch_count": len(batch_groups),
         "posts_count": posts_count,
-        "trash_count": trash_count,
+        "trash_count": len(trash_groups),
         "scheduled_count": scheduled_count,
         "next_scheduled_at": next_scheduled,
         "daily": daily,
@@ -1330,33 +1656,42 @@ async def _perform_action(
 ) -> dict[str, object]:
     """Execute one moderation action and return a JSON-friendly result."""
 
+    validated_origin = _validate_origin(origin)
+    if action not in {"push", "schedule", "ok", "notok", "remove_batch"}:
+        raise HTTPException(status_code=400, detail="Unsupported action")
+
     all_paths = _normalize_paths(path, paths)
     if not all_paths:
         raise HTTPException(status_code=400, detail="No paths provided")
 
     metas = await _get_metas_for_paths(all_paths)
-    if action == "push":
-        if len(all_paths) > 1:
-            await _push_post_group(all_paths)
-        else:
-            await _push_post(all_paths[0])
-    elif action == "schedule":
-        for item_path in all_paths:
-            await _schedule_post(item_path)
-    elif action == "ok":
-        for item_path in all_paths:
-            await _ok_post(item_path)
-    elif action == "notok":
-        for item_path in all_paths:
-            await _notok_post(item_path)
-    elif action == "remove_batch":
-        for item_path in all_paths:
-            await _remove_batch(item_path)
-    else:
-        raise HTTPException(status_code=400, detail="Unsupported action")
+    try:
+        if action == "push":
+            if len(all_paths) > 1:
+                sent_paths = await _push_post_group(all_paths)
+                if sent_paths == []:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="No valid media files found to publish",
+                    )
+            else:
+                await _push_post(all_paths[0])
+        elif action == "schedule":
+            for item_path in all_paths:
+                await _schedule_post(item_path)
+        elif action == "ok":
+            for item_path in all_paths:
+                await _ok_post(item_path)
+        elif action == "notok":
+            for item_path in all_paths:
+                await _notok_post(item_path)
+        elif action == "remove_batch":
+            for item_path in all_paths:
+                await _remove_batch(item_path)
+    finally:
+        await _invalidate_posts_summary_cache()
 
-    await _invalidate_posts_summary_cache()
-    await _record_event(action, origin=origin, request=request, items=metas)
+    await _record_event(action, origin=validated_origin, request=request, items=metas)
     return {"status": "ok"}
 
 
@@ -1367,35 +1702,66 @@ async def _send_batch_now(request: Request) -> dict[str, object]:
     if not posts:
         return {"status": "ok", "processed_groups": 0}
 
-    all_paths: list[str] = []
-    for post in posts:
-        all_paths.extend(
-            [
-                item["path"]
-                for item in post["items"]
-                if isinstance(item, dict) and isinstance(item.get("path"), str)
-            ]
-        )
+    all_paths = _normalize_paths(
+        None,
+        [
+            item["path"]
+            for post in posts
+            for item in post["items"]
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        ],
+    )
+    if not all_paths:
+        return {"status": "ok", "processed_groups": 0}
 
     event_items = await _get_metas_for_paths(all_paths)
+    meta_by_path = dict(event_items)
+    sent_paths: list[str] = []
     processed_groups = 0
-    for start in range(0, len(all_paths), 10):
-        paths = all_paths[start : start + 10]
-        try:
-            await _push_post_group(paths)
-            await decrement_batch_count(len(paths))
-            await stats.record_batch_sent(1)
-            processed_groups += 1
-        except Exception:
-            logger.exception("Failed to send batch group")
-    await _invalidate_posts_summary_cache()
-    if event_items:
+    failed_groups = 0
+
+    try:
+        for start in range(0, len(all_paths), 10):
+            paths = all_paths[start : start + 10]
+            try:
+                result = await _push_post_group(paths)
+                chunk_sent = list(result) if isinstance(result, list) else list(paths)
+                if not chunk_sent:
+                    failed_groups += 1
+                    continue
+                await stats.record_batch_sent(1)
+                processed_groups += 1
+                sent_paths.extend(chunk_sent)
+            except Exception:
+                logger.exception("Failed to send batch group")
+                failed_groups += 1
+    finally:
+        await _invalidate_posts_summary_cache()
+
+    sent_event_items = [
+        (item_path, meta_by_path.get(item_path))
+        for item_path in sent_paths
+        if item_path in meta_by_path
+    ]
+    if sent_event_items:
         await _record_event(
             "batch_send",
             origin="batch",
             request=request,
-            items=event_items,
+            items=sent_event_items,
         )
+
+    if processed_groups == 0 and failed_groups > 0:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to send batch items",
+        )
+    if failed_groups > 0:
+        return {
+            "status": "partial",
+            "processed_groups": processed_groups,
+            "failed_groups": failed_groups,
+        }
     return {"status": "ok", "processed_groups": processed_groups}
 
 
@@ -1409,6 +1775,7 @@ async def _manual_schedule_batch(
 ) -> dict[str, object]:
     """Schedule batch items starting at a manually provided time."""
 
+    validated_origin = _validate_origin(origin)
     all_paths = _normalize_paths(path, paths)
     if not all_paths:
         return {"status": "ok", "scheduled": 0}
@@ -1420,15 +1787,17 @@ async def _manual_schedule_batch(
 
     next_ts = base_ts
     metas = await _get_metas_for_paths(all_paths)
-    for item_path, _meta in metas:
-        await _schedule_post_at(item_path, next_ts)
-        next_ts += MANUAL_SCHEDULE_INTERVAL_SECONDS
+    try:
+        for item_path, _meta in metas:
+            await _schedule_post_at(item_path, next_ts)
+            next_ts += MANUAL_SCHEDULE_INTERVAL_SECONDS
+    finally:
+        await _invalidate_posts_summary_cache()
 
-    await _invalidate_posts_summary_cache()
     if metas:
         await _record_event(
             "manual_schedule",
-            origin=origin,
+            origin=validated_origin,
             request=request,
             items=metas,
             extra={"scheduled_at": scheduled_at},
@@ -1440,12 +1809,19 @@ async def _manual_schedule_batch(
 async def _schedule_queue_item(path: str, scheduled_at: str) -> dict[str, object]:
     """Update the scheduled time for a queued post."""
 
+    validated_path = _validate_media_path(
+        path,
+        allowed_prefixes=(f"{SCHEDULED_PATH}/",),
+        detail="Invalid scheduled path",
+    )
     try:
         ts = parse_to_utc_timestamp(scheduled_at)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="invalid_datetime") from exc
-    existing_ts = await run_in_threadpool(get_scheduled_time, path)
-    await run_in_threadpool(add_scheduled_post, ts, path)
+    if not await storage.file_exists(validated_path, BUCKET_MAIN):
+        raise HTTPException(status_code=404, detail="Scheduled item not found")
+    existing_ts = await run_in_threadpool(get_scheduled_time, validated_path)
+    await run_in_threadpool(add_scheduled_post, ts, validated_path)
     await stats.record_scheduled(ts, is_reschedule=existing_ts is not None)
     return {"status": "ok"}
 
@@ -1462,17 +1838,29 @@ def _processed_path_for_scheduled_item(path: str) -> str:
 async def _unschedule_queue_item(path: str) -> dict[str, object]:
     """Move a scheduled post back to processed media and remove its schedule."""
 
-    await _invalidate_posts_summary_cache()
-    destination_path = _processed_path_for_scheduled_item(path)
-    if await storage.file_exists(path, BUCKET_MAIN):
-        source = CopySource(BUCKET_MAIN, path)
-        await storage.client.copy_object(BUCKET_MAIN, destination_path, source)
-        await storage.delete_file(path, BUCKET_MAIN)
-        if _is_batch_item(destination_path):
-            await increment_batch_count()
+    validated_path = _validate_media_path(
+        path,
+        allowed_prefixes=(f"{SCHEDULED_PATH}/",),
+        detail="Invalid scheduled path",
+    )
+    destination_path = _processed_path_for_scheduled_item(validated_path)
+    try:
+        if await storage.file_exists(validated_path, BUCKET_MAIN):
+            moved = await storage.move_file(
+                validated_path, destination_path, BUCKET_MAIN
+            )
+            if not moved:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to move scheduled item back to media queue",
+                )
+            if _is_batch_item(destination_path):
+                await increment_batch_count()
 
-    await run_in_threadpool(remove_scheduled_post, path)
-    await stats.record_unscheduled()
+        await run_in_threadpool(remove_scheduled_post, validated_path)
+        await stats.record_unscheduled()
+    finally:
+        await _invalidate_posts_summary_cache()
     return {"status": "ok", "path": destination_path}
 
 
@@ -1482,9 +1870,24 @@ async def _restore_trash_items(
     """Restore one or more trashed posts."""
 
     all_paths = _normalize_paths(path, paths)
-    for item in all_paths:
-        await restore_from_trash(item)
-    return {"status": "ok", "restored": len(all_paths)}
+    if not all_paths:
+        raise HTTPException(status_code=400, detail="No paths provided")
+    restored = 0
+    try:
+        for item in all_paths:
+            try:
+                restored_path = await restore_from_trash(item)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except RuntimeError as exc:
+                status_code = 404 if "not found" in str(exc).lower() else 502
+                raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+            if _is_batch_item(restored_path):
+                await increment_batch_count()
+            restored += 1
+    finally:
+        await _invalidate_posts_summary_cache()
+    return {"status": "ok", "restored": restored}
 
 
 async def _delete_trash_items(
@@ -1493,8 +1896,16 @@ async def _delete_trash_items(
     """Permanently delete one or more trashed posts."""
 
     all_paths = _normalize_paths(path, paths)
+    if not all_paths:
+        raise HTTPException(status_code=400, detail="No paths provided")
     for item in all_paths:
-        await delete_from_trash(item)
+        try:
+            await delete_from_trash(item)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            status_code = 404 if "not found" in str(exc).lower() else 502
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     return {"status": "ok", "deleted": len(all_paths)}
 
 
@@ -1502,7 +1913,7 @@ async def _reset_events_history(request: Request) -> dict[str, object]:
     """Clear the stored administrative event history."""
 
     await clear_event_history()
-    logger.info("Event history reset by user %s", request.session.get("user_id"))
+    logger.info("Event history reset by user {}", request.session.get("user_id"))
     return {"status": "ok"}
 
 
@@ -1534,42 +1945,89 @@ async def _reset_leaderboard_data(request: Request) -> dict[str, object]:
     return {"status": "ok", "message": message}
 
 
+async def _try_edit_review_caption(
+    file_name: str,
+    caption: str,
+    *,
+    review: tuple[int, int] | None = None,
+) -> None:
+    """Best-effort update of the Telegram review message caption."""
+
+    target_review = (
+        review if review is not None else await storage.get_review_message(file_name)
+    )
+    if not target_review:
+        return
+    chat_id, message_id = target_review
+    try:
+        await bot.edit_message_caption(
+            chat_id=chat_id,
+            message_id=message_id,
+            caption=caption,
+            reply_markup=None,
+        )
+    except TelegramError as exc:
+        logger.warning(
+            "Failed to edit review message caption for {} ({}/{}): {}",
+            file_name,
+            chat_id,
+            message_id,
+            exc,
+        )
+
+
+def _safe_file_size(temp_path: str | None) -> int:
+    """Return file size in bytes, or ``0`` if ``temp_path`` is missing/unreadable."""
+
+    if not temp_path:
+        return 0
+    try:
+        return os.path.getsize(temp_path)
+    except OSError:
+        return 0
+
+
 async def _push_post(path: str) -> None:
     """Publish a single media item and clean up storage."""
 
-    file_name = os.path.basename(path)
-    media_type = "photo" if _media_kind(path) == "image" else "video"
-    scheduled_ts = await run_in_threadpool(get_scheduled_time, path)
+    validated_path = _validate_media_path(
+        path,
+        allowed_prefixes=(
+            f"{PHOTOS_PATH}/",
+            f"{VIDEOS_PATH}/",
+            f"{SCHEDULED_PATH}/",
+        ),
+    )
+    file_name = os.path.basename(validated_path)
+    media_type = "photo" if _media_kind(validated_path) == "image" else "video"
+    scheduled_ts = await run_in_threadpool(get_scheduled_time, validated_path)
     caption = ""
     meta = await storage.get_submission_metadata(file_name)
     if meta and meta.get("user_id"):
-        caption = SUGGESTION_CAPTION
+        caption = CONFIG.branding.suggestion_caption or SUGGESTION_CAPTION
 
-    temp_path, _ = await download_from_minio(path, BUCKET_MAIN)
-    try:
-        size = os.path.getsize(temp_path)
-    except OSError:
-        size = 0
+    temp_path, _ = await download_from_minio(validated_path, BUCKET_MAIN)
+    size = _safe_file_size(temp_path)
 
     if size == 0:
-        logger.warning("Downloaded file appears empty, retrying: %s", path)
+        logger.warning("Downloaded file appears empty, retrying: {}", validated_path)
         cleanup_temp_file(temp_path)
-        temp_path, _ = await download_from_minio(path, BUCKET_MAIN)
-        try:
-            size = os.path.getsize(temp_path)
-        except OSError:
-            size = 0
-        if size == 0:
-            logger.error("Skipping empty file after retry: %s", path)
+        temp_path, _ = await download_from_minio(validated_path, BUCKET_MAIN)
+        size = _safe_file_size(temp_path)
+        if temp_path is None or size == 0:
+            logger.error("Skipping empty file after retry: {}", validated_path)
             cleanup_temp_file(temp_path)
-            return
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Downloaded media file is empty or unavailable",
+            )
 
     item = {
         "file_name": file_name,
         "media_type": media_type,
         "temp_path": temp_path,
         "meta": meta,
-        "path": path,
+        "path": validated_path,
     }
     try:
         await send_media_to_telegram(
@@ -1588,12 +2046,29 @@ async def _push_post(path: str) -> None:
         cleanup_temp_file(temp_path)
 
 
-async def _push_post_group(paths: list[str]) -> None:
-    """Publish a group of media items in a single post."""
+async def _push_post_group(paths: list[str]) -> list[str]:
+    """Publish a group of media items in a single post and return sent paths."""
 
-    items, caption = await prepare_group_items(paths)
+    validated_paths = [
+        _validate_media_path(
+            item_path,
+            allowed_prefixes=(
+                f"{PHOTOS_PATH}/",
+                f"{VIDEOS_PATH}/",
+                f"{SCHEDULED_PATH}/",
+            ),
+        )
+        for item_path in paths
+    ]
+    items, caption = await prepare_group_items(validated_paths)
+    if not items:
+        logger.warning(
+            "No non-empty media items prepared for group push: {}", validated_paths
+        )
+        return []
+
     scheduled_values = await asyncio.gather(
-        *[run_in_threadpool(get_scheduled_time, path) for path in paths]
+        *[run_in_threadpool(get_scheduled_time, path) for path in validated_paths]
     )
     scheduled_ts = min(
         (value for value in scheduled_values if value is not None),
@@ -1607,6 +2082,7 @@ async def _push_post_group(paths: list[str]) -> None:
         )
         for item in items:
             await _finalize_post(item, len(TARGET_CHANNELS))
+        return [str(item["path"]) for item in items]
     finally:
         for item in items:
             file_obj = item["file_obj"]
@@ -1618,62 +2094,70 @@ async def _push_post_group(paths: list[str]) -> None:
 async def _finalize_post(item: dict[str, object], dest_count: int) -> None:
     """Remove temporary files and update statistics after publishing."""
 
-    file_name = item["file_name"]
-    media_type = item["media_type"]
-    temp_path = item["temp_path"]
+    file_name = str(item["file_name"])
+    media_type = str(item["media_type"])
+    temp_path = item.get("temp_path")
     meta = item.get("meta")
-    path = item["path"]
+    path = str(item["path"])
 
+    review = await storage.get_review_message(file_name)
     await storage.delete_file(path, BUCKET_MAIN)
+    if _is_batch_item(path):
+        await decrement_batch_count(1)
+    if path.startswith(f"{SCHEDULED_PATH}/"):
+        await run_in_threadpool(remove_scheduled_post, path)
+
     if meta and isinstance(meta, dict) and meta.get("hash"):
-        add_approved_hash(meta.get("hash"))
-    else:
-        media_hash = (
-            calculate_image_hash(temp_path)
-            if media_type == "photo"
-            else calculate_video_hash(temp_path)
+        await run_in_threadpool(add_approved_hash, str(meta["hash"]))
+    elif isinstance(temp_path, str) and temp_path:
+        hash_fn = (
+            calculate_image_hash if media_type == "photo" else calculate_video_hash
         )
+        media_hash = await run_in_threadpool(hash_fn, temp_path)
         if media_hash:
-            add_approved_hash(media_hash)
+            await run_in_threadpool(add_approved_hash, media_hash)
+
     await stats.record_approved(
         media_type,
         filename=file_name,
         source=meta.get("source") if isinstance(meta, dict) else None,
     )
 
-    review = await storage.get_review_message(file_name)
-    if review:
-        chat_id, message_id = review
-        await bot.edit_message_caption(
-            chat_id=chat_id,
-            message_id=message_id,
-            caption=f"Post approved with media {file_name}!",
-            reply_markup=None,
-        )
+    await _try_edit_review_caption(
+        file_name,
+        f"Post approved with media {file_name}!",
+        review=review,
+    )
 
 
 async def _schedule_post_at(path: str, scheduled_ts: int) -> None:
     """Move a processed post into the scheduled queue at ``scheduled_ts``."""
 
-    file_name = os.path.basename(path)
-    source = CopySource(BUCKET_MAIN, path)
+    validated_path = _validate_media_path(
+        path,
+        allowed_prefixes=(f"{PHOTOS_PATH}/", f"{VIDEOS_PATH}/"),
+        detail="Invalid media path for scheduling",
+    )
+    if not await storage.file_exists(validated_path, BUCKET_MAIN):
+        raise HTTPException(status_code=404, detail="Media file not found")
+
+    file_name = os.path.basename(validated_path)
     new_object_name = f"{SCHEDULED_PATH}/{file_name}"
-    await storage.client.copy_object(BUCKET_MAIN, new_object_name, source)
-    await storage.delete_file(path, BUCKET_MAIN)
+    moved = await storage.move_file(validated_path, new_object_name, BUCKET_MAIN)
+    if not moved:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to move media to schedule",
+        )
     await run_in_threadpool(add_scheduled_post, scheduled_ts, new_object_name)
     await stats.record_scheduled(scheduled_ts)
-    if _is_batch_item(path):
+    if _is_batch_item(validated_path):
         await decrement_batch_count(1)
-    review = await storage.get_review_message(file_name)
-    if review:
-        chat_id, message_id = review
-        scheduled_dt = datetime.datetime.fromtimestamp(scheduled_ts, tz=UTC)
-        await bot.edit_message_caption(
-            chat_id=chat_id,
-            message_id=message_id,
-            caption=f"Post scheduled for {scheduled_dt.isoformat()}!",
-            reply_markup=None,
-        )
+    scheduled_dt = datetime.datetime.fromtimestamp(scheduled_ts, tz=UTC)
+    await _try_edit_review_caption(
+        file_name,
+        f"Post scheduled for {scheduled_dt.isoformat()}!",
+    )
 
 
 async def _schedule_post(path: str) -> None:
@@ -1687,69 +2171,138 @@ async def _schedule_post(path: str) -> None:
 
 
 async def _ok_post(path: str) -> None:
-    """Move a processed post into the batch queue."""
+    """Move a processed post into the batch queue preserving full metadata."""
 
-    file_name = os.path.basename(path)
+    validated_path = _validate_media_path(
+        path,
+        allowed_prefixes=(f"{PHOTOS_PATH}/", f"{VIDEOS_PATH}/"),
+        detail="Invalid media path for batch",
+    )
+    if _is_batch_item(validated_path):
+        raise HTTPException(status_code=400, detail="Item is already in batch")
+
+    file_name = os.path.basename(validated_path)
     meta = await storage.get_submission_metadata(file_name)
-    media_type = "photo" if _media_kind(path) == "image" else "video"
-    temp_path, _ = await download_from_minio(path, BUCKET_MAIN)
+    review = await storage.get_review_message(file_name)
+    media_type = "photo" if _media_kind(validated_path) == "image" else "video"
+    temp_path, _ = await download_from_minio(validated_path, BUCKET_MAIN)
+    if not temp_path:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to download media for batch",
+        )
     try:
         batch_name = f"batch_{file_name}"
         prefix = PHOTOS_PATH if media_type == "photo" else VIDEOS_PATH
-        await storage.upload_file(
+        dest_path = f"{prefix}/{batch_name}"
+        uploaded = await storage.upload_file(
             temp_path,
             BUCKET_MAIN,
-            f"{prefix}/{batch_name}",
-            user_id=meta.get("user_id") if meta else None,
-            chat_id=meta.get("chat_id") if meta else None,
-            message_id=meta.get("message_id") if meta else None,
-            group_id=meta.get("group_id") if meta else None,
-            source=meta.get("source") if meta else None,
+            dest_path,
+            user_id=meta.get("user_id") if meta else None,  # type: ignore[arg-type]
+            chat_id=meta.get("chat_id") if meta else None,  # type: ignore[arg-type]
+            message_id=meta.get("message_id") if meta else None,  # type: ignore[arg-type]
+            media_hash=meta.get("hash") if meta else None,  # type: ignore[arg-type]
+            group_id=meta.get("group_id") if meta else None,  # type: ignore[arg-type]
+            source=meta.get("source") if meta else None,  # type: ignore[arg-type]
         )
-        await storage.delete_file(path, BUCKET_MAIN)
+        if not uploaded:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to upload media to batch",
+            )
+
+        if meta:
+            await storage.store_submission_metadata(
+                dest_path,
+                user_id=meta.get("user_id"),  # type: ignore[arg-type]
+                chat_id=meta.get("chat_id"),  # type: ignore[arg-type]
+                media_type=str(meta.get("media_type") or media_type),
+                message_id=meta.get("message_id"),  # type: ignore[arg-type]
+                media_hash=meta.get("hash"),  # type: ignore[arg-type]
+                group_id=meta.get("group_id"),  # type: ignore[arg-type]
+                caption=meta.get("caption"),  # type: ignore[arg-type]
+                source=meta.get("source"),  # type: ignore[arg-type]
+                ocr_text=meta.get("ocr_text"),  # type: ignore[arg-type]
+                ocr_status=meta.get("ocr_status"),  # type: ignore[arg-type]
+                ocr_error=meta.get("ocr_error"),  # type: ignore[arg-type]
+                ocr_checked_at=meta.get("ocr_checked_at"),  # type: ignore[arg-type]
+                ocr_duration_seconds=meta.get("ocr_duration_seconds"),  # type: ignore[arg-type]
+                ocr_languages=meta.get("ocr_languages"),  # type: ignore[arg-type]
+            )
+            extra_updates: dict[str, object] = {}
+            if meta.get("timestamp"):
+                extra_updates["timestamp"] = meta["timestamp"]
+            if meta.get("notified"):
+                extra_updates["notified"] = True
+            if extra_updates:
+                await storage.update_submission_metadata(dest_path, **extra_updates)
+
+        if review:
+            await storage.store_review_message(dest_path, review[0], review[1])
+
+        await storage.delete_file(validated_path, BUCKET_MAIN)
         count = await increment_batch_count()
         await stats.record_added_to_batch(media_type)
     finally:
         cleanup_temp_file(temp_path)
 
-    review = await storage.get_review_message(file_name)
-    if review:
-        chat_id, message_id = review
-        await bot.edit_message_caption(
-            chat_id=chat_id,
-            message_id=message_id,
-            caption=f"Post added to batch! There are {count} posts in the batch.",
-            reply_markup=None,
-        )
+    await _try_edit_review_caption(
+        file_name,
+        f"Post added to batch! There are {count} posts in the batch.",
+        review=review,
+    )
 
 
 async def _notok_post(path: str) -> None:
     """Move a processed post into trash and record rejection metrics."""
 
-    file_name = os.path.basename(path)
-    media_type = "photo" if _media_kind(path) == "image" else "video"
+    validated_path = _validate_media_path(
+        path,
+        allowed_prefixes=(f"{PHOTOS_PATH}/", f"{VIDEOS_PATH}/"),
+        detail="Invalid media path",
+    )
+    file_name = os.path.basename(validated_path)
+    media_type = "photo" if _media_kind(validated_path) == "image" else "video"
     meta = await storage.get_submission_metadata(file_name)
-    await move_to_trash(path)
+    review = await storage.get_review_message(file_name)
+    try:
+        await move_to_trash(validated_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        status_code = 404 if "not found" in str(exc).lower() else 502
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    if _is_batch_item(validated_path):
+        await decrement_batch_count(1)
     await stats.record_rejected(
         media_type,
         filename=file_name,
         source=meta.get("source") if meta else None,
     )
-    review = await storage.get_review_message(file_name)
-    if review:
-        chat_id, message_id = review
-        await bot.edit_message_caption(
-            chat_id=chat_id,
-            message_id=message_id,
-            caption=f"Post rejected: {file_name}",
-            reply_markup=None,
-        )
+    await _try_edit_review_caption(
+        file_name,
+        f"Post rejected: {file_name}",
+        review=review,
+    )
 
 
 async def _remove_batch(path: str) -> None:
     """Remove a batch item and decrement batch counters."""
 
-    await storage.delete_file(path, BUCKET_MAIN)
+    validated_path = _validate_media_path(
+        path,
+        allowed_prefixes=BATCH_ITEM_PREFIXES,
+        detail="Not a batch item",
+    )
+    if not await storage.file_exists(validated_path, BUCKET_MAIN):
+        raise HTTPException(status_code=404, detail="Batch item not found")
+    deleted = await storage.delete_file(validated_path, BUCKET_MAIN)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to remove batch item",
+        )
     await decrement_batch_count(1)
 
 
@@ -1762,41 +2315,114 @@ def _serve_frontend_asset(filename: str) -> Response:
     raise HTTPException(status_code=404, detail="Asset not found")
 
 
+def _load_frontend_index() -> str | None:
+    """Return cached ``FRONTEND_INDEX`` HTML, reloading only when mtime changes."""
+
+    try:
+        mtime_ns = FRONTEND_INDEX.stat().st_mtime_ns
+    except OSError:
+        _FRONTEND_INDEX_CACHE.pop(FRONTEND_INDEX, None)
+        return None
+    cached = _FRONTEND_INDEX_CACHE.get(FRONTEND_INDEX)
+    if cached is not None and cached[0] == mtime_ns:
+        return cached[1]
+    content = FRONTEND_INDEX.read_text(encoding="utf-8")
+    _FRONTEND_INDEX_CACHE[FRONTEND_INDEX] = (mtime_ns, content)
+    return content
+
+
+def _serialize_public_config_json() -> str:
+    """Return HTML-safe JSON for inline ``<script>`` injection."""
+
+    return (
+        json.dumps(
+            {
+                "botUsername": CONFIG.bot.bot_username,
+                "defaultLanguage": CONFIG.i18n.default,
+            }
+        )
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
 def _render_spa_shell() -> HTMLResponse:
     """Serve the compiled frontend shell or a development fallback."""
 
-    if FRONTEND_INDEX.exists():
-        html = FRONTEND_INDEX.read_text(encoding="utf-8")
-        public_config = (
-            "<script>"
-            "window.__TELEGRAM_AUTO_POSTER__ = "
-            f'{{"botUsername": "{CONFIG.bot.bot_username}", '
-            f'"defaultLanguage": "{CONFIG.i18n.default}"}};'
-            "</script>"
-        )
+    serialized_config = _serialize_public_config_json()
+    public_config = (
+        f"<script>window.__TELEGRAM_AUTO_POSTER__ = {serialized_config};</script>"
+    )
+    html = _load_frontend_index()
+    if html is not None:
         return HTMLResponse(html.replace("</head>", f"{public_config}</head>", 1))
 
     return HTMLResponse(
-        """
+        f"""
         <!doctype html>
         <html lang="en">
           <head>
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1" />
             <title>Telegram Autoposter Admin</title>
-            <script>
-              window.__TELEGRAM_AUTO_POSTER__ = {
-                botUsername: "%s",
-                defaultLanguage: "%s"
-              };
-            </script>
+            {public_config}
           </head>
           <body>
             <div id="root">Frontend build missing. Run the frontend build first.</div>
           </body>
         </html>
         """.strip()
-        % (CONFIG.bot.bot_username, CONFIG.i18n.default)
+    )
+
+
+def _parse_telegram_user_id(data: Mapping[str, object]) -> int | None:
+    """Extract and validate an integer Telegram user ID from ``data``."""
+
+    raw_id = data.get("id")
+    if raw_id is None or isinstance(raw_id, bool):
+        return None
+    try:
+        return int(raw_id)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+@app.get("/health", response_class=JSONResponse)
+async def health_check() -> JSONResponse:
+    """Fast liveness endpoint with bounded internal dependency check."""
+
+    valkey_status = "ok"
+    try:
+        client = get_async_redis_client()
+        pong = await asyncio.wait_for(
+            client.ping(), timeout=HEALTH_CHECK_TIMEOUT_SECONDS
+        )
+        if not pong:
+            valkey_status = "unavailable"
+    except Exception:
+        valkey_status = "unavailable"
+
+    overall_status = "ok" if valkey_status == "ok" else "degraded"
+    return JSONResponse(
+        {
+            "status": overall_status,
+            "checks": {"valkey": valkey_status},
+        }
+    )
+
+
+@app.get("/api/config", response_class=JSONResponse)
+async def api_config() -> JSONResponse:
+    """Return public frontend bootstrap configuration."""
+
+    return JSONResponse(
+        {
+            "botUsername": CONFIG.bot.bot_username,
+            "defaultLanguage": CONFIG.i18n.default,
+        }
     )
 
 
@@ -1804,14 +2430,36 @@ def _render_spa_shell() -> HTMLResponse:
 async def auth_post(request: Request) -> Response:
     """Validate Telegram login payload and establish a session."""
 
-    data = await request.json()
+    try:
+        data = await request.json()
+    except (ValueError, json.JSONDecodeError):
+        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid JSON")
+    if not isinstance(data, dict):
+        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid data")
     if not validate_telegram_login(data, CONFIG.bot.bot_token.get_secret_value()):
         return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid data")
-    user_id = int(data.get("id", 0))
+    user_id = _parse_telegram_user_id(data)
+    if user_id is None:
+        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid id")
     if user_id not in (CONFIG.bot.admin_ids or []):
         return Response(status_code=status.HTTP_403_FORBIDDEN, content="Unauthorized")
-    request.session["user_id"] = user_id
-    _set_session_username(request, data)
+
+    received_hash = str(data.get("hash", ""))
+    try:
+        consumed = await _consume_telegram_auth_hash(received_hash)
+    except ValkeyError:
+        logger.error("Valkey unavailable during Telegram auth replay check")
+        return Response(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content="Authentication service unavailable",
+        )
+    if not consumed:
+        return Response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content="Auth payload already used",
+        )
+
+    _establish_admin_session(request, user_id, data)
     return JSONResponse({"status": "ok"})
 
 
@@ -1819,29 +2467,47 @@ async def auth_post(request: Request) -> Response:
 async def auth_get(request: Request) -> Response:
     """Validate Telegram login payload and establish a session."""
 
-    data = dict(request.query_params)
+    data: dict[str, str | int] = dict(request.query_params)
     if not data:
         return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Missing data")
     if not validate_telegram_login(data, CONFIG.bot.bot_token.get_secret_value()):
         return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid data")
-    try:
-        user_id = int(data.get("id", 0))
-    except ValueError:
+    user_id = _parse_telegram_user_id(data)
+    if user_id is None:
         return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid id")
     if user_id not in (CONFIG.bot.admin_ids or []):
         return Response(status_code=status.HTTP_403_FORBIDDEN, content="Unauthorized")
-    request.session["user_id"] = user_id
-    _set_session_username(request, data)
+
+    received_hash = str(data.get("hash", ""))
+    try:
+        consumed = await _consume_telegram_auth_hash(received_hash)
+    except ValkeyError:
+        logger.error("Valkey unavailable during Telegram auth replay check")
+        return Response(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content="Authentication service unavailable",
+        )
+    if not consumed:
+        return Response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content="Auth payload already used",
+        )
+
+    _establish_admin_session(request, user_id, data)
     return HTMLResponse(
         """
         <!doctype html>
         <html>
           <body>
             <script>
-              if (window.opener) {
-                window.opener.location.reload();
-                window.close();
-              } else {
+              try {
+                if (window.opener) {
+                  window.opener.location.reload();
+                  window.close();
+                } else {
+                  window.location.href = "/";
+                }
+              } catch (err) {
                 window.location.href = "/";
               }
             </script>
@@ -1850,14 +2516,6 @@ async def auth_get(request: Request) -> Response:
         </html>
         """.strip()
     )
-
-
-@app.get("/logout")
-async def logout_get(request: Request) -> Response:
-    """Clear the current session and redirect to login."""
-
-    request.session.clear()
-    return RedirectResponse("/login", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post("/logout")
@@ -1882,7 +2540,6 @@ async def change_language(
             status_code=400,
         )
     request.session["language"] = lang
-    set_locale(lang)
     if _is_background_request(request):
         return JSONResponse({"status": "ok", "language": lang})
     return RedirectResponse(
@@ -1907,7 +2564,6 @@ async def api_session_language(
     if payload.language not in LANGUAGES:
         raise HTTPException(status_code=400, detail="invalid language")
     request.session["language"] = payload.language
-    set_locale(payload.language)
     return JSONResponse({"status": "ok", "language": payload.language})
 
 
@@ -2002,11 +2658,12 @@ async def api_posts(
 
 @app.get("/api/batch")
 async def api_batch(page: int = 1) -> JSONResponse:
-    """Return paginated batch items."""
+    """Return paginated batch groups."""
 
-    count = await _get_batch_count()
+    groups = await _collect_batch_summary_groups()
+    count = len(groups)
     page, total_pages, offset = _paginate(count, page, ITEMS_PER_PAGE)
-    items = await _gather_batch(offset=offset, limit=ITEMS_PER_PAGE)
+    items = await _hydrate_post_groups(groups[offset : offset + ITEMS_PER_PAGE])
     return JSONResponse(
         {
             "items": items,
@@ -2020,11 +2677,12 @@ async def api_batch(page: int = 1) -> JSONResponse:
 
 @app.get("/api/trash")
 async def api_trash(page: int = 1) -> JSONResponse:
-    """Return paginated trash items."""
+    """Return paginated trash groups."""
 
-    count = await _get_trash_count()
+    groups = await _collect_trash_summary_groups(purge=True)
+    count = len(groups)
     page, total_pages, offset = _paginate(count, page, ITEMS_PER_PAGE)
-    items = await _gather_trash(offset=offset, limit=ITEMS_PER_PAGE)
+    items = await _hydrate_post_groups(groups[offset : offset + ITEMS_PER_PAGE])
     return JSONResponse(
         {
             "items": items,
@@ -2044,10 +2702,14 @@ async def api_queue(page: int = 1) -> JSONResponse:
 
 
 @app.get("/api/events")
-async def api_events(page: int = 1) -> JSONResponse:
+async def api_events(
+    page: int = 1,
+    q: str | None = None,
+    origin: str | None = None,
+) -> JSONResponse:
     """Return paginated administrative events."""
 
-    return JSONResponse(await _get_events_payload(page=page))
+    return JSONResponse(await _get_events_payload(page=page, q=q, origin=origin))
 
 
 @app.get("/api/stats")
@@ -2123,7 +2785,9 @@ async def api_jobs() -> JSONResponse:
 async def api_settings_channels() -> JSONResponse:
     """Return the runtime source channel settings."""
 
-    config_selected_chats = ensure_selected_chats_cached(CONFIG.chats.selected_chats)
+    config_selected_chats = await run_in_threadpool(
+        ensure_selected_chats_cached, CONFIG.chats.selected_chats
+    )
     selected_chats = await fetch_selected_chats(fallback=config_selected_chats)
     return JSONResponse(
         {
@@ -2320,146 +2984,16 @@ async def api_leaderboard_reset(
     return JSONResponse(await _reset_leaderboard_data(request))
 
 
-@app.post("/action")
-async def action_compat(
-    request: Request,
-    path: str | None = Form(None),
-    paths: list[str] = Form([]),
-    action: str = Form(...),
-    origin: str = Form("suggestions"),
-) -> Response:
-    """Legacy form-based action endpoint kept for compatibility."""
+def _render_pydoc_module(module: str) -> str | None:
+    """Safely import an allowlisted module and render HTML documentation."""
 
-    result = await _perform_action(
-        request,
-        action=action,
-        path=path,
-        paths=paths,
-        origin=origin,
-    )
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return RedirectResponse(url=f"/{origin}", status_code=303)
-
-
-@app.post("/batch/send")
-async def batch_send_compat(request: Request) -> Response:
-    """Legacy batch send form endpoint."""
-
-    result = await _send_batch_now(request)
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return RedirectResponse(url="/batch", status_code=303)
-
-
-@app.post("/batch/manual_schedule")
-async def batch_manual_schedule_compat(
-    request: Request,
-    scheduled_at: str = Form(...),
-    path: str | None = Form(None),
-    paths: list[str] = Form([]),
-    origin: str = Form("batch"),
-) -> Response:
-    """Legacy manual schedule form endpoint."""
-
-    result = await _manual_schedule_batch(
-        request,
-        scheduled_at=scheduled_at,
-        path=path,
-        paths=paths,
-        origin=origin,
-    )
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return RedirectResponse(url=f"/{origin}", status_code=303)
-
-
-@app.post("/queue/schedule")
-async def queue_schedule_compat(
-    request: Request,
-    path: str = Form(...),
-    scheduled_at: str = Form(...),
-) -> Response:
-    """Legacy queue reschedule form endpoint."""
-
-    result = await _schedule_queue_item(path, scheduled_at)
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return RedirectResponse(url="/queue", status_code=303)
-
-
-@app.post("/queue/unschedule")
-async def queue_unschedule_compat(request: Request, path: str = Form(...)) -> Response:
-    """Legacy queue unschedule form endpoint."""
-
-    result = await _unschedule_queue_item(path)
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return RedirectResponse(url="/queue", status_code=303)
-
-
-@app.post("/trash/untrash")
-async def trash_restore_compat(
-    request: Request,
-    path: str | None = Form(None),
-    paths: list[str] = Form([]),
-) -> Response:
-    """Legacy trash restore form endpoint."""
-
-    result = await _restore_trash_items(path, paths)
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return RedirectResponse(url="/trash", status_code=303)
-
-
-@app.post("/trash/delete")
-async def trash_delete_compat(
-    request: Request,
-    path: str | None = Form(None),
-    paths: list[str] = Form([]),
-) -> Response:
-    """Legacy permanent delete form endpoint."""
-
-    result = await _delete_trash_items(path, paths)
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return RedirectResponse(url="/trash", status_code=303)
-
-
-@app.post("/events/reset")
-async def reset_events_compat(
-    request: Request, next_url: str = Form("/events", alias="next")
-) -> Response:
-    """Legacy event reset form endpoint."""
-
-    result = await _reset_events_history(request)
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return _redirect_after_post(next_url, "/events")
-
-
-@app.post("/stats/reset")
-async def reset_stats_compat(
-    request: Request, next_url: str = Form("/stats", alias="next")
-) -> Response:
-    """Legacy stats reset form endpoint."""
-
-    result = await _reset_stats_data(request)
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return _redirect_after_post(next_url, "/stats")
-
-
-@app.post("/leaderboard/reset")
-async def reset_leaderboard_compat(
-    request: Request, next_url: str = Form("/leaderboard", alias="next")
-) -> Response:
-    """Legacy leaderboard reset form endpoint."""
-
-    result = await _reset_leaderboard_data(request)
-    if _is_background_request(request):
-        return JSONResponse(result)
-    return _redirect_after_post(next_url, "/leaderboard")
+    try:
+        obj = importlib.import_module(module)
+    except ImportError:
+        return None
+    if not inspect.ismodule(obj) or obj.__name__ != module:
+        return None
+    return pydoc.HTMLDoc().document(obj)
 
 
 @app.get("/favicon.ico")
@@ -2485,22 +3019,33 @@ async def placeholder() -> Response:
 
 @app.get("/pydoc/{module:path}", response_class=HTMLResponse)
 async def render_pydoc(module: str = "") -> HTMLResponse:
-    """Serve admin-only pydoc-generated documentation for the given module."""
+    """Serve admin-only pydoc-generated documentation when explicitly enabled."""
 
-    if module and not module.startswith("telegram_auto_poster"):
+    if not _is_pydoc_enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+
+    cleaned = module.strip()
+    if not cleaned:
+        return HTMLResponse(
+            content=(
+                "<html><body><h1>pydoc</h1>"
+                "<p>Specify an allowlisted module path in the URL.</p>"
+                "</body></html>"
+            )
+        )
+
+    if cleaned not in ALLOWED_PYDOC_MODULES:
         return HTMLResponse(
             content="Access to this module is restricted.",
             status_code=status.HTTP_403_FORBIDDEN,
         )
 
-    obj = locate(module) if module else None
-    if obj is None:
-        html = (
-            "<html><body><h1>pydoc</h1><p>Specify a module path in the URL.</p>"
-            "</body></html>"
+    html = await run_in_threadpool(_render_pydoc_module, cleaned)
+    if html is None:
+        return HTMLResponse(
+            content="Access to this module is restricted.",
+            status_code=status.HTTP_403_FORBIDDEN,
         )
-    else:
-        html = pydoc.HTMLDoc().document(obj)
     return HTMLResponse(content=html)
 
 

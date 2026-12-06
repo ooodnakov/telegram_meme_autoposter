@@ -218,18 +218,22 @@ def test_queue_api_lists_posts(mocker, auth_client: TestClient):
 def test_queue_unschedule_restores_photo_to_processed_posts(
     mocker, auth_client: TestClient
 ):
-    copy_object = mocker.AsyncMock()
-    mocker.patch(
-        "telegram_auto_poster.web.app.storage.client",
-        new=mocker.Mock(copy_object=copy_object),
-    )
+    call_order: list[str] = []
+
+    async def fake_move(src: str, dst: str, bucket: str) -> bool:
+        call_order.append("move")
+        return True
+
+    async def fake_invalidate() -> None:
+        call_order.append("invalidate")
+
     file_exists = mocker.patch(
         "telegram_auto_poster.web.app.storage.file_exists",
         new=mocker.AsyncMock(return_value=True),
     )
-    delete_file = mocker.patch(
-        "telegram_auto_poster.web.app.storage.delete_file",
-        new=mocker.AsyncMock(),
+    move_file = mocker.patch(
+        "telegram_auto_poster.web.app.storage.move_file",
+        new=mocker.AsyncMock(side_effect=fake_move),
     )
     remove_scheduled = mocker.patch(
         "telegram_auto_poster.web.app.remove_scheduled_post"
@@ -240,7 +244,7 @@ def test_queue_unschedule_restores_photo_to_processed_posts(
     )
     invalidate_cache = mocker.patch(
         "telegram_auto_poster.web.app._invalidate_posts_summary_cache",
-        new=mocker.AsyncMock(),
+        new=mocker.AsyncMock(side_effect=fake_invalidate),
     )
 
     resp = auth_client.post(
@@ -253,14 +257,10 @@ def test_queue_unschedule_restores_photo_to_processed_posts(
     file_exists.assert_awaited_once_with(
         "scheduled/processed.jpg", "telegram-auto-poster"
     )
-    copy_object.assert_awaited_once()
-    assert copy_object.await_args.args[:2] == (
-        "telegram-auto-poster",
-        "photos/processed.jpg",
+    move_file.assert_awaited_once_with(
+        "scheduled/processed.jpg", "photos/processed.jpg", "telegram-auto-poster"
     )
-    delete_file.assert_awaited_once_with(
-        "scheduled/processed.jpg", "telegram-auto-poster"
-    )
+    assert call_order == ["move", "invalidate"]
     remove_scheduled.assert_called_once_with("scheduled/processed.jpg")
     record_unscheduled.assert_awaited_once()
 
@@ -268,18 +268,13 @@ def test_queue_unschedule_restores_photo_to_processed_posts(
 def test_queue_unschedule_restores_video_to_processed_posts(
     mocker, auth_client: TestClient
 ):
-    copy_object = mocker.AsyncMock()
-    mocker.patch(
-        "telegram_auto_poster.web.app.storage.client",
-        new=mocker.Mock(copy_object=copy_object),
-    )
     mocker.patch(
         "telegram_auto_poster.web.app.storage.file_exists",
         new=mocker.AsyncMock(return_value=True),
     )
-    mocker.patch(
-        "telegram_auto_poster.web.app.storage.delete_file",
-        new=mocker.AsyncMock(),
+    move_file = mocker.patch(
+        "telegram_auto_poster.web.app.storage.move_file",
+        new=mocker.AsyncMock(return_value=True),
     )
     mocker.patch("telegram_auto_poster.web.app.remove_scheduled_post")
     mocker.patch(
@@ -297,24 +292,19 @@ def test_queue_unschedule_restores_video_to_processed_posts(
 
     assert resp.status_code == 200
     assert resp.json()["path"] == "videos/processed.mp4"
-    assert copy_object.await_args.args[:2] == (
-        "telegram-auto-poster",
-        "videos/processed.mp4",
+    move_file.assert_awaited_once_with(
+        "scheduled/processed.mp4", "videos/processed.mp4", "telegram-auto-poster"
     )
 
 
 def test_queue_unschedule_restores_batch_count(mocker, auth_client: TestClient):
     mocker.patch(
-        "telegram_auto_poster.web.app.storage.client",
-        new=mocker.Mock(copy_object=mocker.AsyncMock()),
-    )
-    mocker.patch(
         "telegram_auto_poster.web.app.storage.file_exists",
         new=mocker.AsyncMock(return_value=True),
     )
     mocker.patch(
-        "telegram_auto_poster.web.app.storage.delete_file",
-        new=mocker.AsyncMock(),
+        "telegram_auto_poster.web.app.storage.move_file",
+        new=mocker.AsyncMock(return_value=True),
     )
     increment_batch = mocker.patch(
         "telegram_auto_poster.web.app.increment_batch_count",
@@ -609,15 +599,18 @@ def test_batch_send_processes_posts(mocker, auth_client: TestClient):
     )
     mocker.patch(
         "telegram_auto_poster.web.app._get_metas_for_paths",
-        new=mocker.AsyncMock(return_value=[]),
+        new=mocker.AsyncMock(
+            return_value=[
+                (f"{PHOTOS_PATH}/batch_a.jpg", {"source": "@src"}),
+                (f"{PHOTOS_PATH}/batch_b.jpg", {"source": "@src"}),
+            ]
+        ),
     )
     push_group = mocker.patch(
         "telegram_auto_poster.web.app._push_post_group",
-        new=mocker.AsyncMock(),
-    )
-    decr = mocker.patch(
-        "telegram_auto_poster.web.app.decrement_batch_count",
-        new=mocker.AsyncMock(),
+        new=mocker.AsyncMock(
+            return_value=[f"{PHOTOS_PATH}/batch_a.jpg", f"{PHOTOS_PATH}/batch_b.jpg"]
+        ),
     )
     rec = mocker.patch(
         "telegram_auto_poster.web.app.stats.record_batch_sent",
@@ -634,9 +627,8 @@ def test_batch_send_processes_posts(mocker, auth_client: TestClient):
     assert push_group.await_args_list == [
         call([f"{PHOTOS_PATH}/batch_a.jpg", f"{PHOTOS_PATH}/batch_b.jpg"]),
     ]
-    assert decr.await_args_list == [call(2)]
     assert rec.await_args_list == [call(1)]
-    record.assert_not_awaited()
+    record.assert_awaited_once()
 
 
 def test_manual_schedule_api_schedules_paths(mocker, auth_client: TestClient):

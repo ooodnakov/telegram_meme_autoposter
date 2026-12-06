@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from telegram_auto_poster.web.auth import sign_telegram_data, validate_telegram_login
 
-
 BOT_TOKEN = "123456:ABCDEF_test_token"
 
 
@@ -47,3 +46,14 @@ def test_validate_telegram_login_rejects_non_integer_auth_date(monkeypatch):
     payload["hash"] = sign_telegram_data(payload, BOT_TOKEN)
 
     assert not validate_telegram_login(payload, BOT_TOKEN)
+
+
+def test_validate_telegram_login_rejects_non_mapping_and_empty_hash(monkeypatch):
+    now = 1_700_000_000
+    monkeypatch.setattr("telegram_auto_poster.web.auth.time.time", lambda: now)
+
+    assert not validate_telegram_login(["not", "a", "dict"], BOT_TOKEN)  # type: ignore[arg-type]
+    assert not validate_telegram_login(None, BOT_TOKEN)  # type: ignore[arg-type]
+    assert not validate_telegram_login(
+        {"id": 123, "auth_date": now, "hash": ""}, BOT_TOKEN
+    )

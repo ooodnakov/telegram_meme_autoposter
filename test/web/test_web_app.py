@@ -24,15 +24,21 @@ def test_login_shell_is_public():
 
 def test_pydoc_requires_login_redirect():
     with TestClient(app) as client:
-        resp = client.get(
-            "/pydoc/telegram_auto_poster.web.app", follow_redirects=False
-        )
+        resp = client.get("/pydoc/telegram_auto_poster.web.app", follow_redirects=False)
         assert resp.status_code == 303
         assert resp.headers["location"] == "/login"
         assert "Administrative dashboard API" not in resp.text
 
 
-def test_authenticated_admin_pydoc_route_serves_docs(auth_client: TestClient):
+def test_authenticated_admin_pydoc_disabled_by_default(auth_client: TestClient):
+    resp = auth_client.get("/pydoc/telegram_auto_poster.web.app")
+    assert resp.status_code == 404
+
+
+def test_authenticated_admin_pydoc_route_serves_docs_when_enabled(
+    auth_client: TestClient, monkeypatch
+):
+    monkeypatch.setenv("WEB_ENABLE_PYDOC", "true")
     resp = auth_client.get("/pydoc/telegram_auto_poster.web.app")
     assert resp.status_code == 200
     assert "telegram_auto_poster.web.app" in resp.text

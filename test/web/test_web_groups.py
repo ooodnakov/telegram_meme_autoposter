@@ -2,11 +2,15 @@ import pytest
 from pytest_mock import MockerFixture
 
 from telegram_auto_poster.config import PHOTOS_PATH, TRASH_PATH
-from telegram_auto_poster.web.app import _gather_posts, _gather_trash
+from telegram_auto_poster.web.app import (
+    _collect_post_summary_groups,
+    _gather_trash,
+    _hydrate_post_groups,
+)
 
 
 @pytest.mark.asyncio
-async def test_gather_posts_groups_by_group_id(mocker: MockerFixture):
+async def test_collect_and_hydrate_posts_groups_by_group_id(mocker: MockerFixture):
     objects = [
         f"{PHOTOS_PATH}/processed_a.jpg",
         f"{PHOTOS_PATH}/processed_b.jpg",
@@ -37,14 +41,14 @@ async def test_gather_posts_groups_by_group_id(mocker: MockerFixture):
         new=mocker.AsyncMock(side_effect=lambda obj: f"http://example.com/{obj}"),
     )
 
-    posts = await _gather_posts(True)
+    posts = await _hydrate_post_groups(await _collect_post_summary_groups(True))
     assert len(posts) == 1
     assert posts[0]["count"] == 2
     assert posts[0]["caption"] == "group caption"
     assert posts[0]["source"] == "@channel"
     assert posts[0]["submitter"]["user_id"] == 42
 
-    posts = await _gather_posts(False)
+    posts = await _hydrate_post_groups(await _collect_post_summary_groups(False))
     assert len(posts) == 1
     assert posts[0]["caption"] == "single caption"
 
