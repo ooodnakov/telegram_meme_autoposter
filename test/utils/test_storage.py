@@ -618,8 +618,7 @@ async def test_file_exists(storage, mock_minio_client):
 async def test_file_exists_returns_false_only_on_not_found_s3_errors(
     storage, mock_minio_client, code
 ):
-    err = S3Error(code)
-    err.code = code
+    err = S3Error(code, "not found", "/missing.jpg", "req-id", "host-id", response=None)
     mock_minio_client.stat_object.side_effect = err
 
     assert await storage.file_exists("missing.jpg", BUCKET_MAIN) is False
@@ -627,8 +626,9 @@ async def test_file_exists_returns_false_only_on_not_found_s3_errors(
 
 @pytest.mark.asyncio
 async def test_file_exists_reraises_non_not_found_errors(storage, mock_minio_client):
-    err = S3Error("InternalError")
-    err.code = "InternalError"
+    err = S3Error(
+        "InternalError", "internal error", "/obj1", "req-id", "host-id", response=None
+    )
     mock_minio_client.stat_object.side_effect = err
     with pytest.raises(S3Error):
         await storage.file_exists("obj1", BUCKET_MAIN)
