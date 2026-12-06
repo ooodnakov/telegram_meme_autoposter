@@ -92,7 +92,6 @@ export function ThemedToaster() {
     <Toaster
       position="bottom-right"
       mobileOffset={{ bottom: "5rem" }}
-      richColors
       theme={resolvedTheme}
       toastOptions={{ className: "font-sans" }}
     />

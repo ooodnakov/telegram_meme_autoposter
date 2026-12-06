@@ -29,14 +29,19 @@ const apiMock = vi.hoisted(() => ({
   postAction: vi.fn(),
 }));
 
-const toastMock = vi.hoisted(() => ({
-  error: vi.fn(),
+const tgToastMock = vi.hoisted(() => ({
+  action: vi.fn(),
   success: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
-  toast: toastMock,
   Toaster: () => null,
+}));
+
+vi.mock("@/lib/telegram-toast", () => ({
+  tgToast: tgToastMock,
 }));
 
 vi.mock("@/lib/api", async () => {
@@ -112,8 +117,10 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     apiMock.getPosts.mockReset();
     apiMock.getSuggestions.mockReset();
     apiMock.postAction.mockReset();
-    toastMock.error.mockReset();
-    toastMock.success.mockReset();
+    tgToastMock.action.mockReset();
+    tgToastMock.success.mockReset();
+    tgToastMock.info.mockReset();
+    tgToastMock.error.mockReset();
 
     apiMock.getSession.mockResolvedValue({
       user_id: 7,
@@ -213,7 +220,7 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     expect(trashLink).toHaveAttribute("href", expect.stringContaining("/trash"));
     expect(within(trashLink).getByText("3")).toBeInTheDocument();
 
-    // Recent events: action humanized, source shown, plain numbers/strings never mangled as dates
+    // Recent events: action humanized, source shown, shrink-wrapped Telegram bubble
     expect(screen.getByText("Schedule Post")).toBeInTheDocument();
     expect(screen.getByText("Source: @dank_source")).toBeInTheDocument();
     expect(screen.getByText("42")).toBeInTheDocument();
@@ -221,6 +228,7 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     expect(screen.getByText("queued")).toBeInTheDocument();
     expect(document.querySelector(".tg-bubble-out")).not.toBeNull();
     expect(document.querySelector(".tg-date-pill")).not.toBeNull();
+    expect(document.querySelector(".tg-bubble.w-fit")).not.toBeNull();
   });
 
   it("syncs PostsPage URL filters, toggles density, removes cards optimistically without blocking next card, and restores on failure", async () => {
@@ -267,15 +275,24 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
       sort: "oldest",
     });
 
-    // Toggle density comfortable -> compact
+    // Defaults to single-column Telegram chat stream, toggles cleanly to compact grid
     expect(screen.getByTestId("posts-grid")).toHaveAttribute(
-      "data-density",
-      "comfortable",
+      "data-view",
+      "chat",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Compact" }));
+    const gridToggle = screen.getByRole("button", { name: "Grid" });
+    const chatToggle = screen.getByRole("button", { name: "Chat" });
+    expect(chatToggle).toHaveAttribute("aria-label", "Chat");
+    expect(gridToggle).toHaveAttribute("aria-label", "Grid");
+    fireEvent.click(gridToggle);
     expect(screen.getByTestId("posts-grid")).toHaveAttribute(
-      "data-density",
-      "compact",
+      "data-view",
+      "grid",
+    );
+    fireEvent.click(chatToggle);
+    expect(screen.getByTestId("posts-grid")).toHaveAttribute(
+      "data-view",
+      "chat",
     );
 
     // Click Send to batch on post1 -> card disappears IMMEDIATELY BEFORE postAction resolves!
@@ -288,7 +305,7 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
 
     expect(screen.queryByText("Filtered video meme")).not.toBeInTheDocument();
     expect(screen.getByText("Second rapid meme")).toBeInTheDocument();
-    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(tgToastMock.action).not.toHaveBeenCalled();
 
     // Dashboard sidebar counts update optimistically right away
     expect(
@@ -325,18 +342,20 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith("Sent to batch", {
-        description: "Filtered video meme · @alpha",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Sent to batch", {
+        description: "Filtered video meme",
+        source: "@alpha",
+        intent: "batch",
       });
     });
 
-    // Reject post2 -> post2 automatically restores to grid and fires toast.error!
+    // Reject post2 -> post2 automatically restores to grid and fires tgToast.error!
     await act(async () => {
       d2.reject(new Error("Storage unavailable"));
     });
 
     await waitFor(() => {
-      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+      expect(tgToastMock.error).toHaveBeenCalledWith("Action failed", {
         description: "Storage unavailable",
       });
     });
@@ -417,7 +436,7 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     // Click Reject -> card disappears immediately before request settles
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
     expect(screen.queryByText("Fresh user suggestion")).not.toBeInTheDocument();
-    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(tgToastMock.action).not.toHaveBeenCalled();
 
     expect(apiMock.postAction).toHaveBeenCalledWith({
       action: "notok",
@@ -425,19 +444,19 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
       paths: ["photos/s1.jpg"],
     });
 
-    // Backend failure restores suggestion card and fires toast.error
+    // Backend failure restores suggestion card and fires tgToast.error
     await act(async () => {
       dReject.reject(new Error("Network dropped"));
     });
 
     await waitFor(() => {
-      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+      expect(tgToastMock.error).toHaveBeenCalledWith("Action failed", {
         description: "Network dropped",
       });
     });
     expect(await screen.findByText("Fresh user suggestion")).toBeInTheDocument();
 
-    // Retry with Send to batch -> disappears immediately, then confirms via toast.success
+    // Retry with Send to batch -> disappears immediately, then confirms via tgToast.action
     fireEvent.click(screen.getByRole("button", { name: "Send to batch" }));
     expect(screen.queryByText("Fresh user suggestion")).not.toBeInTheDocument();
 
@@ -448,8 +467,10 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith("Sent to batch", {
-        description: "Fresh user suggestion · @submitter",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Sent to batch", {
+        description: "Fresh user suggestion",
+        source: "@submitter",
+        intent: "batch",
       });
     });
   });

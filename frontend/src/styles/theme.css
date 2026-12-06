@@ -336,6 +336,20 @@
   color: var(--text);
 }
 
+.tg-bubble-with-tail {
+  border-bottom-left-radius: 0;
+}
+
+.tg-bubble-tail {
+  fill: var(--tg-bubble);
+  filter: drop-shadow(-1px 1px 0.75px rgba(16, 35, 47, 0.09));
+}
+
+.dark .tg-bubble-tail,
+[data-theme="dark"] .tg-bubble-tail {
+  filter: drop-shadow(-1px 1px 1px rgba(0, 0, 0, 0.3));
+}
+
 .tg-bubble-out {
   background-color: var(--tg-bubble-out);
   border: 1px solid var(--tg-bubble-out-border);

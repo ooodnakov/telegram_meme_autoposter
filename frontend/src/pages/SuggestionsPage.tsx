@@ -18,7 +18,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { api, type MediaGroup } from "@/lib/api";
 import { formatItemCount } from "@/lib/i18n";
 import {
-  formatMediaGroupToastDescription,
+  formatMediaGroupToastPayload,
+  getModerationActionToastIntent,
   getModerationActionToastKey,
   getModerationDashboardDeltas,
   getVisibleMediaGroups,
@@ -101,6 +102,11 @@ export function SuggestionsPage() {
     action: ModerationAction,
   ) => {
     const paths = group.items.map((item) => item.path);
+    const toastPayload = formatMediaGroupToastPayload(group, paths, {
+      photo: t("photo"),
+      video: t("video"),
+      album: t("album"),
+    });
     void runOptimisticGroupRemoval({
       queryClient,
       scope: "suggestions",
@@ -114,7 +120,9 @@ export function SuggestionsPage() {
         }),
       successToast: {
         title: t(getModerationActionToastKey(action)),
-        description: formatMediaGroupToastDescription(group, paths),
+        description: toastPayload.description,
+        source: toastPayload.source,
+        intent: getModerationActionToastIntent(action),
       },
       errorToastTitle: t("toastActionFailed"),
     });
@@ -143,7 +151,7 @@ export function SuggestionsPage() {
     return (
       <div>
         <PageHeader title={t("suggestions")} />
-        <div className="mx-auto w-full max-w-[1360px] pt-5">
+        <div className="mx-auto w-full max-w-[680px] pt-5">
           <LoadingState
             label={t("loading")}
             className="shadow-[var(--tg-bubble-shadow)]"
@@ -157,7 +165,7 @@ export function SuggestionsPage() {
     return (
       <div>
         <PageHeader title={t("suggestions")} />
-        <div className="mx-auto w-full max-w-[1360px] pt-5">
+        <div className="mx-auto w-full max-w-[680px] pt-5">
           <ErrorState
             message={t("errorPrefix", {
               message: query.error?.message ?? t("unexpectedError"),
@@ -206,7 +214,7 @@ export function SuggestionsPage() {
         aria-label={t("sortOrder")}
         className="-mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
       >
-        <div className="mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-2">
+        <div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2">
           <Tabs value={search.sort} onValueChange={handleSortChange}>
             <TabsList aria-label={t("sortOrder")}>
               <TabsTrigger value="newest">{t("newestFirst")}</TabsTrigger>
@@ -221,7 +229,7 @@ export function SuggestionsPage() {
       </section>
 
       {/* Suggestion bubbles over Telegram wallpaper */}
-      <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-4 sm:pt-5">
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
@@ -252,7 +260,7 @@ export function SuggestionsPage() {
         ) : (
           <div
             className={cn(
-              "grid grid-cols-1 gap-5 transition-opacity duration-150 xl:grid-cols-2",
+              "flex flex-col gap-3.5 transition-opacity duration-150",
               query.isPlaceholderData && query.isFetching
                 ? "opacity-65"
                 : "opacity-100",

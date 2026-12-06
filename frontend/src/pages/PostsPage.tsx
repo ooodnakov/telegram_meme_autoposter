@@ -7,9 +7,9 @@ import {
 import {
   Clock,
   FileText,
-  Grid2x2,
   Layers,
   LayoutGrid,
+  MessageSquare,
   RefreshCw,
   RotateCcw,
   Search,
@@ -30,7 +30,8 @@ import { Select, type SelectOption } from "@/components/ui/Select";
 import { api, type MediaGroup, type PostsFilters } from "@/lib/api";
 import { formatItemCount, type TranslationKey } from "@/lib/i18n";
 import {
-  formatMediaGroupToastDescription,
+  formatMediaGroupToastPayload,
+  getModerationActionToastIntent,
   getModerationActionToastKey,
   getModerationDashboardDeltas,
   getVisibleMediaGroups,
@@ -42,7 +43,7 @@ import { useSession } from "@/providers/SessionProvider";
 import { postsRoute } from "@/router";
 
 type ModerationAction = "ok" | "schedule" | "push" | "notok";
-type GridDensity = "comfortable" | "compact";
+type FeedViewMode = "chat" | "grid";
 
 const SEARCH_DEBOUNCE_MS = 250;
 
@@ -72,7 +73,7 @@ export function PostsPage() {
   const navigate = postsRoute.useNavigate();
 
   const [searchInput, setSearchInput] = useState(search.q);
-  const [density, setDensity] = useState<GridDensity>("comfortable");
+  const [viewMode, setViewMode] = useState<FeedViewMode>("chat");
   const lastRefillKeyRef = useRef<string>("");
 
   // Sync local search input when URL changes externally (e.g., clear filters or history nav)
@@ -173,6 +174,11 @@ export function PostsPage() {
     action: ModerationAction,
   ) => {
     const paths = group.items.map((item) => item.path);
+    const toastPayload = formatMediaGroupToastPayload(group, paths, {
+      photo: t("photo"),
+      video: t("video"),
+      album: t("album"),
+    });
     void runOptimisticGroupRemoval({
       queryClient,
       scope: "posts",
@@ -186,7 +192,9 @@ export function PostsPage() {
         }),
       successToast: {
         title: t(getModerationActionToastKey(action)),
-        description: formatMediaGroupToastDescription(group, paths),
+        description: toastPayload.description,
+        source: toastPayload.source,
+        intent: getModerationActionToastIntent(action),
       },
       errorToastTitle: t("toastActionFailed"),
     });
@@ -258,7 +266,12 @@ export function PostsPage() {
     return (
       <div>
         <PageHeader title={t("posts")} />
-        <div className="mx-auto w-full max-w-[1360px] pt-5">
+        <div
+          className={cn(
+            "mx-auto w-full pt-5",
+            viewMode === "chat" ? "max-w-[680px]" : "max-w-[1360px]",
+          )}
+        >
           <LoadingState
             label={t("loading")}
             className="shadow-[var(--tg-bubble-shadow)]"
@@ -272,7 +285,12 @@ export function PostsPage() {
     return (
       <div>
         <PageHeader title={t("posts")} />
-        <div className="mx-auto w-full max-w-[1360px] pt-5">
+        <div
+          className={cn(
+            "mx-auto w-full pt-5",
+            viewMode === "chat" ? "max-w-[680px]" : "max-w-[1360px]",
+          )}
+        >
           <ErrorState
             message={t("errorPrefix", {
               message: query.error?.message ?? t("unexpectedError"),
@@ -304,7 +322,7 @@ export function PostsPage() {
         }
         actions={
           <>
-            {/* Density toggle */}
+            {/* View mode toggle: Telegram chat stream (default) vs compact multi-column grid */}
             <div
               role="group"
               aria-label={t("layout")}
@@ -312,31 +330,33 @@ export function PostsPage() {
             >
               <button
                 type="button"
-                aria-pressed={density === "comfortable"}
-                onClick={() => setDensity("comfortable")}
+                aria-label={t("chatView")}
+                aria-pressed={viewMode === "chat"}
+                onClick={() => setViewMode("chat")}
                 className={cn(
                   "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
-                  density === "comfortable"
+                  viewMode === "chat"
                     ? "border border-border bg-surface text-text"
                     : "border border-transparent text-text-secondary hover:text-text",
                 )}
               >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t("comfortableLayout")}</span>
+                <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">{t("chatView")}</span>
               </button>
               <button
                 type="button"
-                aria-pressed={density === "compact"}
-                onClick={() => setDensity("compact")}
+                aria-label={t("gridView")}
+                aria-pressed={viewMode === "grid"}
+                onClick={() => setViewMode("grid")}
                 className={cn(
                   "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
-                  density === "compact"
+                  viewMode === "grid"
                     ? "border border-border bg-surface text-text"
                     : "border border-transparent text-text-secondary hover:text-text",
                 )}
               >
-                <Grid2x2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t("compactLayout")}</span>
+                <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">{t("gridView")}</span>
               </button>
             </div>
 
@@ -487,7 +507,12 @@ export function PostsPage() {
       </section>
 
       {/* Posts media bubbles over Telegram wallpaper */}
-      <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+      <div
+        className={cn(
+          "mx-auto w-full space-y-4 pt-4 sm:pt-5",
+          viewMode === "chat" ? "max-w-[680px]" : "max-w-[1360px]",
+        )}
+      >
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
@@ -525,12 +550,12 @@ export function PostsPage() {
         ) : (
           <div
             data-testid="posts-grid"
-            data-density={density}
+            data-view={viewMode}
             className={cn(
-              "grid grid-cols-1 transition-opacity duration-150",
-              density === "compact"
-                ? "gap-3.5 sm:grid-cols-2 lg:grid-cols-3"
-                : "gap-5 xl:grid-cols-2",
+              "transition-opacity duration-150",
+              viewMode === "chat"
+                ? "flex flex-col gap-3.5"
+                : "grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3",
               query.isPlaceholderData && query.isFetching
                 ? "opacity-65"
                 : "opacity-100",
@@ -543,7 +568,7 @@ export function PostsPage() {
                 <MediaGroupCard
                   key={groupKey}
                   group={group}
-                  density={density}
+                  viewMode={viewMode}
                   actionsColumns={1}
                   actions={
                     <>

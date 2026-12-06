@@ -25,14 +25,19 @@ const apiMock = vi.hoisted(() => ({
   postAction: vi.fn(),
 }));
 
-const toastMock = vi.hoisted(() => ({
-  error: vi.fn(),
+const tgToastMock = vi.hoisted(() => ({
+  action: vi.fn(),
   success: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
-  toast: toastMock,
   Toaster: () => null,
+}));
+
+vi.mock("@/lib/telegram-toast", () => ({
+  tgToast: tgToastMock,
 }));
 
 vi.mock("@/lib/api", async () => {
@@ -147,8 +152,10 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     apiMock.getPosts.mockReset();
     apiMock.getSuggestions.mockReset();
     apiMock.postAction.mockReset();
-    toastMock.error.mockReset();
-    toastMock.success.mockReset();
+    tgToastMock.action.mockReset();
+    tgToastMock.error.mockReset();
+    tgToastMock.info.mockReset();
+    tgToastMock.success.mockReset();
 
     apiMock.getSession.mockResolvedValue({
       user_id: 1,
@@ -212,7 +219,7 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     expect(batchBtn).not.toBeDisabled();
     expect(rejectBtn).not.toBeDisabled();
     expect(screen.getByTestId("swipe-sync-pill")).toHaveTextContent("Syncing 1…");
-    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(tgToastMock.action).not.toHaveBeenCalled();
 
     // Immediately swipe Card 2 while Card 1 is STILL pending -> Card 3 appears immediately!
     fireEvent.click(rejectBtn);
@@ -220,7 +227,7 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     expect(screen.getByText("Card Three Meme")).toBeInTheDocument();
     expect(screen.queryByText("Card Two Meme")).not.toBeInTheDocument();
     expect(screen.getByTestId("swipe-sync-pill")).toHaveTextContent("Syncing 2…");
-    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(tgToastMock.action).not.toHaveBeenCalled();
 
     expect(apiMock.postAction).toHaveBeenNthCalledWith(1, {
       action: "ok",
@@ -244,8 +251,10 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith("Sent to batch", {
-        description: "Card One Meme · @source_one",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Sent to batch", {
+        description: "Card One Meme",
+        source: "@source_one",
+        intent: "batch",
       });
     });
     expect(screen.getByTestId("swipe-sync-pill")).toHaveTextContent("Syncing 1…");
@@ -261,8 +270,10 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith("Rejected", {
-        description: "Card Two Meme · @source_two",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Rejected", {
+        description: "Card Two Meme",
+        source: "@source_two",
+        intent: "reject",
       });
       expect(screen.queryByTestId("swipe-sync-pill")).not.toBeInTheDocument();
     });
@@ -307,7 +318,7 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+      expect(tgToastMock.error).toHaveBeenCalledWith("Action failed", {
         description: "Valkey write failed",
       });
     });
@@ -325,8 +336,10 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith("Sent to batch", {
-        description: "Pending card two · @ok_src",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Sent to batch", {
+        description: "Pending card two",
+        source: "@ok_src",
+        intent: "batch",
       });
       expect(screen.queryByTestId("swipe-sync-pill")).not.toBeInTheDocument();
     });
@@ -361,7 +374,7 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     fireEvent.click(rejectBtn);
 
     await waitFor(() => {
-      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+      expect(tgToastMock.error).toHaveBeenCalledWith("Action failed", {
         description: "Valkey write failed",
       });
     });
@@ -407,8 +420,10 @@ describe("SwipeReviewPage & SwipeDeck", () => {
 
     await waitFor(() => {
       expect(apiMock.postAction).toHaveBeenCalledTimes(1);
-      expect(toastMock.success).toHaveBeenCalledWith("Published", {
-        description: "Still on top · @memes_channel",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Published", {
+        description: "Still on top",
+        source: "@memes_channel",
+        intent: "publish",
       });
     });
 
@@ -574,7 +589,7 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledTimes(4);
+      expect(tgToastMock.action).toHaveBeenCalledTimes(4);
       expect(screen.queryByTestId("swipe-sync-pill")).not.toBeInTheDocument();
     });
   });
@@ -619,8 +634,10 @@ describe("SwipeReviewPage & SwipeDeck", () => {
         origin: "suggestions",
         paths: ["photos/sug-1-1.jpg"],
       });
-      expect(toastMock.success).toHaveBeenCalledWith("Sent to batch", {
-        description: "Community suggestion meme · @user_sub",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Sent to batch", {
+        description: "Community suggestion meme",
+        source: "@user_sub",
+        intent: "batch",
       });
     });
   });

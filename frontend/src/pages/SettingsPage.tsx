@@ -15,7 +15,6 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorState, LoadingState } from "@/components/ui/PageState";
@@ -24,6 +23,7 @@ import {
   type TelegramPeerColor,
 } from "@/components/ui/TelegramAvatar";
 import { api } from "@/lib/api";
+import { tgToast } from "@/lib/telegram-toast";
 import type { SupportedLanguage } from "@/lib/i18n";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -112,7 +112,7 @@ export function SettingsPage() {
     onSuccess: async (payload) => {
       syncedChannelsRef.current = payload.selected_chats;
       setDraftChannels(payload.selected_chats);
-      toast.success(t("settingsSaveSuccess"), {
+      tgToast.success(t("settingsSaveSuccess"), {
         description: t("settingsSavedCount", {
           count: payload.selected_chats.length,
         }),
@@ -122,7 +122,7 @@ export function SettingsPage() {
         queryClient.invalidateQueries({ queryKey: ["events"] }),
       ]);
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => tgToast.error(error.message),
   });
 
   const languageOptions = useMemo(() => {

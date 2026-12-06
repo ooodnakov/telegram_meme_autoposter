@@ -32,9 +32,11 @@ const apiMock = vi.hoisted(() => ({
   resetLeaderboard: vi.fn(),
 }));
 
-const toastMock = vi.hoisted(() => ({
-  error: vi.fn(),
+const tgToastMock = vi.hoisted(() => ({
+  action: vi.fn(),
   success: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
 }));
 
 const renderedChartOptions = vi.hoisted(
@@ -42,8 +44,11 @@ const renderedChartOptions = vi.hoisted(
 );
 
 vi.mock("sonner", () => ({
-  toast: toastMock,
   Toaster: () => null,
+}));
+
+vi.mock("@/lib/telegram-toast", () => ({
+  tgToast: tgToastMock,
 }));
 
 vi.mock("@/components/charts/EChart", async () => {
@@ -638,8 +643,10 @@ describe("StatsPage and LeaderboardPage UI integration", () => {
     apiMock.resetStats.mockReset();
     apiMock.getLeaderboard.mockReset();
     apiMock.resetLeaderboard.mockReset();
-    toastMock.error.mockReset();
-    toastMock.success.mockReset();
+    tgToastMock.action.mockReset();
+    tgToastMock.error.mockReset();
+    tgToastMock.info.mockReset();
+    tgToastMock.success.mockReset();
 
     apiMock.getSession.mockResolvedValue({
       user_id: 1,
@@ -730,7 +737,7 @@ describe("StatsPage and LeaderboardPage UI integration", () => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["dashboard"] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["events"] });
     });
-    expect(toastMock.success).toHaveBeenCalledWith("Reset complete");
+    expect(tgToastMock.success).toHaveBeenCalledWith("Reset complete");
   });
 
   it("renders LeaderboardPage podium, tabs, search filtering, proportion bars, and AlertDialog reset invalidating leaderboard/stats/dashboard/events (FE-14)", async () => {
@@ -796,7 +803,7 @@ describe("StatsPage and LeaderboardPage UI integration", () => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["dashboard"] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["events"] });
     });
-    expect(toastMock.success).toHaveBeenCalledWith("Reset complete");
+    expect(tgToastMock.success).toHaveBeenCalledWith("Reset complete");
   });
 
   it("renders StatsPage ECharts using Telegram Night palette when dark theme is stored", async () => {

@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { api, type SessionPayload } from "@/lib/api";
 import { getPublicConfig } from "@/lib/config";
 import {
@@ -16,6 +15,7 @@ import {
   type SupportedLanguage,
   type TranslationKey,
 } from "@/lib/i18n";
+import { tgToast } from "@/lib/telegram-toast";
 
 export interface SessionContextValue {
   session: SessionPayload | null;
@@ -70,7 +70,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       await queryClient.invalidateQueries({ queryKey: ["session"] });
     },
     onError: (err: Error) => {
-      toast.error(err.message);
+      tgToast.error(err.message);
     },
   });
 
@@ -85,7 +85,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       queryClient.setQueryData(["session"], null);
     },
     onError: (err: Error) => {
-      toast.error(err.message);
+      tgToast.error(err.message);
     },
   });
 

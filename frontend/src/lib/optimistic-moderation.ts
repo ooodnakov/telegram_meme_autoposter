@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { toast } from "sonner";
 import type {
   DashboardSummary,
   MediaGroup,
@@ -8,6 +7,7 @@ import type {
   QueueItem,
 } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
+import { tgToast, type TelegramToastIntent } from "@/lib/telegram-toast";
 
 export type OptimisticScope =
   | "posts"
@@ -213,59 +213,143 @@ function getPathBasename(path?: string | null): string {
   return segments[segments.length - 1] ?? path;
 }
 
+const AUTO_GENERATED_FILENAME_RE =
+  /^(?:batch_)?processed_(?:photo|video|media|animation)_/i;
+
+export interface ToastMediaLabels {
+  photo: string;
+  video: string;
+  album: string;
+}
+
+export interface FormattedToastPayload {
+  description?: string;
+  source?: string;
+}
+
+function getReadableFallbackLabel(
+  firstName: string,
+  kind?: string | null,
+  extraCount = 0,
+  mediaLabels?: ToastMediaLabels,
+): string | undefined {
+  if (!firstName || AUTO_GENERATED_FILENAME_RE.test(firstName)) {
+    const isVideo = kind === "video" || /video/i.test(firstName);
+    if (extraCount > 0) {
+      const albumLabel = mediaLabels?.album ?? "Album";
+      return `${albumLabel} (${extraCount + 1})`;
+    }
+    return isVideo
+      ? (mediaLabels?.video ?? "Video")
+      : (mediaLabels?.photo ?? "Photo");
+  }
+
+  const truncatedName = truncateToastText(firstName, 44);
+  return extraCount > 0 ? `${truncatedName} (+${extraCount})` : truncatedName;
+}
+
+export function formatMediaGroupToastPayload(
+  group?: MediaGroup | null,
+  fallbackPaths?: readonly string[],
+  mediaLabels?: ToastMediaLabels,
+): FormattedToastPayload {
+  const rawCaption = group?.caption || group?.items[0]?.caption || "";
+  const caption = truncateToastText(rawCaption, 60);
+  const firstItem = group?.items[0];
+  const firstName =
+    firstItem?.name || getPathBasename(fallbackPaths?.[0]);
+  const source = (group?.source || firstItem?.source || "").trim() || undefined;
+  const extraCount =
+    group && group.items.length > 1 ? group.items.length - 1 : 0;
+
+  const description =
+    caption ||
+    (firstItem || firstName
+      ? getReadableFallbackLabel(firstName, firstItem?.kind, extraCount, mediaLabels)
+      : undefined);
+
+  return {
+    description: description && description !== source ? description : undefined,
+    source,
+  };
+}
+
 export function formatMediaGroupToastDescription(
   group?: MediaGroup | null,
   fallbackPaths?: readonly string[],
+  mediaLabels?: ToastMediaLabels,
 ): string | undefined {
-  const rawCaption = group?.caption || group?.items[0]?.caption || "";
-  const caption = truncateToastText(rawCaption, 60);
-  const firstName =
-    group?.items[0]?.name || getPathBasename(fallbackPaths?.[0]);
-  const source = (group?.source || group?.items[0]?.source || "").trim();
-
-  let primary = caption;
-  if (!primary && firstName) {
-    const truncatedName = truncateToastText(firstName, 44);
-    const extraCount = group && group.items.length > 1 ? group.items.length - 1 : 0;
-    primary = extraCount > 0 ? `${truncatedName} (+${extraCount})` : truncatedName;
+  const { description, source } = formatMediaGroupToastPayload(
+    group,
+    fallbackPaths,
+    mediaLabels,
+  );
+  if (description && source) {
+    return `${description} · ${source}`;
   }
-
-  if (primary && source && primary !== source) {
-    return `${primary} · ${source}`;
-  }
-  if (primary) {
-    return primary;
-  }
-  if (source) {
-    return source;
-  }
-  return undefined;
+  return description ?? source;
 }
 
-export function formatQueueItemToastDescription(
+export function formatQueueItemToastPayload(
   item?: QueueItem | null,
   prefix?: string,
-): string | undefined {
+  mediaLabels?: ToastMediaLabels,
+): FormattedToastPayload {
   const rawCaption = item?.caption || "";
+  const caption = truncateToastText(rawCaption, 52);
+  const rawName = item?.name || getPathBasename(item?.path);
   const label =
-    truncateToastText(rawCaption, 52) ||
-    truncateToastText(item?.name || getPathBasename(item?.path), 40);
-  const source = item?.source?.trim() ?? "";
+    caption ||
+    (item || rawName
+      ? getReadableFallbackLabel(rawName, item?.kind, 0, mediaLabels)
+      : undefined);
+  const source = item?.source?.trim() || undefined;
 
   const parts: string[] = [];
   if (prefix?.trim()) {
     parts.push(prefix.trim());
   }
-  if (label) {
+  if (label && label !== source) {
     parts.push(label);
-  } else if (source) {
-    parts.push(source);
-  }
-  if (label && source && label !== source && !prefix) {
-    parts.push(source);
   }
 
-  return parts.length > 0 ? parts.join(" · ") : undefined;
+  return {
+    description: parts.length > 0 ? parts.join(" · ") : undefined,
+    source,
+  };
+}
+
+export function formatQueueItemToastDescription(
+  item?: QueueItem | null,
+  prefix?: string,
+  mediaLabels?: ToastMediaLabels,
+): string | undefined {
+  const { description, source } = formatQueueItemToastPayload(
+    item,
+    prefix,
+    mediaLabels,
+  );
+  if (description && source && !prefix) {
+    return `${description} · ${source}`;
+  }
+  return description ?? source;
+}
+
+export function getModerationActionToastIntent(
+  action: ModerationActionKind,
+): TelegramToastIntent {
+  switch (action) {
+    case "ok":
+      return "batch";
+    case "schedule":
+      return "schedule";
+    case "push":
+      return "publish";
+    case "notok":
+      return "reject";
+    case "remove_batch":
+      return "delete";
+  }
 }
 
 export function getModerationActionToastKey(
@@ -721,16 +805,20 @@ function restoreRemovedGroupsToCaches(
   }
 }
 
+export interface OptimisticToastConfig {
+  title: string;
+  description?: string;
+  source?: string;
+  intent?: TelegramToastIntent;
+}
+
 export interface OptimisticGroupRemovalOptions {
   queryClient: QueryClient;
   scope: Exclude<OptimisticScope, "queue">;
   paths: string[];
   dashboardDeltas?: DashboardCountDeltas;
   request: () => Promise<unknown>;
-  successToast: {
-    title: string;
-    description?: string;
-  };
+  successToast: OptimisticToastConfig;
   errorToastTitle: string;
   onRollback?: () => void;
   invalidationKeys?: ReadonlyArray<string>;
@@ -798,12 +886,11 @@ export function runOptimisticGroupRemoval(
       scopeCounts[scope] = Math.max(0, scopeCounts[scope] - 1);
       notifyListeners();
 
-      toast.success(
-        successToast.title,
-        successToast.description
-          ? { description: successToast.description }
-          : undefined,
-      );
+      tgToast.action(successToast.title, {
+        description: successToast.description,
+        source: successToast.source,
+        intent: successToast.intent ?? "success",
+      });
 
       if (inFlightCount === 0) {
         void flushPostSettleInvalidation(queryClient, epoch, invalidationKeys);
@@ -831,7 +918,7 @@ export function runOptimisticGroupRemoval(
       onRollback?.();
       notifyListeners();
 
-      toast.error(errorToastTitle, {
+      tgToast.error(errorToastTitle, {
         description: formatErrorMessage(error),
       });
 
@@ -858,10 +945,7 @@ export interface OptimisticQueueRemovalOptions {
   path: string;
   dashboardDeltas?: DashboardCountDeltas;
   request: () => Promise<unknown>;
-  successToast: {
-    title: string;
-    description?: string;
-  };
+  successToast: OptimisticToastConfig;
   errorToastTitle: string;
   onRollback?: () => void;
   invalidationKeys?: ReadonlyArray<string>;
@@ -948,12 +1032,11 @@ export function runOptimisticQueueRemoval(
       scopeCounts.queue = Math.max(0, scopeCounts.queue - 1);
       notifyListeners();
 
-      toast.success(
-        successToast.title,
-        successToast.description
-          ? { description: successToast.description }
-          : undefined,
-      );
+      tgToast.action(successToast.title, {
+        description: successToast.description,
+        source: successToast.source,
+        intent: successToast.intent ?? "success",
+      });
 
       if (inFlightCount === 0) {
         void flushPostSettleInvalidation(queryClient, epoch, invalidationKeys);
@@ -1010,7 +1093,7 @@ export function runOptimisticQueueRemoval(
       onRollback?.();
       notifyListeners();
 
-      toast.error(errorToastTitle, {
+      tgToast.error(errorToastTitle, {
         description: formatErrorMessage(error),
       });
 
@@ -1032,10 +1115,7 @@ export interface OptimisticQueueRescheduleOptions {
   path: string;
   scheduledAt: string;
   request: () => Promise<unknown>;
-  successToast: {
-    title: string;
-    description?: string;
-  };
+  successToast: OptimisticToastConfig;
   errorToastTitle: string;
   onRollback?: () => void;
   invalidationKeys?: ReadonlyArray<string>;
@@ -1167,12 +1247,11 @@ export function runOptimisticQueueReschedule(
       notifyListeners();
 
       if (isLatestVersion) {
-        toast.success(
-          successToast.title,
-          successToast.description
-            ? { description: successToast.description }
-            : undefined,
-        );
+        tgToast.action(successToast.title, {
+          description: successToast.description,
+          source: successToast.source,
+          intent: successToast.intent ?? "schedule",
+        });
       }
 
       if (inFlightCount === 0) {
@@ -1222,7 +1301,7 @@ export function runOptimisticQueueReschedule(
         onRollback?.();
         notifyListeners();
 
-        toast.error(errorToastTitle, {
+        tgToast.error(errorToastTitle, {
           description: formatErrorMessage(error),
         });
 

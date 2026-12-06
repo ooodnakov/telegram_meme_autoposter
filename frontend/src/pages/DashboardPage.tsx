@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   BarChart3,
   CheckCheck,
+  CheckCircle2,
   ChevronRight,
   Clock,
   FileText,
@@ -14,8 +15,13 @@ import {
   Layers,
   Lightbulb,
   RefreshCw,
+  RotateCcw,
+  Send,
+  Settings2,
   Trash2,
   User,
+  Workflow,
+  XCircle,
   type LucideIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -28,6 +34,7 @@ import {
   type TelegramPeerColor,
 } from "@/components/ui/TelegramAvatar";
 import {
+  TelegramBubbleTail,
   TelegramDatePill,
   TelegramInlineKeyboard,
 } from "@/components/ui/TelegramInlineKeyboard";
@@ -39,6 +46,7 @@ import {
   getEventPrimarySource,
   humanizeEventAction,
   humanizeEventKey,
+  type EventIntent,
 } from "@/lib/event-log";
 import {
   formatItemCount,
@@ -307,9 +315,69 @@ function DashboardSkeleton({
   );
 }
 
+const EVENT_INTENT_AVATAR_COLOR: Record<EventIntent, TelegramPeerColor> = {
+  success: "green",
+  warning: "amber",
+  destructive: "red",
+  primary: "blue",
+};
+
+function getRecentEventIcon(
+  action: string | null | undefined,
+  origin: string | null | undefined,
+  intent: EventIntent,
+): LucideIcon {
+  const normalizedAction = (action ?? "").toLowerCase();
+  const normalizedOrigin = (origin ?? "").toLowerCase();
+  if (normalizedAction.includes("restore")) {
+    return RotateCcw;
+  }
+  if (
+    normalizedAction.includes("delete") ||
+    normalizedAction.includes("reset") ||
+    normalizedAction.includes("remove")
+  ) {
+    return Trash2;
+  }
+  if (
+    normalizedAction.includes("reject") ||
+    normalizedAction.includes("notok") ||
+    normalizedAction.includes("fail")
+  ) {
+    return XCircle;
+  }
+  if (
+    normalizedAction.includes("push") ||
+    normalizedAction.includes("publish") ||
+    normalizedAction.includes("send")
+  ) {
+    return Send;
+  }
+  if (normalizedAction.includes("schedule") || normalizedAction.includes("queue")) {
+    return Clock;
+  }
+  if (normalizedAction.includes("job") || normalizedOrigin === "jobs") {
+    return Workflow;
+  }
+  if (normalizedAction.includes("setting") || normalizedOrigin === "settings") {
+    return Settings2;
+  }
+  if (intent === "success") {
+    return CheckCircle2;
+  }
+  if (intent === "warning") {
+    return Clock;
+  }
+  if (intent === "destructive") {
+    return XCircle;
+  }
+  return Activity;
+}
+
 function RecentEventBubble({ event }: { event: EventEntry }) {
   const { language, t } = useSession();
   const intent = getEventIntent(event.action);
+  const avatarIcon = getRecentEventIcon(event.action, event.origin, intent);
   const source = getEventPrimarySource(event);
   const actor =
     event.actor != null && String(event.actor).trim() !== ""
@@ -320,66 +388,83 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
   );
   const firstItemName = event.items[0]?.name;
 
+  const timeStamp = (
+    <time
+      dateTime={event.timestamp ?? undefined}
+      title={formatDisplayDate(event.timestamp)}
+      className="ml-auto shrink-0 self-end pl-3 text-[11px] leading-4 text-text-secondary tabular-nums"
+    >
+      {formatShortTime(event.timestamp)}
+    </time>
+  );
+
   return (
-    <li className="tg-bubble space-y-2 px-3.5 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant={intent}>
-            {humanizeEventAction(event.action, language)}
-          </Badge>
-          {event.origin ? (
-            <Badge variant="muted">
-              {humanizeEventAction(event.origin, language)}
+    <li className="flex items-end gap-2">
+      <TelegramAvatar
+        icon={avatarIcon}
+        color={EVENT_INTENT_AVATAR_COLOR[intent]}
+        size="xs"
+        className="h-8 w-8 self-end"
+        iconClassName="h-4 w-4"
+      />
+
+      <div className="relative min-w-0 max-w-[min(100%,520px)]">
+        <TelegramBubbleTail />
+        <div className="tg-bubble tg-bubble-with-tail relative z-[2] w-fit max-w-full space-y-1.5 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant={intent}>
+              {humanizeEventAction(event.action, language)}
             </Badge>
-          ) : null}
-          {event.items.length > 0 ? (
-            <span className="text-xs text-text-secondary tabular-nums">
-              {formatItemCount(event.items.length, language)}
+            {event.origin ? (
+              <Badge variant="muted">
+                {humanizeEventAction(event.origin, language)}
+              </Badge>
+            ) : null}
+            {event.items.length > 0 ? (
+              <span className="text-xs text-text-secondary tabular-nums">
+                {formatItemCount(event.items.length, language)}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-end gap-x-2.5 gap-y-1 text-xs text-text-secondary">
+            <span className="inline-flex items-center gap-1 font-medium text-tg-link">
+              <User className="h-3.5 w-3.5 shrink-0 opacity-85" />
+              <span>{actor}</span>
             </span>
+            {source ? (
+              <span className="max-w-[220px] truncate">
+                {t("submittedVia", { source })}
+              </span>
+            ) : null}
+            {firstItemName ? (
+              <code className="max-w-[220px] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
+                {firstItemName}
+              </code>
+            ) : null}
+            {extraEntries.length === 0 ? timeStamp : null}
+          </div>
+
+          {extraEntries.length > 0 ? (
+            <div className="flex flex-wrap items-end gap-1.5">
+              {extraEntries.map(([key, value]) => (
+                <span
+                  key={key}
+                  className="inline-flex items-baseline gap-1.5 rounded-[8px] bg-surface-2 px-2 py-0.5 text-xs tabular-nums"
+                >
+                  <span className="text-text-secondary">
+                    {humanizeEventKey(key, language)}:
+                  </span>
+                  <span className="font-medium text-text">
+                    {formatExtraValue(value)}
+                  </span>
+                </span>
+              ))}
+              {timeStamp}
+            </div>
           ) : null}
         </div>
-        <time
-          title={formatDisplayDate(event.timestamp)}
-          className="font-mono text-[11.5px] text-text-secondary tabular-nums"
-        >
-          {formatShortTime(event.timestamp)}
-        </time>
       </div>
-
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
-        <span className="inline-flex items-center gap-1 font-medium text-tg-link">
-          <User className="h-3.5 w-3.5 shrink-0 opacity-85" />
-          <span>{actor}</span>
-        </span>
-        {source ? (
-          <span className="max-w-[240px] truncate">
-            {t("submittedVia", { source })}
-          </span>
-        ) : null}
-        {firstItemName ? (
-          <code className="max-w-[260px] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
-            {firstItemName}
-          </code>
-        ) : null}
-      </div>
-
-      {extraEntries.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5">
-          {extraEntries.map(([key, value]) => (
-            <span
-              key={key}
-              className="inline-flex items-baseline gap-1.5 rounded-[8px] bg-surface-2 px-2 py-1 text-xs tabular-nums"
-            >
-              <span className="text-text-secondary">
-                {humanizeEventKey(key, language)}:
-              </span>
-              <span className="font-medium text-text">
-                {formatExtraValue(value)}
-              </span>
-            </span>
-          ))}
-        </div>
-      ) : null}
     </li>
   );
 }
@@ -804,11 +889,11 @@ export function DashboardPage() {
                 className="shadow-[var(--tg-bubble-shadow)]"
               />
             ) : (
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {eventDayGroups.map((dayGroup) => (
-                  <div key={dayGroup.dayKey} className="space-y-2.5">
+                  <div key={dayGroup.dayKey} className="space-y-1.5">
                     <TelegramDatePill>{dayGroup.label}</TelegramDatePill>
-                    <ol className="space-y-2.5">
+                    <ol className="space-y-1.5">
                       {dayGroup.events.map((event, index) => (
                         <RecentEventBubble
                           key={`${event.timestamp ?? "event"}-${event.action ?? "action"}-${index}`}

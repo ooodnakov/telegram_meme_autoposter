@@ -8,7 +8,8 @@ import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { api, type MediaGroup } from "@/lib/api";
 import {
-  formatMediaGroupToastDescription,
+  formatMediaGroupToastPayload,
+  getModerationActionToastIntent,
   getModerationActionToastKey,
   getModerationDashboardDeltas,
   getVisibleMediaGroups,
@@ -160,6 +161,11 @@ export function SwipeReviewPage() {
   const handleAction = useCallback(
     (group: MediaGroup, action: SwipeAction) => {
       const paths = group.items.map((item) => item.path);
+      const toastPayload = formatMediaGroupToastPayload(group, paths, {
+        photo: t("photo"),
+        video: t("video"),
+        album: t("album"),
+      });
       void runOptimisticGroupRemoval({
         queryClient,
         scope: sourceTab,
@@ -173,7 +179,9 @@ export function SwipeReviewPage() {
           }),
         successToast: {
           title: t(getModerationActionToastKey(action)),
-          description: formatMediaGroupToastDescription(group, paths),
+          description: toastPayload.description,
+          source: toastPayload.source,
+          intent: getModerationActionToastIntent(action),
         },
         errorToastTitle: t("toastActionFailed"),
       });

@@ -9,6 +9,7 @@ export type TelegramPeerColor =
   | "violet"
   | "teal"
   | "rose"
+  | "red"
   | "sky"
   | "indigo"
   | "amber"
@@ -23,6 +24,7 @@ const peerColorClasses: Record<TelegramPeerColor, string> = {
   violet: "bg-gradient-to-b from-[#9882F5] to-[#6E56CF] text-white",
   teal: "bg-gradient-to-b from-[#45C1C6] to-[#269BA3] text-white",
   rose: "bg-gradient-to-b from-[#F06C78] to-[#D64556] text-white",
+  red: "bg-gradient-to-b from-[#F26464] to-[#D93838] text-white",
   sky: "bg-gradient-to-b from-[#54B7F5] to-[#2C91D8] text-white",
   indigo: "bg-gradient-to-b from-[#6F8DF5] to-[#4865D4] text-white",
   amber: "bg-gradient-to-b from-[#F5B442] to-[#DA8E1E] text-white",

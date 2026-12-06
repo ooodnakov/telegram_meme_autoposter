@@ -9,7 +9,6 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
-import { toast } from "sonner";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -19,6 +18,7 @@ import {
   type TelegramPeerColor,
 } from "@/components/ui/TelegramAvatar";
 import { api, type JobRecord } from "@/lib/api";
+import { tgToast } from "@/lib/telegram-toast";
 import { formatDisplayDate } from "@/lib/datetime";
 import type { TranslationKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -328,28 +328,28 @@ export function JobsPage() {
   const runMutation = useMutation({
     mutationFn: (jobName: string) => api.runJob(jobName),
     onSuccess: async () => {
-      toast.success(t("jobStarted"));
+      tgToast.success(t("jobStarted"));
       await invalidateAfterJobAction();
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => tgToast.error(error.message),
   });
 
   const pauseMutation = useMutation({
     mutationFn: (jobName: string) => api.pauseJob(jobName),
     onSuccess: async () => {
-      toast.success(t("jobPaused"));
+      tgToast.info(t("jobPaused"));
       await invalidateAfterJobAction();
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => tgToast.error(error.message),
   });
 
   const resumeMutation = useMutation({
     mutationFn: (jobName: string) => api.resumeJob(jobName),
     onSuccess: async () => {
-      toast.success(t("jobResumed"));
+      tgToast.success(t("jobResumed"));
       await invalidateAfterJobAction();
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => tgToast.error(error.message),
   });
 
   if (query.isLoading) {

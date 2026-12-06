@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { CalendarClock, Layers3, RefreshCw, Send, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import {
   MediaGroupCard,
   TelegramInlineButton,
@@ -29,13 +28,15 @@ import { formatDisplayDate, normalizeScheduledAtForApi } from "@/lib/datetime";
 import { formatItemCount } from "@/lib/i18n";
 import {
   ALL_MODERATION_INVALIDATION_KEYS,
-  formatMediaGroupToastDescription,
+  formatMediaGroupToastPayload,
+  getModerationActionToastIntent,
   getModerationActionToastKey,
   getModerationDashboardDeltas,
   getVisibleMediaGroups,
   runOptimisticGroupRemoval,
   useOptimisticModeration,
 } from "@/lib/optimistic-moderation";
+import { tgToast } from "@/lib/telegram-toast";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { batchRoute } from "@/router";
@@ -124,17 +125,17 @@ export function BatchPage() {
         result.processed_groups > 0
           ? formatItemCount(result.processed_groups, language)
           : undefined;
-      toast.success(
-        t("batchSent"),
-        description ? { description } : undefined,
-      );
+      tgToast.action(t("batchSent"), {
+        description,
+        intent: "publish",
+      });
       if (page !== 1) {
         void navigate({ to: "/batch", search: { page: 1 }, replace: true });
       }
       await invalidateBatchCaches();
     },
     onError: (error: Error) => {
-      toast.error(t("toastActionFailed"), { description: error.message });
+      tgToast.error(t("toastActionFailed"), { description: error.message });
     },
   });
 
@@ -155,9 +156,15 @@ export function BatchPage() {
       return next;
     });
 
-    const itemLabel = formatMediaGroupToastDescription(group, paths);
+    const toastPayload = formatMediaGroupToastPayload(group, paths, {
+      photo: t("photo"),
+      video: t("video"),
+      album: t("album"),
+    });
     const displayDate = formatDisplayDate(scheduledAt);
-    const description = itemLabel ? `${displayDate} · ${itemLabel}` : displayDate;
+    const description = toastPayload.description
+      ? `${displayDate} · ${toastPayload.description}`
+      : displayDate;
 
     void runOptimisticGroupRemoval({
       queryClient,
@@ -173,6 +180,8 @@ export function BatchPage() {
       successToast: {
         title: t("toastScheduled"),
         description,
+        source: toastPayload.source,
+        intent: "schedule",
       },
       errorToastTitle: t("toastScheduleFailed"),
       onRollback: () => {
@@ -192,6 +201,11 @@ export function BatchPage() {
 
   const handleBatchAction = (group: MediaGroup, action: BatchAction) => {
     const paths = group.items.map((item) => item.path);
+    const toastPayload = formatMediaGroupToastPayload(group, paths, {
+      photo: t("photo"),
+      video: t("video"),
+      album: t("album"),
+    });
     void runOptimisticGroupRemoval({
       queryClient,
       scope: "batch",
@@ -205,7 +219,9 @@ export function BatchPage() {
         }),
       successToast: {
         title: t(getModerationActionToastKey(action)),
-        description: formatMediaGroupToastDescription(group, paths),
+        description: toastPayload.description,
+        source: toastPayload.source,
+        intent: getModerationActionToastIntent(action),
       },
       errorToastTitle: t("toastActionFailed"),
     });
@@ -222,7 +238,7 @@ export function BatchPage() {
     return (
       <div>
         <PageHeader title={t("itemsInBatch")} />
-        <div className="mx-auto w-full max-w-[1360px] pt-5">
+        <div className="mx-auto w-full max-w-[680px] pt-5">
           <LoadingState
             label={t("loading")}
             className="shadow-[var(--tg-bubble-shadow)]"
@@ -236,7 +252,7 @@ export function BatchPage() {
     return (
       <div>
         <PageHeader title={t("itemsInBatch")} />
-        <div className="mx-auto w-full max-w-[1360px] pt-5">
+        <div className="mx-auto w-full max-w-[680px] pt-5">
           <ErrorState
             message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
             retryLabel={t("retry")}
@@ -316,7 +332,7 @@ export function BatchPage() {
         }
       />
 
-      <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-4 sm:pt-5">
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
@@ -329,7 +345,7 @@ export function BatchPage() {
             className="shadow-[var(--tg-bubble-shadow)]"
           />
         ) : (
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+          <div className="flex flex-col gap-3.5">
             {visible.items.map((group) => {
               const paths = group.items.map((item) => item.path);
               const groupKey = getGroupKey(paths);

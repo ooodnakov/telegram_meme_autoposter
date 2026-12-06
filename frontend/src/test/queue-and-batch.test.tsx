@@ -31,14 +31,19 @@ const apiMock = vi.hoisted(() => ({
   deleteTrash: vi.fn(),
 }));
 
-const toastMock = vi.hoisted(() => ({
-  error: vi.fn(),
+const tgToastMock = vi.hoisted(() => ({
+  action: vi.fn(),
   success: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
-  toast: toastMock,
   Toaster: () => null,
+}));
+
+vi.mock("@/lib/telegram-toast", () => ({
+  tgToast: tgToastMock,
 }));
 
 vi.mock("@/lib/api", async () => {
@@ -151,7 +156,14 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
 
     expect(await screen.findByText("Morning cat meme")).toBeInTheDocument();
     expect(screen.getAllByTestId("queue-day-divider")).toHaveLength(1);
-    expect(screen.getByText("Forwarded from @cats_daily")).toBeInTheDocument();
+    const forwardedLabel = screen.getByText("Forwarded from @cats_daily");
+    const queueImg = screen.getByRole("img");
+    expect(forwardedLabel).toBeInTheDocument();
+    expect(
+      forwardedLabel.compareDocumentPosition(queueImg) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(queueImg).toHaveClass("object-contain");
 
     const saveButton = screen.getByRole("button", { name: "Save" });
     expect(saveButton).toHaveClass("tg-inline-btn");
@@ -176,7 +188,7 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     const [submittedPath, submittedIso] = apiMock.scheduleQueue.mock.calls[0];
     expect(submittedPath).toBe("photos/scheduled-cat.jpg");
     expect(submittedIso).toMatch(ISO_UTC_RE);
-    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(tgToastMock.action).not.toHaveBeenCalled();
 
     await act(async () => {
       dSaveOk.resolve({ status: "ok" });
@@ -184,15 +196,17 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith(
+      expect(tgToastMock.action).toHaveBeenCalledWith(
         "Schedule updated",
         expect.objectContaining({
           description: expect.stringContaining("Morning cat meme"),
+          source: "@cats_daily",
+          intent: "schedule",
         }),
       );
     });
 
-    // Trigger a second reschedule that fails -> rolls back draft and fires toast.error
+    // Trigger a second reschedule that fails -> rolls back draft and fires tgToast.error
     fireEvent.click(pickerTrigger!);
     fireEvent.click(await screen.findByRole("button", { name: "+3 hours" }));
     expect(saveButton).toBeEnabled();
@@ -204,7 +218,7 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.error).toHaveBeenCalledWith("Failed to update schedule", {
+      expect(tgToastMock.error).toHaveBeenCalledWith("Failed to update schedule", {
         description: "Invalid schedule slot",
       });
       expect(saveButton).toBeEnabled();
@@ -252,7 +266,7 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+      expect(tgToastMock.error).toHaveBeenCalledWith("Action failed", {
         description: "Redis timeout",
       });
     });
@@ -270,8 +284,10 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
 
     await waitFor(() => {
       expect(apiMock.unscheduleQueue).toHaveBeenCalledWith("photos/return-me.jpg");
-      expect(toastMock.success).toHaveBeenCalledWith("Returned to posts", {
-        description: "Return to posts test · @source_chan",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Returned to posts", {
+        description: "Return to posts test",
+        source: "@source_chan",
+        intent: "restore",
       });
     });
 
@@ -399,16 +415,20 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith(
+      expect(tgToastMock.action).toHaveBeenCalledWith(
         "Scheduled",
         expect.objectContaining({
           description: expect.stringContaining("Batch meme one"),
+          source: "@batch_source",
+          intent: "schedule",
         }),
       );
-      expect(toastMock.success).toHaveBeenCalledWith("Published", {
-        description: "Batch meme two · @batch_source",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Published", {
+        description: "Batch meme two",
+        source: "@batch_source",
+        intent: "publish",
       });
-      expect(toastMock.error).toHaveBeenCalledWith("Action failed", {
+      expect(tgToastMock.error).toHaveBeenCalledWith("Action failed", {
         description: "MinIO delete failed",
       });
     });
@@ -440,8 +460,9 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     await waitFor(() => {
       expect(apiMock.sendBatch).toHaveBeenCalledTimes(1);
     });
-    expect(toastMock.success).toHaveBeenCalledWith("Batch sent", {
+    expect(tgToastMock.action).toHaveBeenCalledWith("Batch sent", {
       description: "1 item",
+      intent: "publish",
     });
   });
 
@@ -533,10 +554,12 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     });
 
     await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith("Restored from trash", {
-        description: "Trashed meme one · @old_source",
+      expect(tgToastMock.action).toHaveBeenCalledWith("Restored from trash", {
+        description: "Trashed meme one",
+        source: "@old_source",
+        intent: "restore",
       });
-      expect(toastMock.error).toHaveBeenCalledWith("Failed to delete", {
+      expect(tgToastMock.error).toHaveBeenCalledWith("Failed to delete", {
         description: "Bucket read-only",
       });
     });

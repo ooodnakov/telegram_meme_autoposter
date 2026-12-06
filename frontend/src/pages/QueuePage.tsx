@@ -18,7 +18,9 @@ import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
+import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
 import {
+  TelegramBubbleTail,
   TelegramDatePill,
   TelegramInlineButton,
   TelegramInlineKeyboard,
@@ -36,12 +38,13 @@ import {
   type TranslationKey,
 } from "@/lib/i18n";
 import {
-  formatQueueItemToastDescription,
+  formatQueueItemToastPayload,
   getVisibleQueueItems,
   runOptimisticQueueRemoval,
   runOptimisticQueueReschedule,
   useOptimisticModeration,
 } from "@/lib/optimistic-moderation";
+import { resolveMediaPeer } from "@/lib/telegram-peer";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { queueRoute } from "@/router";
@@ -232,75 +235,36 @@ function QueueRow({
   onOpenPreview,
 }: QueueRowProps) {
   const { language, t } = useSession();
-  const hasCaption = Boolean(item.caption?.trim());
+  const caption = item.caption?.trim() ?? "";
   const relative = formatRelativeTime(item.scheduled_at, language);
+  const peer = item.source
+    ? resolveMediaPeer(item.source)
+    : { color: "violet" as const, icon: Clock3 };
 
   return (
     <article className="flex flex-col">
-      {/* Authentic Telegram Scheduled Media Message Bubble */}
-      <div className="tg-bubble flex flex-1 flex-col overflow-hidden">
-        {/* Flush edge-to-edge media preview */}
-        <div className="w-full bg-black/5 dark:bg-black/25">
-          <div className="group relative aspect-[4/3] overflow-hidden">
-            {item.kind === "image" ? (
-              item.url?.trim() ? (
-                <button
-                  type="button"
-                  onClick={onOpenPreview}
-                  aria-label={t("openFullscreen")}
-                  className="relative block h-full w-full cursor-pointer focus-visible:outline-none"
-                >
-                  <img
-                    src={item.url}
-                    alt={item.caption ?? item.name}
-                    loading="lazy"
-                    className="h-full w-full object-cover"
-                  />
-                  <span className="pointer-events-none absolute right-2 bottom-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100">
-                    <Expand className="h-3.5 w-3.5" />
-                  </span>
-                </button>
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-surface-2 text-text-muted">
-                  <Images className="h-7 w-7" />
-                </div>
-              )
-            ) : (
-              <div className="relative h-full w-full bg-black">
-                <video
-                  src={item.url}
-                  controls
-                  preload="metadata"
-                  playsInline
-                  className="h-full w-full object-contain"
-                />
-                <div className="absolute top-2 left-2 flex items-center gap-1.5">
-                  <span className="pointer-events-none inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
-                    <Film className="h-3 w-3" />
-                    <span>{t("video")}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onOpenPreview}
-                    aria-label={t("openFullscreen")}
-                    className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
-                  >
-                    <Expand className="h-3 w-3" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+      <div className="flex items-end gap-2">
+        <TelegramAvatar
+          color={peer.color}
+          size="sm"
+          label={peer.label}
+          icon={peer.icon}
+          className="self-end"
+        />
 
-        {/* Message Bubble Body */}
-        <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5 px-3.5 py-2.5">
-          <div className="space-y-2">
+        {/* Authentic Telegram Scheduled Media Message Bubble */}
+        <div className="relative min-w-0 max-w-[440px] flex-1">
+          <TelegramBubbleTail />
+          <div className="tg-bubble tg-bubble-with-tail relative z-[2] flex flex-1 flex-col overflow-hidden">
+            {/* TOP Header INSIDE bubble ABOVE media */}
             {item.source || relative ? (
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12.5px] leading-4">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-2 pb-1.5 text-[12.5px] leading-4">
                 {item.source ? (
-                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-semibold text-tg-link">
-                    <Forward className="h-3.5 w-3.5 shrink-0 opacity-85" />
+                  <span className="inline-flex max-w-full min-w-0 items-center gap-1 font-semibold text-tg-link">
+                    <Forward
+                      className="h-3.5 w-3.5 shrink-0 opacity-85"
+                      aria-hidden="true"
+                    />
                     <span className="truncate">
                       {t("forwardedFrom", { source: item.source })}
                     </span>
@@ -317,51 +281,115 @@ function QueueRow({
               </div>
             ) : null}
 
-            <p className="line-clamp-3 break-words text-[14px] leading-[1.4] text-text">
-              {hasCaption ? item.caption : item.name}
-            </p>
-
-            {/* Tidy inline reschedule sub-strip */}
-            <div className="rounded-[10px] border border-border bg-surface-2/80 p-2">
-              <DateTimePicker
-                value={draftValue}
-                onChange={onDraftChange}
-                className="bg-surface"
-              />
+            {/* Uncropped natural-aspect edge-to-edge media preview */}
+            <div className="w-full bg-black/[0.06] dark:bg-black/25">
+              <div className="group relative overflow-hidden">
+                {item.kind === "image" ? (
+                  item.url?.trim() ? (
+                    <button
+                      type="button"
+                      onClick={onOpenPreview}
+                      aria-label={t("openFullscreen")}
+                      title={item.name}
+                      className="relative block w-full cursor-pointer bg-black/[0.06] focus-visible:outline-none dark:bg-black/25"
+                    >
+                      <img
+                        src={item.url}
+                        alt={caption || item.name}
+                        loading="lazy"
+                        className="block h-auto max-h-[540px] w-full object-contain"
+                      />
+                      <span className="pointer-events-none absolute top-2 left-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100">
+                        <Expand className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex min-h-[200px] w-full items-center justify-center bg-surface-2 text-text-muted">
+                      <Images className="h-7 w-7" aria-hidden="true" />
+                    </div>
+                  )
+                ) : (
+                  <div className="relative w-full bg-black">
+                    <video
+                      src={item.url}
+                      controls
+                      preload="metadata"
+                      playsInline
+                      title={item.name}
+                      className="block max-h-[540px] w-full bg-black object-contain"
+                    />
+                    <div className="absolute top-2 left-2 flex items-center gap-1.5">
+                      <span className="pointer-events-none inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                        <Film className="h-3 w-3" aria-hidden="true" />
+                        <span>{t("video")}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onOpenPreview}
+                        aria-label={t("openFullscreen")}
+                        className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
+                      >
+                        <Expand className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Bottom-right Telegram scheduled timestamp stamp */}
-          <div className="mt-auto flex items-center justify-between gap-3 pt-0.5 text-[11.5px] leading-4 text-text-secondary tabular-nums">
-            <span className="min-w-0 truncate font-mono text-[11px]" title={item.path}>
-              {item.path}
-            </span>
-            <span
-              className="ml-auto inline-flex shrink-0 items-center gap-1 font-medium text-text-secondary"
-              title={formatDisplayDate(item.scheduled_at)}
-            >
-              <Clock3 className="h-3.5 w-3.5 shrink-0 text-scheduled-ink" />
-              <span>{formatShortClockTime(item.scheduled_at)}</span>
-            </span>
+            {/* Message Bubble Body */}
+            <div className="flex min-w-0 flex-1 flex-col gap-2 px-3 py-2">
+              {caption ? (
+                <p className="whitespace-pre-line break-words text-[14px] leading-[1.4] text-text">
+                  {caption}
+                </p>
+              ) : null}
+
+              {/* Tidy inline reschedule sub-strip + bottom-right scheduled clock stamp */}
+              <div className="flex flex-col gap-1.5">
+                <div className="rounded-[10px] border border-border bg-surface-2/80 p-2">
+                  <DateTimePicker
+                    value={draftValue}
+                    onChange={onDraftChange}
+                    className="bg-surface"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end text-[11px] leading-4 text-text-secondary tabular-nums">
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 font-medium text-text-secondary"
+                    title={formatDisplayDate(item.scheduled_at)}
+                  >
+                    <span>{formatShortClockTime(item.scheduled_at)}</span>
+                    <Clock3
+                      className="h-3.5 w-3.5 shrink-0 text-scheduled-ink"
+                      aria-hidden="true"
+                    />
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Attached Telegram Inline Bot Keyboard */}
-      <TelegramInlineKeyboard columns={2}>
-        <TelegramInlineButton
-          tone="accent"
-          disabled={!canSave}
-          onClick={onSave}
-        >
-          <Save />
-          <span className="truncate">{t("save")}</span>
-        </TelegramInlineButton>
-        <TelegramInlineButton tone="danger" onClick={onUnschedule}>
-          <RotateCcw />
-          <span className="truncate">{t("unschedule")}</span>
-        </TelegramInlineButton>
-      </TelegramInlineKeyboard>
+      {/* Attached Telegram Inline Bot Keyboard matching exact bubble width */}
+      <div className="w-full max-w-[484px] pl-[44px]">
+        <TelegramInlineKeyboard columns={2}>
+          <TelegramInlineButton
+            tone="accent"
+            disabled={!canSave}
+            onClick={onSave}
+          >
+            <Save />
+            <span className="truncate">{t("save")}</span>
+          </TelegramInlineButton>
+          <TelegramInlineButton tone="danger" onClick={onUnschedule}>
+            <RotateCcw />
+            <span className="truncate">{t("unschedule")}</span>
+          </TelegramInlineButton>
+        </TelegramInlineKeyboard>
+      </div>
     </article>
   );
 }
@@ -443,6 +471,12 @@ export function QueuePage() {
       return next;
     });
 
+    const toastPayload = formatQueueItemToastPayload(
+      item,
+      formatDisplayDate(scheduledAt),
+      { photo: t("photo"), video: t("video"), album: t("album") },
+    );
+
     void runOptimisticQueueReschedule({
       queryClient,
       path: item.path,
@@ -450,10 +484,9 @@ export function QueuePage() {
       request: () => api.scheduleQueue(item.path, scheduledAt),
       successToast: {
         title: t("toastRescheduled"),
-        description: formatQueueItemToastDescription(
-          item,
-          formatDisplayDate(scheduledAt),
-        ),
+        description: toastPayload.description,
+        source: toastPayload.source,
+        intent: "schedule",
       },
       errorToastTitle: t("toastScheduleFailed"),
       onRollback: () => {
@@ -487,6 +520,12 @@ export function QueuePage() {
       setPreviewItem(null);
     }
 
+    const toastPayload = formatQueueItemToastPayload(item, undefined, {
+      photo: t("photo"),
+      video: t("video"),
+      album: t("album"),
+    });
+
     void runOptimisticQueueRemoval({
       queryClient,
       path: item.path,
@@ -494,7 +533,9 @@ export function QueuePage() {
       request: () => api.unscheduleQueue(item.path),
       successToast: {
         title: t("toastUnscheduled"),
-        description: formatQueueItemToastDescription(item),
+        description: toastPayload.description,
+        source: toastPayload.source,
+        intent: "restore",
       },
       errorToastTitle: t("toastActionFailed"),
       onRollback: () => {
@@ -528,7 +569,7 @@ export function QueuePage() {
     return (
       <div>
         <PageHeader title={t("scheduledMessages")} />
-        <div className="mx-auto w-full max-w-[1040px] pt-5">
+        <div className="mx-auto w-full max-w-[680px] pt-5">
           <LoadingState
             label={t("loading")}
             className="shadow-[var(--tg-bubble-shadow)]"
@@ -542,7 +583,7 @@ export function QueuePage() {
     return (
       <div>
         <PageHeader title={t("scheduledMessages")} />
-        <div className="mx-auto w-full max-w-[1040px] pt-5">
+        <div className="mx-auto w-full max-w-[680px] pt-5">
           <ErrorState
             message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
             retryLabel={t("retry")}
@@ -589,7 +630,7 @@ export function QueuePage() {
       />
 
       {/* Real Telegram Scheduled Messages stream over wallpaper */}
-      <div className="mx-auto w-full max-w-[1040px] space-y-6 pt-4 sm:pt-5">
+      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-4 sm:pt-5">
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
@@ -602,12 +643,12 @@ export function QueuePage() {
             className="shadow-[var(--tg-bubble-shadow)]"
           />
         ) : (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <div className="flex flex-col gap-3.5">
             {dayGroups.flatMap((dayGroup, groupIndex) => [
               <div
                 key={`day:${dayGroup.dayKey}`}
                 data-testid="queue-day-divider"
-                className={cn("col-span-full", groupIndex > 0 && "pt-2")}
+                className={cn(groupIndex > 0 && "pt-1.5")}
               >
                 <TelegramDatePill>{dayGroup.label}</TelegramDatePill>
               </div>,

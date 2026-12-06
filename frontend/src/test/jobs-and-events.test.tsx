@@ -25,14 +25,19 @@ const apiMock = vi.hoisted(() => ({
   updateChannelSettings: vi.fn(),
 }));
 
-const toastMock = vi.hoisted(() => ({
-  error: vi.fn(),
+const tgToastMock = vi.hoisted(() => ({
+  action: vi.fn(),
   success: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
-  toast: toastMock,
   Toaster: () => null,
+}));
+
+vi.mock("@/lib/telegram-toast", () => ({
+  tgToast: tgToastMock,
 }));
 
 vi.mock("@/lib/api", async () => {
@@ -362,7 +367,14 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
 
     expect(screen.getByText("Today")).toBeInTheDocument();
     expect(container.querySelectorAll(".tg-date-pill")).toHaveLength(2);
-    expect(container.querySelectorAll(".tg-bubble")).toHaveLength(3);
+    const bubbles = container.querySelectorAll(".tg-bubble");
+    expect(bubbles).toHaveLength(3);
+    // Shrink-wrapped Telegram chat bubbles (never w-full / flex-1 stretching dead space)
+    for (const bubble of bubbles) {
+      expect(bubble).toHaveClass("w-fit");
+      expect(bubble).not.toHaveClass("flex-1");
+      expect(bubble).not.toHaveClass("w-full");
+    }
     expect(screen.getByText("Manual Schedule")).toBeInTheDocument();
     expect(screen.getByText("batch")).toBeInTheDocument();
     expect(screen.getAllByText("moderator_1").length).toBeGreaterThan(0);
@@ -407,6 +419,7 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
 
     expect(await screen.findByText("e1.jpg")).toBeInTheDocument();
     expect(apiMock.getEvents).toHaveBeenCalledWith(1, { q: "", origin: "all" });
+    expect(document.querySelector(".max-w-\\[680px\\]")).not.toBeNull();
 
     // Server-side search filter updates URL & triggers api.getEvents with q
     const searchInput = screen.getByRole("searchbox", { name: "Search" });

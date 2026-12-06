@@ -7,7 +7,9 @@ import type {
 } from "@/lib/api";
 import {
   formatMediaGroupToastDescription,
+  formatMediaGroupToastPayload,
   formatQueueItemToastDescription,
+  formatQueueItemToastPayload,
   getModerationDashboardDeltas,
   getOptimisticModerationSnapshot,
   getVisibleMediaGroups,
@@ -18,13 +20,15 @@ import {
 } from "@/lib/optimistic-moderation";
 import { createAppQueryClient } from "@/lib/query-client";
 
-const toastMock = vi.hoisted(() => ({
+const tgToastMock = vi.hoisted(() => ({
+  action: vi.fn(),
   success: vi.fn(),
+  info: vi.fn(),
   error: vi.fn(),
 }));
 
-vi.mock("sonner", () => ({
-  toast: toastMock,
+vi.mock("@/lib/telegram-toast", () => ({
+  tgToast: tgToastMock,
 }));
 
 function createDeferred<T>() {
@@ -63,8 +67,10 @@ function makeGroup(
 describe("optimistic-moderation engine", () => {
   beforeEach(() => {
     resetOptimisticModerationStore();
-    toastMock.success.mockReset();
-    toastMock.error.mockReset();
+    tgToastMock.action.mockReset();
+    tgToastMock.success.mockReset();
+    tgToastMock.info.mockReset();
+    tgToastMock.error.mockReset();
   });
 
   it("deduplicates concurrent submissions for identical paths and isolates scopes", async () => {
@@ -213,10 +219,10 @@ describe("optimistic-moderation engine", () => {
 
     d.resolve();
     expect(await p).toBe(false);
-    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(tgToastMock.action).not.toHaveBeenCalled();
   });
 
-  it("formats concise toast descriptions for captions, albums, and queue items", () => {
+  it("formats concise toast descriptions and clean human previews for auto-generated filenames", () => {
     expect(truncateToastText("  hello   world  ", 20)).toBe("hello world");
     expect(truncateToastText("a".repeat(80), 10)).toBe(`${"a".repeat(9)}…`);
 
@@ -229,6 +235,53 @@ describe("optimistic-moderation engine", () => {
     expect(
       formatMediaGroupToastDescription(makeGroup("album", null, "@chan", 4)),
     ).toBe("album-1.jpg (+3) · @chan");
+
+    expect(
+      formatMediaGroupToastPayload(
+        {
+          group_id: "vid-1",
+          caption: null,
+          source: "rand2ch",
+          count: 1,
+          is_group: false,
+          items: [
+            {
+              path: "videos/processed_video_103368.mp4",
+              name: "processed_video_103368.mp4",
+              url: "https://example.com/processed_video_103368.mp4",
+              kind: "video",
+              caption: null,
+              source: "rand2ch",
+            },
+          ],
+        },
+        undefined,
+        { photo: "Фото", video: "Видео", album: "Альбом" },
+      ),
+    ).toEqual({
+      source: "rand2ch",
+      description: "Видео",
+    });
+
+    expect(
+      formatQueueItemToastPayload(
+        {
+          path: "photos/processed_photo_1001_99.jpg",
+          name: "processed_photo_1001_99.jpg",
+          url: "https://example.com/p.jpg",
+          kind: "image",
+          caption: null,
+          source: "jopniytt",
+          scheduled_at: "2026-08-15T12:00:00Z",
+          scheduled_ts: 1786795200,
+        },
+        "Aug 15, 12:00",
+        { photo: "Photo", video: "Video", album: "Album" },
+      ),
+    ).toEqual({
+      source: "jopniytt",
+      description: "Aug 15, 12:00 · Photo",
+    });
 
     expect(
       formatQueueItemToastDescription(
@@ -385,7 +438,7 @@ describe("optimistic-moderation engine", () => {
         ?.items[0].scheduled_at,
     ).toBe(t2);
     expect(rollback1).not.toHaveBeenCalled();
-    expect(toastMock.error).not.toHaveBeenCalled();
+    expect(tgToastMock.error).not.toHaveBeenCalled();
     expect(invalidateSpy).not.toHaveBeenCalled();
 
     // v2 also fails -> MUST roll back to original pre-flight baseline t0 (NOT failed t1!)
@@ -396,13 +449,13 @@ describe("optimistic-moderation engine", () => {
         ?.items[0].scheduled_at,
     ).toBe(t0);
     expect(rollback2).toHaveBeenCalledTimes(1);
-    expect(toastMock.error).toHaveBeenCalledTimes(1);
-    expect(toastMock.error).toHaveBeenCalledWith("Failed to update schedule", {
+    expect(tgToastMock.error).toHaveBeenCalledTimes(1);
+    expect(tgToastMock.error).toHaveBeenCalledWith("Failed to update schedule", {
       description: "Latest v2 error",
     });
 
     // Scenario B: v1 succeeds while v2 is pending, then v2 fails -> restores confirmed t1
-    toastMock.error.mockReset();
+    tgToastMock.error.mockReset();
     const d3 = createDeferred<void>();
     const d4 = createDeferred<void>();
 

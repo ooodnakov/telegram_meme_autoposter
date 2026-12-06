@@ -11,6 +11,7 @@ vi.mock("@/providers/SessionProvider", () => ({
     language: "en" as const,
     t: (key: string, params?: Record<string, string | number>) => {
       const map: Record<string, string> = {
+        suggestions: "Suggestions",
         suggestedBy: "Suggested by",
         userId: `User #${params?.id}`,
         totalItems: `${params?.count} items`,
@@ -164,5 +165,74 @@ describe("MediaGroupCard", () => {
     const openBtn = screen.getByRole("button", { name: "Open" });
     expect(openBtn).toHaveAttribute("data-tone", "accent");
     expect(openBtn.querySelector("svg")).not.toBeNull();
+  });
+
+  it("renders Telegram chat stream layout with top Forwarded header above uncropped media and hides raw processed filenames", () => {
+    const { container } = render(
+      <MediaGroupCard
+        group={{
+          items: [
+            {
+              path: "photos/processed_photo_1001431105812_117100_b31adbb1.jpg",
+              name: "processed_photo_1001431105812_117100_b31adbb1.jpg",
+              url: "https://example.com/tall-meme.jpg",
+              kind: "image",
+              caption: null,
+              source: "jopniytt",
+            },
+          ],
+          count: 1,
+          is_group: false,
+          caption: null,
+          source: "jopniytt",
+        }}
+      />,
+    );
+
+    // Header appears ABOVE the image in DOM order (authentic Telegram position)
+    const forwardedEl = screen.getByText("Forwarded from jopniytt");
+    const imgEl = screen.getByRole("img");
+    expect(
+      forwardedEl.compareDocumentPosition(imgEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Uncropped natural-aspect image in chat stream mode
+    expect(imgEl).toHaveClass("object-contain");
+    expect(imgEl).not.toHaveClass("object-cover");
+
+    // Raw auto-generated filename is NOT rendered as caption text
+    expect(
+      screen.queryByText("processed_photo_1001431105812_117100_b31adbb1.jpg"),
+    ).not.toBeInTheDocument();
+
+    // Floating captionless count pill + left 36px Telegram avatar
+    expect(screen.getByText("1 item")).toBeInTheDocument();
+    expect(container.querySelector(".h-9.w-9.rounded-full")).not.toBeNull();
+  });
+
+  it("uses compact cropped aspect-[4/3] preview only when switched to grid mode", () => {
+    render(
+      <MediaGroupCard
+        viewMode="grid"
+        group={{
+          items: [
+            {
+              path: "photos/grid.jpg",
+              name: "grid.jpg",
+              url: "https://example.com/grid.jpg",
+              kind: "image",
+              caption: "Grid caption",
+            },
+          ],
+          count: 1,
+          is_group: false,
+          caption: "Grid caption",
+          source: "@grid_src",
+        }}
+      />,
+    );
+
+    const imgEl = screen.getByRole("img");
+    expect(imgEl).toHaveClass("object-cover");
   });
 });

@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Hash, Radio, RefreshCw, RotateCcw, Search, X } from "lucide-react";
-import { toast } from "sonner";
 import {
   clampPercent,
   formatNumber,
@@ -28,6 +27,7 @@ import {
   type TelegramPeerColor,
 } from "@/components/ui/TelegramAvatar";
 import { api, type LeaderboardEntry, type LeaderboardPayload } from "@/lib/api";
+import { tgToast } from "@/lib/telegram-toast";
 import { formatItemCount } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
@@ -308,9 +308,9 @@ export function LeaderboardPage() {
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
         queryClient.invalidateQueries({ queryKey: ["events"] }),
       ]);
-      toast.success(t("resetDone"));
+      tgToast.success(t("resetDone"));
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => tgToast.error(error.message),
   });
 
   const normalizedSearch = searchQuery.trim().toLowerCase();

@@ -2,7 +2,6 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { RefreshCw, Search, Trash2, X } from "lucide-react";
-import { toast } from "sonner";
 import { EventFeed } from "@/components/events/EventFeed";
 import {
   AlertDialog,
@@ -22,6 +21,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { Select } from "@/components/ui/Select";
 import { api } from "@/lib/api";
 import { formatItemCount } from "@/lib/i18n";
+import { tgToast } from "@/lib/telegram-toast";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { eventsRoute } from "@/router";
@@ -67,7 +67,7 @@ export function EventsPage() {
   const resetMutation = useMutation({
     mutationFn: () => api.resetEvents(),
     onSuccess: async () => {
-      toast.success(t("resetDone"));
+      tgToast.success(t("resetDone"));
       if (page !== 1 || q !== "" || origin !== "all") {
         lastCommittedQueryRef.current = "";
         setSearchInput("");
@@ -82,7 +82,7 @@ export function EventsPage() {
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
       ]);
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => tgToast.error(error.message),
   });
 
   const events = query.data?.items;
@@ -146,7 +146,7 @@ export function EventsPage() {
 
   if (query.isLoading) {
     return (
-      <div className="py-5">
+      <div className="mx-auto max-w-[680px] py-5">
         <LoadingState
           label={t("loading")}
           className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
@@ -157,7 +157,7 @@ export function EventsPage() {
 
   if (query.isError || !query.data) {
     return (
-      <div className="py-5">
+      <div className="mx-auto max-w-[680px] py-5">
         <ErrorState
           message={t("errorPrefix", {
             message: query.error?.message ?? t("unknown"),
@@ -256,7 +256,7 @@ export function EventsPage() {
 
       {/* Telegram pinned search & origin filter bar */}
       <div className="relative z-10 -mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:sticky lg:top-14 lg:-mx-6 lg:px-6">
-        <div className="mx-auto flex max-w-4xl flex-col gap-2.5">
+        <div className="mx-auto flex max-w-[680px] flex-col gap-2.5">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_200px]">
             <div className="relative flex items-center rounded-full border border-border bg-surface-2 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface">
               <label htmlFor="events-search-input" className="sr-only">
@@ -321,7 +321,7 @@ export function EventsPage() {
       </div>
 
       {/* Chat history stream over .tg-wallpaper */}
-      <div className="mx-auto max-w-4xl space-y-5 py-5">
+      <div className="mx-auto max-w-[680px] space-y-4 py-4 sm:py-5">
         <EventFeed events={visibleEvents} emptyMessage={t("noEventsYet")} />
 
         <Pagination

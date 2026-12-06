@@ -33,14 +33,19 @@ const apiMock = vi.hoisted(() => ({
   getPosts: vi.fn(),
 }));
 
-const toastMock = vi.hoisted(() => ({
-  error: vi.fn(),
+const tgToastMock = vi.hoisted(() => ({
+  action: vi.fn(),
   success: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
-  toast: toastMock,
   Toaster: () => null,
+}));
+
+vi.mock("@/lib/telegram-toast", () => ({
+  tgToast: tgToastMock,
 }));
 
 vi.mock("@/lib/api", async () => {
@@ -221,7 +226,10 @@ describe("SessionProvider, TanStack Router guards, and LoginPage", () => {
     apiMock.setLanguage.mockReset();
     apiMock.logout.mockReset();
     apiMock.getPosts.mockReset();
-    toastMock.error.mockReset();
+    tgToastMock.action.mockReset();
+    tgToastMock.success.mockReset();
+    tgToastMock.info.mockReset();
+    tgToastMock.error.mockReset();
 
     apiMock.getDashboard.mockResolvedValue({
       suggestions_count: 2,

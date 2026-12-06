@@ -7,13 +7,20 @@ import {
   THEME_SWITCHING_CLASS,
 } from "@/lib/theme";
 import { ThemedToaster, ThemeProvider, useTheme } from "@/providers/ThemeProvider";
+import { tgToast } from "@/lib/telegram-toast";
 
 const toasterSpy = vi.hoisted(() => vi.fn());
+const toastCustomSpy = vi.hoisted(() => vi.fn());
+const toastDismissSpy = vi.hoisted(() => vi.fn());
 
 vi.mock("sonner", () => ({
   Toaster: (props: Record<string, unknown>) => {
     toasterSpy(props);
     return null;
+  },
+  toast: {
+    custom: toastCustomSpy,
+    dismiss: toastDismissSpy,
   },
 }));
 
@@ -45,9 +52,12 @@ describe("ThemeProvider and Day/Night persistence", () => {
 
   beforeEach(() => {
     toasterSpy.mockReset();
+    toastCustomSpy.mockReset();
+    toastDismissSpy.mockReset();
     window.localStorage.clear();
     document.documentElement.classList.remove("dark", THEME_SWITCHING_CLASS);
     document.documentElement.removeAttribute("data-theme");
+    document.documentElement.lang = "en";
     document.documentElement.style.colorScheme = "";
     mediaListeners = [];
     systemPrefersDark = false;
@@ -167,7 +177,7 @@ describe("ThemeProvider and Day/Night persistence", () => {
     }
   });
 
-  it("renders ThemedToaster with partygames richColors configuration and resolved theme", () => {
+  it("renders ThemedToaster with Telegram custom-toast configuration and resolved theme", () => {
     window.localStorage.setItem(THEME_STORAGE_KEY, "dark");
 
     render(
@@ -181,11 +191,11 @@ describe("ThemeProvider and Day/Night persistence", () => {
       expect.objectContaining({
         position: "bottom-right",
         mobileOffset: { bottom: "5rem" },
-        richColors: true,
         theme: "dark",
         toastOptions: { className: "font-sans" },
       }),
     );
+    expect(toasterSpy.mock.calls.at(-1)?.[0]).not.toHaveProperty("richColors");
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle" }));
 
@@ -193,10 +203,58 @@ describe("ThemeProvider and Day/Night persistence", () => {
       expect.objectContaining({
         position: "bottom-right",
         mobileOffset: { bottom: "5rem" },
-        richColors: true,
         theme: "light",
         toastOptions: { className: "font-sans" },
       }),
     );
+  });
+
+  it("renders authentic Telegram-message notification toasts via toast.custom with avatar, title, HH:MM timestamp, and preview", () => {
+    toastCustomSpy.mockReturnValue("toast-42");
+
+    tgToast.action("Опубликовано", {
+      source: "rand2ch",
+      description: "Видео",
+      intent: "publish",
+    });
+
+    expect(toastCustomSpy).toHaveBeenCalledTimes(1);
+    const renderToast = toastCustomSpy.mock.calls[0][0] as (
+      id: string | number,
+    ) => React.ReactElement;
+
+    const { container, unmount } = render(renderToast("toast-42"));
+
+    const card = screen.getByTestId("tg-toast");
+    expect(card).toHaveAttribute("data-intent", "publish");
+    expect(card).toHaveAttribute("role", "status");
+    expect(screen.getByText("Опубликовано")).toBeInTheDocument();
+    expect(screen.getByText("rand2ch")).toHaveClass("text-tg-link");
+    expect(screen.getByText("Видео")).toBeInTheDocument();
+
+    const timeEl = container.querySelector("time");
+    expect(timeEl?.textContent).toMatch(/^\d{2}:\d{2}$/);
+    expect(container.querySelector(".h-10.w-10.rounded-full")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    expect(toastDismissSpy).toHaveBeenCalledWith("toast-42");
+    unmount();
+
+    // Error toast renders assertive alert role with error intent & honors document.lang for dismiss aria-label
+    document.documentElement.lang = "ru";
+    tgToast.error("Action failed", { description: "Storage offline" });
+    const renderErrorToast = toastCustomSpy.mock.calls[1][0] as (
+      id: string | number,
+    ) => React.ReactElement;
+    render(renderErrorToast("toast-err"));
+
+    const errorCard = screen.getByTestId("tg-toast");
+    expect(errorCard).toHaveAttribute("data-intent", "error");
+    expect(errorCard).toHaveAttribute("role", "alert");
+    expect(screen.getByText("Action failed")).toBeInTheDocument();
+    expect(screen.getByText("Storage offline")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Закрыть уведомление" }),
+    ).toBeInTheDocument();
   });
 });

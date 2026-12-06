@@ -18,7 +18,10 @@ import {
   TelegramAvatar,
   type TelegramPeerColor,
 } from "@/components/ui/TelegramAvatar";
-import { TelegramDatePill } from "@/components/ui/TelegramInlineKeyboard";
+import {
+  TelegramBubbleTail,
+  TelegramDatePill,
+} from "@/components/ui/TelegramInlineKeyboard";
 import type { EventEntry } from "@/lib/api";
 import { formatDisplayDate, parseDateTimeValue } from "@/lib/datetime";
 import {
@@ -52,7 +55,7 @@ const INTENT_TITLE_CLASS: Record<EventIntent, string> = {
 const INTENT_AVATAR_COLOR: Record<EventIntent, TelegramPeerColor> = {
   success: "green",
   warning: "amber",
-  destructive: "rose",
+  destructive: "red",
   primary: "blue",
 };
 
@@ -240,106 +243,126 @@ function EventBubbleRow({
   const fullTimestamp = formatDisplayDate(event.timestamp);
   const shortTime = formatBubbleTime(event.timestamp);
 
+  const timeStamp = (
+    <time
+      dateTime={event.timestamp ?? undefined}
+      title={fullTimestamp}
+      className="ml-auto shrink-0 self-end pl-3 text-[11px] leading-4 text-text-secondary tabular-nums"
+    >
+      {shortTime}
+    </time>
+  );
+
+  const hasExtras = !compact && extraEntries.length > 0;
+
   return (
-    <article className="flex items-end gap-2.5">
+    <article className="flex items-end gap-2">
       <TelegramAvatar
         icon={avatarIcon}
         color={INTENT_AVATAR_COLOR[intent]}
-        size={compact ? "xs" : "sm"}
-        className="mb-0.5"
+        size="xs"
+        className="h-8 w-8 self-end"
+        iconClassName="h-4 w-4"
       />
 
-      <div
-        className={cn(
-          "tg-bubble min-w-0 flex-1",
-          compact ? "px-3 py-2" : "px-3.5 py-2.5 sm:px-4 sm:py-3",
-        )}
-      >
-        {/* Header: bold humanized action title, origin pill, actor, primary source */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span
-            className={cn(
-              "text-[14px] leading-5 font-semibold",
-              INTENT_TITLE_CLASS[intent],
-            )}
-          >
-            {humanizeEventAction(event.action, language)}
-          </span>
-
-          {event.origin ? (
-            <span className="inline-flex items-center rounded-full bg-surface-2 px-2 py-0.5 text-[11.5px] leading-4 font-medium text-text-secondary">
-              {language === "ru"
-                ? humanizeEventAction(event.origin, language)
-                : event.origin}
+      <div className="relative min-w-0 max-w-[min(100%,520px)]">
+        <TelegramBubbleTail />
+        <div
+          className={cn(
+            "tg-bubble tg-bubble-with-tail relative z-[2] w-fit max-w-full",
+            compact ? "px-3 py-1.5" : "px-3 py-2",
+          )}
+        >
+          {/* Header: bold humanized action title, origin pill, actor, primary source */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span
+              className={cn(
+                "text-[13.5px] leading-5 font-semibold",
+                INTENT_TITLE_CLASS[intent],
+              )}
+            >
+              {humanizeEventAction(event.action, language)}
             </span>
-          ) : null}
 
-          <span className="inline-flex items-center gap-1 text-[12.5px] text-text-secondary">
-            <User2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="max-w-[200px] truncate font-medium text-text">
-              {actor}
-            </span>
-          </span>
+            {event.origin ? (
+              <span className="inline-flex items-center rounded-full bg-surface-2 px-2 py-0.5 text-[11.5px] leading-4 font-medium text-text-secondary">
+                {language === "ru"
+                  ? humanizeEventAction(event.origin, language)
+                  : event.origin}
+              </span>
+            ) : null}
 
-          {primarySource ? (
-            <span className="inline-flex items-center gap-1 text-[12.5px] text-tg-link">
-              <Files className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="max-w-[200px] truncate font-medium">
-                {primarySource}
+            <span className="inline-flex items-center gap-1 text-[12.5px] text-text-secondary">
+              <User2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="max-w-[180px] truncate font-medium text-text">
+                {actor}
               </span>
             </span>
+
+            {primarySource ? (
+              <span className="inline-flex items-center gap-1 text-[12.5px] text-tg-link">
+                <Files className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="max-w-[180px] truncate font-medium">
+                  {primarySource}
+                </span>
+              </span>
+            ) : null}
+
+            {compact && event.items.length > 0 ? (
+              <span className="text-[12px] text-text-secondary tabular-nums">
+                {formatItemCount(event.items.length, language)}
+              </span>
+            ) : null}
+
+            {compact ? timeStamp : null}
+          </div>
+
+          {/* Affected media items */}
+          {!compact ? (
+            event.items.length > 0 ? (
+              <div className="mt-1.5 flex flex-wrap items-end gap-1.5">
+                {event.items.map((item) => {
+                  const submitter = formatItemSubmitter(item);
+                  return (
+                    <div
+                      key={item.path}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-[9px] bg-surface-2 px-2 py-0.5 text-[12px]"
+                    >
+                      <code className="max-w-[220px] truncate font-mono text-text">
+                        {item.name}
+                      </code>
+                      {item.media_type ? (
+                        <span className="text-text-secondary">
+                          {item.media_type}
+                        </span>
+                      ) : null}
+                      {submitter && submitter !== primarySource ? (
+                        <span className="font-medium text-tg-link">
+                          {submitter}
+                        </span>
+                      ) : null}
+                    </div>
+                  );
+                })}
+                {!hasExtras ? timeStamp : null}
+              </div>
+            ) : (
+              <div className="mt-1 flex items-end gap-2">
+                <p className="text-[12px] leading-4 text-text-secondary">
+                  {t("noItemsRecorded")}
+                </p>
+                {!hasExtras ? timeStamp : null}
+              </div>
+            )
           ) : null}
 
-          {compact && event.items.length > 0 ? (
-            <span className="text-[12px] text-text-secondary tabular-nums">
-              {formatItemCount(event.items.length, language)}
-            </span>
-          ) : null}
-        </div>
-
-        {/* Affected media items */}
-        {!compact ? (
-          event.items.length > 0 ? (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              {event.items.map((item) => {
-                const submitter = formatItemSubmitter(item);
-                return (
-                  <div
-                    key={item.path}
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 py-1 text-[12px]"
-                  >
-                    <code className="max-w-[240px] truncate font-mono text-text">
-                      {item.name}
-                    </code>
-                    {item.media_type ? (
-                      <span className="text-text-secondary">
-                        {item.media_type}
-                      </span>
-                    ) : null}
-                    {submitter && submitter !== primarySource ? (
-                      <span className="font-medium text-tg-link">
-                        {submitter}
-                      </span>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="mt-1.5 text-[12.5px] text-text-secondary">
-              {t("noItemsRecorded")}
-            </p>
-          )
-        ) : null}
-
-        {/* Safe regex-gated extra metadata chips + right-aligned Telegram timestamp */}
-        <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
-          {!compact && extraEntries.length > 0 ? (
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {/* Safe regex-gated extra metadata chips + inline Telegram timestamp */}
+          {hasExtras ? (
+            <div className="mt-1.5 flex flex-wrap items-end gap-1.5">
               {extraEntries.map(([key, value]) => (
                 <div
                   key={key}
-                  className="inline-flex max-w-full items-baseline gap-1.5 rounded-[8px] border border-border bg-surface-2/80 px-2.5 py-1 text-[12px]"
+                  className="inline-flex max-w-full items-baseline gap-1.5 rounded-[8px] border border-border bg-surface-2/80 px-2 py-0.5 text-[12px]"
                 >
                   <span className="text-text-secondary">
                     {humanizeEventKey(key, language)}
@@ -349,18 +372,9 @@ function EventBubbleRow({
                   </span>
                 </div>
               ))}
+              {timeStamp}
             </div>
-          ) : (
-            <span aria-hidden="true" />
-          )}
-
-          <time
-            dateTime={event.timestamp ?? undefined}
-            title={fullTimestamp}
-            className="ml-auto shrink-0 font-mono text-[11.5px] leading-4 text-text-secondary tabular-nums"
-          >
-            {shortTime}
-          </time>
+          ) : null}
         </div>
       </div>
     </article>
@@ -427,14 +441,14 @@ export function EventFeed({
   }
 
   return (
-    <div className={cn("space-y-4", className)}>
+    <div className={cn("space-y-3", className)}>
       {dateGroups.map((group) => (
-        <div key={group.key} className="space-y-2.5">
+        <div key={group.key} className="space-y-1.5">
           {group.label ? (
             <TelegramDatePill>{group.label}</TelegramDatePill>
           ) : null}
 
-          <div className="space-y-2.5">
+          <div className="space-y-1.5">
             {group.items.map(({ event, index }) => (
               <EventBubbleRow
                 key={`${event.timestamp ?? "event"}-${event.action ?? "action"}-${index}`}

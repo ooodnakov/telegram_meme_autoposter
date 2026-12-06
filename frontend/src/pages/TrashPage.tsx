@@ -27,7 +27,7 @@ import { api, type MediaGroup } from "@/lib/api";
 import { formatDisplayDate } from "@/lib/datetime";
 import { formatItemCount } from "@/lib/i18n";
 import {
-  formatMediaGroupToastDescription,
+  formatMediaGroupToastPayload,
   getVisibleMediaGroups,
   runOptimisticGroupRemoval,
   useOptimisticModeration,
@@ -111,6 +111,11 @@ export function TrashPage() {
 
   const handleRestore = (group: MediaGroup) => {
     const paths = group.items.map((item) => item.path);
+    const toastPayload = formatMediaGroupToastPayload(group, paths, {
+      photo: t("photo"),
+      video: t("video"),
+      album: t("album"),
+    });
     const dashboardDeltas = group.submitter?.is_suggestion
       ? { trash_count: -1, suggestions_count: 1 }
       : { trash_count: -1, posts_count: 1 };
@@ -123,7 +128,9 @@ export function TrashPage() {
       request: () => api.restoreTrash(paths),
       successToast: {
         title: t("toastRestored"),
-        description: formatMediaGroupToastDescription(group, paths),
+        description: toastPayload.description,
+        source: toastPayload.source,
+        intent: "restore",
       },
       errorToastTitle: t("toastRestoreFailed"),
     });
@@ -131,6 +138,11 @@ export function TrashPage() {
 
   const handleDeleteForever = (group: MediaGroup) => {
     const paths = group.items.map((item) => item.path);
+    const toastPayload = formatMediaGroupToastPayload(group, paths, {
+      photo: t("photo"),
+      video: t("video"),
+      album: t("album"),
+    });
     void runOptimisticGroupRemoval({
       queryClient,
       scope: "trash",
@@ -139,7 +151,9 @@ export function TrashPage() {
       request: () => api.deleteTrash(paths),
       successToast: {
         title: t("toastDeletedForever"),
-        description: formatMediaGroupToastDescription(group, paths),
+        description: toastPayload.description,
+        source: toastPayload.source,
+        intent: "delete",
       },
       errorToastTitle: t("toastDeleteFailed"),
     });
@@ -156,7 +170,7 @@ export function TrashPage() {
     return (
       <div>
         <PageHeader title={t("trashItems")} />
-        <div className="mx-auto w-full max-w-[1360px] pt-5">
+        <div className="mx-auto w-full max-w-[680px] pt-5">
           <LoadingState
             label={t("loading")}
             className="shadow-[var(--tg-bubble-shadow)]"
@@ -170,7 +184,7 @@ export function TrashPage() {
     return (
       <div>
         <PageHeader title={t("trashItems")} />
-        <div className="mx-auto w-full max-w-[1360px] pt-5">
+        <div className="mx-auto w-full max-w-[680px] pt-5">
           <ErrorState
             message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
             retryLabel={t("retry")}
@@ -218,7 +232,7 @@ export function TrashPage() {
         }
       />
 
-      <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-4 sm:pt-5">
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
@@ -231,7 +245,7 @@ export function TrashPage() {
             className="shadow-[var(--tg-bubble-shadow)]"
           />
         ) : (
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+          <div className="flex flex-col gap-3.5">
             {visible.items.map((group) => {
               const paths = group.items.map((item) => item.path);
               const groupKey = getGroupKey(paths);

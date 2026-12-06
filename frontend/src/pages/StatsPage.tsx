@@ -7,7 +7,6 @@ import {
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
-import { toast } from "sonner";
 import { EChart } from "@/components/charts/EChart";
 import {
   buildActivityTrendOption,
@@ -52,6 +51,7 @@ import {
   type TelegramPeerColor,
 } from "@/components/ui/TelegramAvatar";
 import { api } from "@/lib/api";
+import { tgToast } from "@/lib/telegram-toast";
 import { formatDisplayDate } from "@/lib/datetime";
 import {
   translations,
@@ -665,9 +665,9 @@ export function StatsPage() {
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
         queryClient.invalidateQueries({ queryKey: ["events"] }),
       ]);
-      toast.success(t("resetDone"));
+      tgToast.success(t("resetDone"));
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => tgToast.error(error.message),
   });
 
   const data = query.data;

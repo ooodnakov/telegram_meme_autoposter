@@ -120,3 +120,24 @@ export function TelegramDatePill({
     </div>
   );
 }
+
+export interface TelegramBubbleTailProps {
+  className?: string;
+}
+
+export function TelegramBubbleTail({ className }: TelegramBubbleTailProps) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 9 18"
+      width="9"
+      height="18"
+      className={cn(
+        "tg-bubble-tail pointer-events-none absolute bottom-0 -left-[7px] z-[3] h-[18px] w-[9px]",
+        className,
+      )}
+    >
+      <path d="M9 0v18H0.6c-.45 0-.65-.56-.3-.85C3.5 14.5 6.8 9.8 8 3.2L9 0Z" />
+    </svg>
+  );
+}
