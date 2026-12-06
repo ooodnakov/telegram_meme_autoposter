@@ -172,11 +172,32 @@ msgstr "Нет!"
 msgid "Push!"
 msgstr "Опубликовать!"
 
-#: telegram_auto_poster/utils/ui.py:83
+#: telegram_auto_poster/utils/ui.py:88
 msgid "comment"
 msgstr "комментарий"
 
-#: telegram_auto_poster/utils/ui.py:95
+#: telegram_auto_poster/utils/ui.py:108
+#, python-brace-format
+msgid "Undo: {name}"
+msgstr "Отменить: {name}"
+
+#: telegram_auto_poster/utils/ui.py:112
+msgid "Reschedule"
+msgstr "Перенести"
+
+#: telegram_auto_poster/utils/ui.py:121
+msgid "Scheduled posts"
+msgstr "Запланированные"
+
+#: telegram_auto_poster/utils/ui.py:134
+msgid "Undo"
+msgstr "Отменить"
+
+#: telegram_auto_poster/utils/ui.py:136
+msgid "Send batch"
+msgstr "Отправить пакет"
+
+#: telegram_auto_poster/utils/ui.py:147
 #: telegram_auto_poster/web/templates/_trash_grid.html:26
 msgid "Restore"
 msgstr "Восстановить"

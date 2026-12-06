@@ -24,3 +24,5 @@ gha-creds-*.json
 **/*.mo
 frontend/node_modules/
 frontend/dist/
+docker-compose.override.yaml
+docker-compose.override.yml

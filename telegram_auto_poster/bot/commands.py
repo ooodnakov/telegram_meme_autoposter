@@ -883,6 +883,106 @@ async def batch_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await message.reply_text("Sorry, there was an error retrieving the batch.")
 
 
+async def send_batch_to_channels(
+    context: ContextTypes.DEFAULT_TYPE,
+    target_channels: list[Any],
+    batch_files: list[str] | None = None,
+) -> int:
+    """Send every batch item to ``target_channels`` and return the sent count."""
+    files = await list_batch_files() if batch_files is None else batch_files
+    if not files:
+        return 0
+
+    notified_users: set[int] = set()
+    sent_count = 0
+
+    for chunk_files in _partition_batch_chunks(files, chunk_size=10):
+        group = await _prepare_batch_media_items(chunk_files)
+        delivered_channels = 0
+        try:
+            if len(group) == 1:
+                single = group[0]
+                temp_path = cast(str, single["temp_path"])
+                is_video = single["media_type"] == "video"
+                for channel in target_channels:
+                    try:
+                        await send_media_to_telegram(
+                            context.bot,
+                            [channel],
+                            temp_path,
+                            caption=None,
+                            supports_streaming=is_video,
+                        )
+                        delivered_channels += 1
+                    except Exception as e:
+                        logger.error(f"Error sending single batch item: {e}")
+                        await stats.record_error(
+                            "telegram", f"Failed to send batch item: {str(e)}"
+                        )
+                        continue
+            else:
+                media_group = [item["input_media"] for item in group]
+                for channel in target_channels:
+                    try:
+                        for item in group:
+                            file_obj = cast(IO[bytes], item["file_obj"])
+                            file_obj.seek(0)
+                        await context.bot.send_media_group(
+                            chat_id=channel, media=media_group
+                        )
+                        delivered_channels += 1
+                    except Exception as e:
+                        logger.error(f"Error sending media group: {e}")
+                        await stats.record_error(
+                            "telegram", f"Failed to send media group: {str(e)}"
+                        )
+                        continue
+
+            if not delivered_channels:
+                continue
+
+            await stats.record_post_published(delivered_channels)
+
+            for item in group:
+                file_path = cast(str, item["file_path"])
+                media_type = cast(str, item["media_type"])
+                base_name = cast(str, item["base_name"])
+                user_metadata = cast(
+                    dict[str, object] | None, item.get("user_metadata")
+                )
+
+                await stats.record_approved(
+                    media_type,
+                    filename=base_name,
+                    source=user_metadata.get("source") if user_metadata else None,
+                )
+                if user_metadata and not user_metadata.get("notified"):
+                    user_id = user_metadata.get("user_id")
+                    if isinstance(user_id, int) and user_id not in notified_users:
+                        text = (
+                            "Отличные новости! Ваша фотография была одобрена и размещена в канале как часть пакета. Спасибо за ваш вклад!"
+                            if media_type == "photo"
+                            else "Отличные новости! Ваше видео было одобрено и размещено в канале как часть пакета. Спасибо за ваш вклад!"
+                        )
+                        await notify_user(context, user_id, text)
+                        notified_users.add(user_id)
+                    await storage.mark_notified(file_path)
+
+                try:
+                    await storage.delete_file(file_path, BUCKET_MAIN)
+                except Exception as de:
+                    logger.error(f"Failed to delete batch item {file_path}: {de}")
+
+                sent_count += 1
+        finally:
+            _cleanup_prepared_batch_items(group)
+
+    if sent_count:
+        await db.decrement_batch_count(sent_count)
+        await stats.record_batch_sent(len(target_channels))
+    return sent_count
+
+
 async def send_batch_command(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
@@ -922,93 +1022,10 @@ async def send_batch_command(
             await message.reply_text("No items in batch!")
             return
 
-        notified_users: set[int] = set()
-        sent_count = 0
-
-        for chunk_files in _partition_batch_chunks(batch_files, chunk_size=10):
-            group = await _prepare_batch_media_items(chunk_files)
-            delivered_channels = 0
-            try:
-                if len(group) == 1:
-                    single = group[0]
-                    temp_path = cast(str, single["temp_path"])
-                    is_video = single["media_type"] == "video"
-                    for channel in target_channels:
-                        try:
-                            await send_media_to_telegram(
-                                context.bot,
-                                [channel],
-                                temp_path,
-                                caption=None,
-                                supports_streaming=is_video,
-                            )
-                            delivered_channels += 1
-                        except Exception as e:
-                            logger.error(f"Error sending single batch item: {e}")
-                            await stats.record_error(
-                                "telegram", f"Failed to send batch item: {str(e)}"
-                            )
-                            continue
-                else:
-                    media_group = [item["input_media"] for item in group]
-                    for channel in target_channels:
-                        try:
-                            for item in group:
-                                file_obj = cast(IO[bytes], item["file_obj"])
-                                file_obj.seek(0)
-                            await context.bot.send_media_group(
-                                chat_id=channel, media=media_group
-                            )
-                            delivered_channels += 1
-                        except Exception as e:
-                            logger.error(f"Error sending media group: {e}")
-                            await stats.record_error(
-                                "telegram", f"Failed to send media group: {str(e)}"
-                            )
-                            continue
-
-                if not delivered_channels:
-                    continue
-
-                await stats.record_post_published(delivered_channels)
-
-                for item in group:
-                    file_path = cast(str, item["file_path"])
-                    media_type = cast(str, item["media_type"])
-                    base_name = cast(str, item["base_name"])
-                    user_metadata = cast(
-                        dict[str, object] | None, item.get("user_metadata")
-                    )
-
-                    await stats.record_approved(
-                        media_type,
-                        filename=base_name,
-                        source=user_metadata.get("source") if user_metadata else None,
-                    )
-                    if user_metadata and not user_metadata.get("notified"):
-                        user_id = user_metadata.get("user_id")
-                        if isinstance(user_id, int) and user_id not in notified_users:
-                            text = (
-                                "Отличные новости! Ваша фотография была одобрена и размещена в канале как часть пакета. Спасибо за ваш вклад!"
-                                if media_type == "photo"
-                                else "Отличные новости! Ваше видео было одобрено и размещено в канале как часть пакета. Спасибо за ваш вклад!"
-                            )
-                            await notify_user(context, user_id, text)
-                            notified_users.add(user_id)
-                        await storage.mark_notified(file_path)
-
-                    try:
-                        await storage.delete_file(file_path, BUCKET_MAIN)
-                    except Exception as de:
-                        logger.error(f"Failed to delete batch item {file_path}: {de}")
-
-                    sent_count += 1
-            finally:
-                _cleanup_prepared_batch_items(group)
-
+        sent_count = await send_batch_to_channels(
+            context, list(target_channels), batch_files=batch_files
+        )
         if sent_count:
-            await db.decrement_batch_count(sent_count)
-            await stats.record_batch_sent(len(target_channels))
             await message.reply_text(f"Batch sent to channel! ({sent_count} items)")
         else:
             await message.reply_text("No items were sent.")

@@ -19,10 +19,15 @@ from telegram_auto_poster.bot.callbacks import (
     comment_callback,
     notok_callback,
     ok_callback,
+    open_schedule_callback,
     push_callback,
+    reschedule_callback,
     restore_callback,
     schedule_browser_callback,
     schedule_callback,
+    send_batch_callback,
+    undo_batch_callback,
+    undo_schedule_callback,
     unschedule_callback,
 )
 
@@ -55,9 +60,14 @@ from telegram_auto_poster.utils.ui import (
     CALLBACK_COMMENT,
     CALLBACK_NOTOK,
     CALLBACK_OK,
+    CALLBACK_OPEN_SCHEDULE,
     CALLBACK_PUSH,
+    CALLBACK_RESCHEDULE,
     CALLBACK_RESTORE,
     CALLBACK_SCHEDULE,
+    CALLBACK_SEND_BATCH,
+    CALLBACK_UNDO_BATCH,
+    CALLBACK_UNDO_SCHEDULE,
 )
 
 
@@ -193,6 +203,31 @@ class TelegramMemeBot:
         )
         application.add_handler(
             CallbackQueryHandler(unschedule_callback, pattern=r"^/unschedule:")
+        )
+        application.add_handler(
+            CallbackQueryHandler(
+                undo_schedule_callback, pattern=rf"^{CALLBACK_UNDO_SCHEDULE}:"
+            )
+        )
+        application.add_handler(
+            CallbackQueryHandler(
+                reschedule_callback, pattern=rf"^{CALLBACK_RESCHEDULE}:"
+            )
+        )
+        application.add_handler(
+            CallbackQueryHandler(
+                open_schedule_callback, pattern=rf"^{CALLBACK_OPEN_SCHEDULE}$"
+            )
+        )
+        application.add_handler(
+            CallbackQueryHandler(
+                undo_batch_callback, pattern=rf"^{CALLBACK_UNDO_BATCH}$"
+            )
+        )
+        application.add_handler(
+            CallbackQueryHandler(
+                send_batch_callback, pattern=rf"^{CALLBACK_SEND_BATCH}$"
+            )
         )
         application.add_handler(
             CallbackQueryHandler(

@@ -12,6 +12,11 @@ CALLBACK_PUSH = "/push"
 CALLBACK_NOTOK = "/notok"
 CALLBACK_RESTORE = "/restore"
 CALLBACK_COMMENT = "/comment"
+CALLBACK_UNDO_SCHEDULE = "/undo_sched"
+CALLBACK_RESCHEDULE = "/resched"
+CALLBACK_OPEN_SCHEDULE = "/sch_open"
+CALLBACK_UNDO_BATCH = "/undo_batch"
+CALLBACK_SEND_BATCH = "/send_batch"
 
 
 def comment_enabled_from_message(message: object) -> bool:
@@ -86,6 +91,53 @@ def approval_keyboard(
             ]
         )
     return InlineKeyboardMarkup(rows)
+
+
+def scheduled_result_keyboard(
+    entries: Iterable[tuple[int, str]],
+) -> InlineKeyboardMarkup:
+    """Return the keyboard shown after a post has been scheduled.
+
+    ``entries`` are ``(timestamp, file_name)`` pairs; every scheduled file gets
+    its own undo and reschedule buttons so a multi-file post can be rolled back
+    item by item.
+    """
+    rows = [
+        [
+            InlineKeyboardButton(
+                _("Undo: {name}").format(name=name),
+                callback_data=f"{CALLBACK_UNDO_SCHEDULE}:{timestamp}",
+            ),
+            InlineKeyboardButton(
+                _("Reschedule"),
+                callback_data=f"{CALLBACK_RESCHEDULE}:{timestamp}",
+            ),
+        ]
+        for timestamp, name in entries
+    ]
+    rows.append(
+        [
+            InlineKeyboardButton(
+                _("Scheduled posts"), callback_data=CALLBACK_OPEN_SCHEDULE
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(rows)
+
+
+def batch_result_keyboard() -> InlineKeyboardMarkup:
+    """Return the keyboard shown after a post has been added to the batch."""
+
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(_("Undo"), callback_data=CALLBACK_UNDO_BATCH),
+                InlineKeyboardButton(
+                    _("Send batch"), callback_data=CALLBACK_SEND_BATCH
+                ),
+            ]
+        ]
+    )
 
 
 def trashed_keyboard() -> InlineKeyboardMarkup:

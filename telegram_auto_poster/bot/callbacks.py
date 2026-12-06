@@ -71,11 +71,18 @@ from telegram_auto_poster.utils.ui import (
     CALLBACK_COMMENT,
     CALLBACK_NOTOK,
     CALLBACK_OK,
+    CALLBACK_OPEN_SCHEDULE,
     CALLBACK_PUSH,
+    CALLBACK_RESCHEDULE,
     CALLBACK_RESTORE,
     CALLBACK_SCHEDULE,
+    CALLBACK_SEND_BATCH,
+    CALLBACK_UNDO_BATCH,
+    CALLBACK_UNDO_SCHEDULE,
     approval_keyboard,
+    batch_result_keyboard,
     comment_enabled_from_message,
+    scheduled_result_keyboard,
     trashed_keyboard,
 )
 
@@ -97,6 +104,46 @@ def _media_type_from_path(file_path: str) -> str:
     if ext in _PHOTO_EXTENSIONS:
         return "photo"
     return "photo" if file_path.startswith(f"{PHOTOS_PATH}/") else "video"
+
+
+def _media_prefix_for_file(file_name: str) -> str:
+    """Return the processed-media prefix for ``file_name`` by its extension."""
+    return VIDEOS_PATH if _is_streaming_video(file_name) else PHOTOS_PATH
+
+
+async def _scheduled_entries_from_message(
+    message: object,
+) -> list[tuple[str, int, str]]:
+    """Return ``(file_path, timestamp, file_name)`` entries listed in a message.
+
+    Scheduling confirms with lines in the form ``file_name → display time``.
+    Matching those names against the schedule keeps the buttons working even
+    after the list was re-rendered.
+    """
+    text = getattr(message, "caption", None) or getattr(message, "text", None) or ""
+    scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+    scheduled = {
+        os.path.basename(path): (path, int(timestamp))
+        for path, timestamp in scheduled_posts
+    }
+    entries: list[tuple[str, int, str]] = []
+    for line in text.splitlines():
+        if "→" not in line:
+            continue
+        name = line.split("→", 1)[0].strip()
+        entry = scheduled.get(name)
+        if entry is not None:
+            entries.append((entry[0], entry[1], name))
+    return entries
+
+
+def _scheduled_summary(entries: list[tuple[int, str]]) -> str:
+    """Render the confirmation text for ``(timestamp, file_name)`` entries."""
+    lines = [
+        f"{name} → {format_display(datetime.datetime.fromtimestamp(ts, tz=UTC))}"
+        for ts, name in entries
+    ]
+    return "Scheduled posts:\n" + "\n".join(lines)
 
 
 def _translated_media_type(media_type: str) -> str:
@@ -311,7 +358,7 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         quiet_start = bot_data.get("quiet_hours_start", 22)
         quiet_end = bot_data.get("quiet_hours_end", 10)
 
-        scheduled_info: list[tuple[str, str]] = []  # (file_name, display_time)
+        scheduled_info: list[tuple[int, str]] = []  # (timestamp, file_name)
 
         for file_path in paths:
             file_name = os.path.basename(file_path)
@@ -353,17 +400,17 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 )
 
             # 4. Add to database
-            await asyncio.to_thread(
-                db.add_scheduled_post, int(next_slot.timestamp()), new_object_name
-            )
-            await stats.record_scheduled(int(next_slot.timestamp()))
-            scheduled_info.append((file_name, format_display(next_slot)))
+            timestamp = int(next_slot.timestamp())
+            await asyncio.to_thread(db.add_scheduled_post, timestamp, new_object_name)
+            await stats.record_scheduled(timestamp)
+            scheduled_info.append((timestamp, file_name))
 
         # 5. Update message (caption if media, otherwise text)
-        summary = "Scheduled posts:\n" + "\n".join(
-            f"{n} → {t}" for n, t in scheduled_info
+        await _edit_message(
+            query,
+            _scheduled_summary(scheduled_info),
+            reply_markup=scheduled_result_keyboard(scheduled_info),
         )
-        await _edit_message(query, summary)
     except Exception as e:
         logger.exception("Error in schedule_callback")
         await stats.record_error("processing", f"Error in schedule_callback: {str(e)}")
@@ -401,6 +448,7 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await _clear_reply_markup(query)
         approved_counts = {"photo": 0, "video": 0}
         total_batch_count = None
+        batch_paths: list[str] = []
 
         for file_path in paths:
             file_name = os.path.basename(file_path)
@@ -460,6 +508,7 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await storage.delete_submission_metadata(src_path)
 
             user_metadata = await storage.get_submission_metadata(dest_path)
+            batch_paths.append(dest_path)
 
             total_batch_count = await db.increment_batch_count()
             approved_counts[media_type] += 1
@@ -477,7 +526,13 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         summary = f"Added to batch: {approved_counts['photo']} photos, {approved_counts['video']} videos.\n"
         if total_batch_count is not None:
             summary += f"There are {total_batch_count} items in the batch."
-        await _edit_message(query, summary)
+        if batch_paths:
+            summary += "\n" + "\n".join(batch_paths)
+        await _edit_message(
+            query,
+            summary,
+            reply_markup=batch_result_keyboard() if batch_paths else None,
+        )
     except MinioError as e:
         logger.error(f"MinIO error in ok_callback: {e}")
         await query.message.reply_text(get_user_friendly_error_message(e))
@@ -833,6 +888,379 @@ async def unschedule_callback(
     finally:
         if claimed:
             _release_moderation_keys(claimed)
+
+
+async def undo_schedule_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Move a scheduled post back into the review queue."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_UNDO_SCHEDULE} callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    if not await check_callback_admin_rights(update, context):
+        return
+    await query.answer()
+
+    data = query.data or ""
+    try:
+        timestamp = int(data.split(":", 1)[1])
+    except (ValueError, IndexError):
+        await query.message.reply_text("Invalid request")
+        return
+
+    try:
+        entries = await _scheduled_entries_from_message(query.message)
+    except Exception as e:
+        logger.exception("Error loading scheduled entries in undo_schedule_callback")
+        await stats.record_error(
+            "processing", f"Error in undo_schedule_callback: {str(e)}"
+        )
+        await query.message.reply_text(
+            i18n_("Sorry, an unexpected error occurred. Please try again later.")
+        )
+        return
+
+    entry = next((item for item in entries if item[1] == timestamp), None)
+    if entry is None:
+        await query.message.reply_text("This post is no longer scheduled.")
+        return
+
+    file_path, _, file_name = entry
+    destination = f"{_media_prefix_for_file(file_name)}/{file_name}"
+
+    claimed = _claim_moderation_keys(
+        _moderation_keys_for_query(query, [file_path, destination])
+    )
+    if claimed is None:
+        return
+
+    try:
+        # Drop the schedule row first so the periodic publisher cannot pick it up.
+        await asyncio.to_thread(db.remove_scheduled_post, file_path)
+        try:
+            exists = await storage.file_exists(file_path, BUCKET_MAIN)
+            if exists:
+                moved = await storage.move_file(
+                    file_path, destination, bucket_name=BUCKET_MAIN
+                )
+                if not moved:
+                    raise MinioError(f"Failed to move {file_path} to {destination}")
+        except Exception as e:
+            logger.error(f"Error undoing schedule for {file_path}: {e}")
+            await stats.record_error(
+                "processing", f"Error in undo_schedule_callback: {str(e)}"
+            )
+            try:
+                await asyncio.to_thread(db.add_scheduled_post, timestamp, file_path)
+            except Exception:
+                logger.exception(
+                    f"Failed to restore schedule entry for {file_path} after undo error"
+                )
+            if isinstance(e, MinioError):
+                await query.message.reply_text(get_user_friendly_error_message(e))
+            else:
+                await query.message.reply_text(
+                    i18n_(
+                        "Sorry, an unexpected error occurred. Please try again later."
+                    )
+                )
+            return
+
+        if exists and file_name.startswith("batch_"):
+            await db.increment_batch_count()
+        await stats.record_unscheduled()
+
+        remaining = [item for item in entries if item[0] != file_path]
+        if not exists:
+            if remaining:
+                await _edit_message(
+                    query,
+                    _scheduled_summary([(ts, name) for _, ts, name in remaining]),
+                    reply_markup=scheduled_result_keyboard(
+                        [(ts, name) for _, ts, name in remaining]
+                    ),
+                )
+                await query.message.reply_text("This post is no longer available.")
+            else:
+                await _edit_message(query, "This post is no longer available.")
+            return
+
+        metadata = await storage.get_submission_metadata(destination)
+        bot_data = _get_bot_data(context)
+        keyboard = approval_keyboard(
+            bot_data.get("target_channel_ids"),
+            bool(bot_data.get("prompt_target_channel")),
+            include_comment=bool(metadata and metadata.get("user_id")),
+        )
+
+        review_text = "Returned to review:\n" + destination
+        if remaining:
+            await _edit_message(
+                query,
+                _scheduled_summary([(ts, name) for _, ts, name in remaining]),
+                reply_markup=scheduled_result_keyboard(
+                    [(ts, name) for _, ts, name in remaining]
+                ),
+            )
+            await query.message.reply_text(review_text, reply_markup=keyboard)
+        else:
+            await _edit_message(query, review_text, reply_markup=keyboard)
+    except Exception as e:
+        logger.exception("Unexpected error in undo_schedule_callback")
+        await stats.record_error(
+            "processing", f"Error in undo_schedule_callback: {str(e)}"
+        )
+        await query.message.reply_text(
+            i18n_("Sorry, an unexpected error occurred. Please try again later.")
+        )
+    finally:
+        _release_moderation_keys(claimed)
+
+
+async def reschedule_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Prompt the admin to reply with a new time for a scheduled post."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_RESCHEDULE} callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    if not await check_callback_admin_rights(update, context):
+        return
+    await query.answer()
+
+    data = query.data or ""
+    try:
+        timestamp = int(data.split(":", 1)[1])
+    except (ValueError, IndexError):
+        await query.message.reply_text("Invalid request")
+        return
+
+    try:
+        scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+    except Exception as e:
+        logger.exception("Error in reschedule_callback")
+        await stats.record_error(
+            "processing", f"Error in reschedule_callback: {str(e)}"
+        )
+        await query.message.reply_text(
+            i18n_("Sorry, an unexpected error occurred. Please try again later.")
+        )
+        return
+
+    scheduled = {int(ts): path for path, ts in scheduled_posts}
+    file_path = scheduled.get(timestamp)
+    if file_path is None:
+        await query.message.reply_text("This post is no longer scheduled.")
+        return
+
+    await query.message.reply_text(
+        "Reply to this message with the new time:\n"
+        f"{file_path}\n"
+        "/schedule YYYY-MM-DD HH:MM"
+    )
+
+
+async def open_schedule_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Open the scheduled post browser from a confirmation message."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_OPEN_SCHEDULE} callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    if not await check_callback_admin_rights(update, context):
+        return
+    await query.answer()
+
+    try:
+        scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+        if not scheduled_posts:
+            await query.message.reply_text("No posts scheduled.")
+            return
+
+        bot_data = _get_bot_data(context)
+        await send_schedule_preview(
+            context.bot,
+            query.message.chat_id,
+            scheduled_posts[0][0],
+            0,
+            bot_data.get("target_channel_ids"),
+            bool(bot_data.get("prompt_target_channel")),
+        )
+    except Exception as e:
+        logger.error(f"Error in open_schedule_callback: {e}")
+        await stats.record_error(
+            "processing", f"Error in open_schedule_callback: {str(e)}"
+        )
+        await query.message.reply_text(
+            "Sorry, there was an error retrieving the schedule."
+        )
+
+
+async def undo_batch_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Move posts added to the batch back into the review queue."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_UNDO_BATCH} callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    if not await check_callback_admin_rights(update, context):
+        return
+    await query.answer()
+
+    targets: list[tuple[str, str]] = []
+    for file_path in extract_paths_from_message(query.message):
+        file_name = os.path.basename(file_path)
+        if not file_name.startswith("batch_"):
+            continue
+        destination = f"{os.path.dirname(file_path)}/{file_name[len('batch_') :]}"
+        targets.append((file_path, destination))
+
+    if not targets:
+        await query.message.reply_text("Nothing to undo.")
+        return
+
+    lock_paths = [p for pair in targets for p in pair]
+    claimed = _claim_moderation_keys(_moderation_keys_for_query(query, lock_paths))
+    if claimed is None:
+        return
+
+    restored: list[str] = []
+    try:
+        for file_path, destination in targets:
+            if not await storage.file_exists(file_path, BUCKET_MAIN):
+                continue
+
+            metadata = await storage.get_submission_metadata(file_path)
+            moved = await storage.move_file(
+                file_path, destination, bucket_name=BUCKET_MAIN
+            )
+            if not moved:
+                raise MinioError(f"Failed to move {file_path} to {destination}")
+
+            if metadata:
+                await storage.store_submission_metadata(
+                    destination,
+                    user_id=metadata.get("user_id"),
+                    chat_id=metadata.get("chat_id"),
+                    media_type=metadata.get("media_type"),
+                    message_id=metadata.get("message_id"),
+                    media_hash=metadata.get("hash"),
+                    group_id=metadata.get("group_id"),
+                    caption=metadata.get("caption"),
+                    source=metadata.get("source"),
+                    ocr_text=metadata.get("ocr_text"),
+                    ocr_status=metadata.get("ocr_status"),
+                    ocr_error=metadata.get("ocr_error"),
+                    ocr_checked_at=metadata.get("ocr_checked_at"),
+                    ocr_duration_seconds=metadata.get("ocr_duration_seconds"),
+                    ocr_languages=metadata.get("ocr_languages"),
+                )
+                if metadata.get("notified"):
+                    await storage.mark_notified(destination)
+                await storage.delete_submission_metadata(file_path)
+
+            await db.decrement_batch_count(1)
+            restored.append(destination)
+
+        if not restored:
+            await query.message.reply_text("Nothing to undo.")
+            return
+
+        include_comment = False
+        for path in restored:
+            metadata = await storage.get_submission_metadata(path)
+            if metadata and metadata.get("user_id"):
+                include_comment = True
+                break
+
+        bot_data = _get_bot_data(context)
+        keyboard = approval_keyboard(
+            bot_data.get("target_channel_ids"),
+            bool(bot_data.get("prompt_target_channel")),
+            include_comment=include_comment,
+        )
+        await _edit_message(
+            query,
+            "Returned to review:\n" + "\n".join(restored),
+            reply_markup=keyboard,
+        )
+    except MinioError as e:
+        logger.error(f"MinIO error undoing batch: {e}")
+        await query.message.reply_text(get_user_friendly_error_message(e))
+    except Exception as e:
+        logger.exception("Error undoing batch")
+        await stats.record_error(
+            "processing", f"Error in undo_batch_callback: {str(e)}"
+        )
+        await query.message.reply_text(
+            i18n_("Sorry, an unexpected error occurred. Please try again later.")
+        )
+    finally:
+        _release_moderation_keys(claimed)
+
+
+async def send_batch_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Send every batch item to the configured target channels."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_SEND_BATCH} callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    if not await check_callback_admin_rights(update, context):
+        return
+    await query.answer()
+
+    bot_data = _get_bot_data(context)
+    target_channels = bot_data.get("target_channel_ids")
+    if not target_channels:
+        await query.message.reply_text("Target channel ID not set!")
+        return
+
+    claimed = _claim_moderation_keys(
+        [*_moderation_keys_for_query(query, []), "batch:send"]
+    )
+    if claimed is None:
+        return
+
+    # Imported lazily: commands.py imports this module at load time.
+    from telegram_auto_poster.bot.commands import send_batch_to_channels
+
+    try:
+        await _clear_reply_markup(query)
+        sent_count = await send_batch_to_channels(context, list(target_channels))
+        if sent_count:
+            await _edit_message(query, f"Batch sent: {sent_count} items.")
+        else:
+            await _edit_message(query, "No items in batch.")
+    except Exception as e:
+        logger.exception("Error sending batch")
+        await stats.record_error("processing", f"Error sending batch: {str(e)}")
+        await _edit_message(
+            query,
+            i18n_("Sorry, an unexpected error occurred. Please try again later."),
+        )
+    finally:
+        _release_moderation_keys(claimed)
 
 
 async def send_schedule_preview(

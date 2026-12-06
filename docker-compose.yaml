@@ -8,14 +8,11 @@ services:
     # Optional non-root execution matching host bind-mount ownership:
     # user: "${APP_UID:-1001}:${APP_GID:-1001}"
     restart: unless-stopped
-    networks:
-      - proxy
-      - proxy_overlay
     volumes:
       - ./photos:/workspace/photos
       - ./videos:/workspace/videos
       - ./config.ini:/workspace/config.ini:ro
-      - ${SESSION_FILE:-./ooodnakov.session}:/workspace/${SESSION_NAME:-ooodnakov.session}
+      - ${SESSION_FILE:-./telegram.session}:/workspace/${SESSION_NAME:-telegram.session}
       - ./wm.png:/workspace/wm.png:ro
       - ./wm.jpg:/workspace/wm.jpg:ro
     env_file: .env
@@ -25,11 +22,3 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
-
-networks:
-  proxy:
-    external: true
-    name: proxy
-  proxy_overlay:
-    external: true
-    name: proxy_overlay
