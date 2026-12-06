@@ -1,202 +1,228 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Hand, Lightbulb, Sparkles } from "lucide-react";
+import { FileText, Lightbulb, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { ErrorState, LoadingState } from "@/components/PageState";
-import SectionHeader from "@/components/SectionHeader";
-import { useSession } from "@/components/SessionProvider";
-import SwipeModerationDeck from "@/components/SwipeModerationDeck";
-import { Button } from "@/components/ui/button";
-import { useIsMobile } from "@/hooks/use-mobile";
-import { Tabs, TabsContent } from "@/components/ui/tabs";
-import { api } from "@/lib/api";
+import { SwipeDeck, type SwipeAction } from "@/components/media/SwipeDeck";
+import { Button } from "@/components/ui/Button";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { ErrorState, LoadingState } from "@/components/ui/PageState";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
+import { api, type MediaGroup } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/providers/SessionProvider";
 
-const SwipeReviewPage = () => {
-  const [tab, setTab] = useState<"suggestions" | "posts">("suggestions");
+type SwipeSourceTab = "posts" | "suggestions";
+
+const MODERATION_INVALIDATION_KEYS = [
+  "swipe-review",
+  "posts",
+  "suggestions",
+  "batch",
+  "queue",
+  "trash",
+  "dashboard",
+  "stats",
+  "events",
+] as const;
+
+export function SwipeReviewPage() {
   const { t } = useSession();
-  const isMobile = useIsMobile();
   const queryClient = useQueryClient();
+  const [sourceTab, setSourceTab] = useState<SwipeSourceTab>("posts");
 
-  const suggestionsQuery = useQuery({
-    queryKey: ["swipe-review", "suggestions"],
-    queryFn: () => api.getSuggestions(1),
-  });
   const postsQuery = useQuery({
-    queryKey: ["swipe-review", "posts"],
+    queryKey: ["swipe-review", "posts", 1],
     queryFn: () => api.getPosts(1),
   });
 
+  const suggestionsQuery = useQuery({
+    queryKey: ["swipe-review", "suggestions", 1],
+    queryFn: () => api.getSuggestions(1),
+  });
+
+  const activeQuery = sourceTab === "posts" ? postsQuery : suggestionsQuery;
+  const activeData = activeQuery.data;
+
+  // Prefetch page 2 when the active deck runs low so pagination stays seamless
+  useEffect(() => {
+    if (
+      activeData &&
+      activeData.total_pages > 1 &&
+      activeData.items.length > 0 &&
+      activeData.items.length <= 4
+    ) {
+      void queryClient.prefetchQuery({
+        queryKey: ["swipe-review", sourceTab, 2],
+        queryFn: () =>
+          sourceTab === "posts" ? api.getPosts(2) : api.getSuggestions(2),
+      });
+    }
+  }, [activeData, queryClient, sourceTab]);
+
   const mutation = useMutation({
     mutationFn: (payload: {
-      action: "notok" | "schedule" | "push" | "ok";
-      origin: "suggestions" | "posts";
+      action: SwipeAction;
+      origin: SwipeSourceTab;
       paths: string[];
     }) => api.postAction(payload),
     onSuccess: async () => {
-      await queryClient.invalidateQueries();
+      await Promise.all(
+        MODERATION_INVALIDATION_KEYS.map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
     },
     onError: (error: Error) => {
       toast.error(error.message);
     },
   });
 
-  const activeQuery = tab === "suggestions" ? suggestionsQuery : postsQuery;
-  const suggestionsGroups = suggestionsQuery.data?.items ?? [];
-  const postsGroups = postsQuery.data?.items ?? [];
+  const { mutateAsync } = mutation;
 
-  if (activeQuery.isLoading && !activeQuery.data) {
-    return <LoadingState label={t("loading")} />;
-  }
+  const handleAction = useCallback(
+    async (group: MediaGroup, action: SwipeAction) => {
+      await mutateAsync({
+        action,
+        origin: sourceTab,
+        paths: group.items.map((item) => item.path),
+      });
+    },
+    [mutateAsync, sourceTab],
+  );
 
-  if (activeQuery.isError && !activeQuery.data) {
-    return (
-      <ErrorState
-        message={t("errorPrefix", { message: activeQuery.error?.message ?? "Unknown error" })}
-        retryLabel={t("retry")}
-        onRetry={() => void activeQuery.refetch()}
-      />
-    );
-  }
+  const handleRefresh = () => {
+    void Promise.all([postsQuery.refetch(), suggestionsQuery.refetch()]);
+  };
+
+  const postsCount = postsQuery.data?.total_items ?? 0;
+  const suggestionsCount = suggestionsQuery.data?.total_items ?? 0;
+  const activeCount = sourceTab === "posts" ? postsCount : suggestionsCount;
+  const isRefreshing = postsQuery.isFetching || suggestionsQuery.isFetching;
+
+  const headerDescription = `${t("swipeLeft")}: ${t("reject")} · ${t("swipeRight")}: ${t("sendToBatch")} · ${t("swipeUp")}: ${t("pushNow")} · ${t("swipeDown")}: ${t("schedule")}`;
 
   return (
-    <div className="space-y-6">
-      {isMobile ? (
-        <div className="flex items-center justify-between gap-3 rounded-[1.75rem] border border-border/60 bg-card/70 px-4 py-3 backdrop-blur-xl">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <div className="rounded-2xl bg-primary/12 p-2 text-primary">
-                <Hand className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-base font-semibold">{t("swipeReview")}</p>
-                <p className="text-xs text-muted-foreground">
-                  {tab === "suggestions"
-                    ? t("swipeSuggestionsHint", {
-                        count: suggestionsQuery.data?.total_items ?? 0,
-                      })
-                    : t("swipePostsHint", {
-                        count: postsQuery.data?.total_items ?? 0,
-                      })}
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Button
-              variant={tab === "suggestions" ? "default" : "outline"}
-              size="sm"
-              onClick={() => setTab("suggestions")}
-            >
-              {t("suggestions")}
-            </Button>
-            <Button
-              variant={tab === "posts" ? "default" : "outline"}
-              size="sm"
-              onClick={() => setTab("posts")}
-            >
-              {t("posts")}
-            </Button>
-          </div>
-        </div>
+    <div className="space-y-2.5 lg:space-y-5">
+      <PageHeader
+        title={t("swipeReview")}
+        description={headerDescription}
+        count={activeData ? activeCount : undefined}
+        className="hidden lg:flex"
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isRefreshing}
+            onClick={handleRefresh}
+          >
+            <RefreshCw
+              className={cn(
+                "h-4 w-4",
+                isRefreshing && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+            <span>{t("refresh")}</span>
+          </Button>
+        }
+      />
+
+      {/* Source switcher tabs (+ compact mobile refresh) */}
+      <div className="flex items-center justify-between gap-2">
+        <Tabs
+          value={sourceTab}
+          onValueChange={(nextValue) => {
+            if (nextValue === "posts" || nextValue === "suggestions") {
+              setSourceTab(nextValue);
+            }
+          }}
+        >
+          <TabsList aria-label={t("reviewDeck")}>
+            <TabsTrigger value="posts">
+              <FileText className="h-4 w-4" />
+              <span>{t("posts")}</span>
+              <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
+                {postsCount}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="suggestions">
+              <Lightbulb className="h-4 w-4" />
+              <span>{t("suggestions")}</span>
+              <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
+                {suggestionsCount}
+              </span>
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        <Button
+          variant="outline"
+          size="icon"
+          disabled={isRefreshing}
+          onClick={handleRefresh}
+          aria-label={t("refresh")}
+          className="h-9 w-9 shrink-0 lg:hidden"
+        >
+          <RefreshCw
+            className={cn(
+              "h-4 w-4",
+              isRefreshing && "animate-spin motion-reduce:animate-none",
+            )}
+          />
+        </Button>
+      </div>
+
+      {/* Main deck viewport */}
+      {activeQuery.isLoading && !activeData ? (
+        <LoadingState label={t("loading")} />
+      ) : activeQuery.isError && !activeData ? (
+        <ErrorState
+          message={t("errorPrefix", {
+            message: activeQuery.error?.message ?? t("unexpectedError"),
+          })}
+          retryLabel={t("retry")}
+          onRetry={() => void activeQuery.refetch()}
+        />
       ) : (
-        <>
-          <SectionHeader
-            badge={t("swipeReview")}
-            title={t("swipeReviewTitle")}
-            description={t("swipeReviewDescription")}
-            icon={Hand}
-            actions={
-              <>
-                <Button
-                  variant={tab === "suggestions" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => setTab("suggestions")}
-                >
-                  {t("suggestions")}
-                </Button>
-                <Button
-                  variant={tab === "posts" ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => setTab("posts")}
-                >
-                  {t("posts")}
-                </Button>
-              </>
-            }
-          />
-
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className="glass-card p-4">
-              <div className="flex items-start gap-3">
-                <div className="rounded-2xl bg-warning/10 p-2 text-warning">
-                  <Lightbulb className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold">{t("suggestions")}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {t("swipeSuggestionsHint", {
-                      count: suggestionsQuery.data?.total_items ?? 0,
-                    })}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="glass-card p-4">
-              <div className="flex items-start gap-3">
-                <div className="rounded-2xl bg-primary/10 p-2 text-primary">
-                  <Sparkles className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold">{t("posts")}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {t("swipePostsHint", {
-                      count: postsQuery.data?.total_items ?? 0,
-                    })}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </>
+        <SwipeDeck
+          key={sourceTab}
+          groups={activeData?.items ?? []}
+          totalItems={activeCount}
+          onAction={handleAction}
+          isRefreshing={isRefreshing}
+          onRefresh={handleRefresh}
+          emptyTitle={sourceTab === "posts" ? t("noPosts") : t("noSuggestions")}
+          emptyDescription={
+            sourceTab === "posts" && suggestionsCount > 0
+              ? t("swipeSuggestionsHint", { count: suggestionsCount })
+              : sourceTab === "suggestions" && postsCount > 0
+                ? t("swipePostsHint", { count: postsCount })
+                : undefined
+          }
+          emptyAction={
+            sourceTab === "posts" && suggestionsCount > 0 ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setSourceTab("suggestions")}
+              >
+                <Lightbulb className="h-4 w-4" />
+                <span>{t("suggestions")}</span>
+              </Button>
+            ) : sourceTab === "suggestions" && postsCount > 0 ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setSourceTab("posts")}
+              >
+                <FileText className="h-4 w-4" />
+                <span>{t("posts")}</span>
+              </Button>
+            ) : undefined
+          }
+        />
       )}
-
-      <Tabs value={tab} onValueChange={(value) => setTab(value as "suggestions" | "posts")}>
-        <TabsContent value="suggestions" className="mt-0">
-          <SwipeModerationDeck
-            emptyLabel={t("noSuggestions")}
-            groups={suggestionsGroups}
-            isFetching={suggestionsQuery.isFetching}
-            isMutating={mutation.isPending}
-            onRefresh={() => void suggestionsQuery.refetch()}
-            onAction={(action, paths) =>
-              mutation.mutateAsync({
-                action,
-                origin: "suggestions",
-                paths,
-              })
-            }
-          />
-        </TabsContent>
-        <TabsContent value="posts" className="mt-0">
-          <SwipeModerationDeck
-            emptyLabel={t("noPosts")}
-            groups={postsGroups}
-            isFetching={postsQuery.isFetching}
-            isMutating={mutation.isPending}
-            onRefresh={() => void postsQuery.refetch()}
-            onAction={(action, paths) =>
-              mutation.mutateAsync({
-                action,
-                origin: "posts",
-                paths,
-              })
-            }
-          />
-        </TabsContent>
-      </Tabs>
     </div>
   );
-};
+}
 
 export default SwipeReviewPage;

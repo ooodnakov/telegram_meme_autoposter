@@ -1,0 +1,331 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --bg: #f4f4f5;
+  --surface: #ffffff;
+  --surface-2: #f0f2f5;
+  --hover: #e8ecef;
+  --border: rgba(15, 20, 25, 0.08);
+  --border-strong: rgba(15, 20, 25, 0.15);
+
+  --accent: #3390ec;
+  --accent-hover: #2780d8;
+  --accent-soft: rgba(51, 144, 236, 0.11);
+  --accent-fg: #ffffff;
+
+  --text: #0f1419;
+  --text-secondary: #707579;
+  --text-muted: #9ba1a6;
+
+  --success: #31b545;
+  --success-soft: rgba(49, 181, 69, 0.12);
+  --success-ink: #1d7a2c;
+  --success-solid: #1d7a2c;
+  --success-fg: #ffffff;
+
+  --warning: #d9820b;
+  --warning-soft: rgba(217, 130, 11, 0.12);
+  --warning-ink: #9a5a04;
+
+  --danger: #e53935;
+  --danger-soft: rgba(229, 57, 53, 0.11);
+  --danger-ink: #c62828;
+  --danger-solid: #c62828;
+  --danger-fg: #ffffff;
+
+  --scheduled: #6c5ce7;
+  --scheduled-soft: rgba(108, 92, 231, 0.12);
+  --scheduled-ink: #5544d1;
+
+  --overlay-backdrop: rgba(15, 20, 25, 0.42);
+  --shadow-popover: 0 10px 28px -8px rgba(15, 20, 25, 0.14), 0 2px 6px -1px rgba(15, 20, 25, 0.06);
+  --shadow-dialog: 0 24px 60px -16px rgba(15, 20, 25, 0.24), 0 4px 14px -4px rgba(15, 20, 25, 0.08);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+}
+
+.dark,
+[data-theme="dark"] {
+  --bg: #0e1621;
+  --surface: #17212b;
+  --surface-2: #202b36;
+  --hover: #232e3c;
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  --accent: #4ea4f6;
+  --accent-hover: #64b1fa;
+  --accent-soft: rgba(78, 164, 246, 0.14);
+  --accent-fg: #0e1621;
+
+  --text: #f5f5f5;
+  --text-secondary: #8d9aa8;
+  --text-muted: #6c7883;
+
+  --success: #4cc764;
+  --success-soft: rgba(76, 199, 100, 0.14);
+  --success-ink: #5fd475;
+  --success-solid: #4cc764;
+  --success-fg: #0e1621;
+
+  --warning: #f0b429;
+  --warning-soft: rgba(240, 180, 41, 0.14);
+  --warning-ink: #f2c14e;
+
+  --danger: #ec5b56;
+  --danger-soft: rgba(236, 91, 86, 0.15);
+  --danger-ink: #f27671;
+  --danger-solid: #ec5b56;
+  --danger-fg: #0e1621;
+
+  --scheduled: #9b8afa;
+  --scheduled-soft: rgba(155, 138, 250, 0.15);
+  --scheduled-ink: #ada0fc;
+
+  --overlay-backdrop: rgba(6, 10, 16, 0.68);
+  --shadow-popover: 0 14px 36px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-dialog: 0 28px 68px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-hover: var(--hover);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-fg: var(--accent-fg);
+
+  --color-text: var(--text);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-ink: var(--success-ink);
+  --color-success-solid: var(--success-solid);
+  --color-success-fg: var(--success-fg);
+
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-ink: var(--warning-ink);
+
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-solid: var(--danger-solid);
+  --color-danger-fg: var(--danger-fg);
+
+  --color-scheduled: var(--scheduled);
+  --color-scheduled-soft: var(--scheduled-soft);
+  --color-scheduled-ink: var(--scheduled-ink);
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg);
+    color: var(--text);
+    caret-color: var(--accent);
+  }
+
+  * {
+    border-color: var(--border);
+  }
+
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--text);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
+  /* Subtle Telegram-native scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+}
+
+/* Suppress transitions during instant Day <-> Night theme switching */
+.tap-theme-switching,
+.tap-theme-switching *,
+.tap-theme-switching *::before,
+.tap-theme-switching *::after {
+  transition: none !important;
+}
+
+/* Tactile press feedback (Emil Kowalski design-engineering principle) */
+.tap-pressable {
+  transition:
+    transform 150ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease;
+}
+
+.tap-pressable:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.97);
+}
+
+/* Origin-aware Base UI popovers & dropdowns */
+.tap-popover-popup {
+  transform-origin: var(--transform-origin);
+  box-shadow: var(--shadow-popover);
+  transition:
+    transform 160ms var(--ease-out),
+    opacity 140ms var(--ease-out);
+}
+
+.tap-popover-popup[data-starting-style],
+.tap-popover-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.95);
+}
+
+/* Tooltips: origin-aware, instant when another tooltip is open */
+.tap-tooltip-popup {
+  transform-origin: var(--transform-origin);
+  box-shadow: var(--shadow-popover);
+  transition:
+    transform 125ms var(--ease-out),
+    opacity 125ms var(--ease-out);
+}
+
+.tap-tooltip-popup[data-starting-style],
+.tap-tooltip-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.tap-tooltip-popup[data-instant] {
+  transition-duration: 0ms;
+}
+
+/* Centered Dialog & AlertDialog popups */
+.tap-dialog-backdrop {
+  background-color: var(--overlay-backdrop);
+  transition: opacity 180ms var(--ease-out);
+}
+
+.tap-dialog-backdrop[data-starting-style],
+.tap-dialog-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.tap-dialog-popup {
+  transform-origin: center;
+  box-shadow: var(--shadow-dialog);
+  transition:
+    transform 200ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+.tap-dialog-popup[data-starting-style],
+.tap-dialog-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.95);
+}
+
+/* Hover gating for fine pointers only so touch devices never get sticky hover */
+@media (hover: hover) and (pointer: fine) {
+  .tap-hover-surface:hover {
+    background-color: var(--hover);
+  }
+  .tap-hover-border:hover {
+    border-color: var(--border-strong);
+  }
+}
+
+/* Mobile drawer transition (Base UI Dialog Popup) */
+.tap-drawer {
+  transform: translateX(0);
+  transition: transform 280ms var(--ease-drawer);
+}
+
+.tap-drawer[data-starting-style],
+.tap-drawer[data-ending-style] {
+  transform: translateX(-100%);
+}
+
+/* Reduced motion: preserve opacity cues, remove positional/scale motion */
+@media (prefers-reduced-motion: reduce) {
+  .tap-pressable:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: none;
+  }
+
+  .tap-popover-popup,
+  .tap-tooltip-popup,
+  .tap-dialog-popup,
+  .tap-drawer {
+    transition-property: opacity;
+    transition-duration: 120ms;
+  }
+
+  .tap-popover-popup[data-starting-style],
+  .tap-popover-popup[data-ending-style],
+  .tap-tooltip-popup[data-starting-style],
+  .tap-tooltip-popup[data-ending-style],
+  .tap-dialog-popup[data-starting-style],
+  .tap-dialog-popup[data-ending-style],
+  .tap-drawer[data-starting-style],
+  .tap-drawer[data-ending-style] {
+    transform: none;
+    opacity: 0;
+  }
+}

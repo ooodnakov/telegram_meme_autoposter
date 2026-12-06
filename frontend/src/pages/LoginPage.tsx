@@ -1,13 +1,17 @@
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Send } from "lucide-react";
-import { useSession } from "@/components/SessionProvider";
+import { Moon, Send, Sun } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Card, CardContent } from "@/components/ui/Card";
 import { api } from "@/lib/api";
 import { getPublicConfig } from "@/lib/config";
+import { useSession } from "@/providers/SessionProvider";
+import { useTheme } from "@/providers/ThemeProvider";
 
-const LoginPage = () => {
+export function LoginPage() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { t } = useSession();
+  const { resolvedTheme, toggleTheme } = useTheme();
   const initialConfig = getPublicConfig();
 
   const configQuery = useQuery({
@@ -47,39 +51,58 @@ const LoginPage = () => {
   const isLoadingConfig = !botUsername && configQuery.isLoading;
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto flex min-h-screen max-w-5xl items-center px-6 py-12">
-        <div className="grid w-full gap-10 rounded-[32px] border border-border/60 bg-card/80 p-8 shadow-2xl backdrop-blur-xl lg:grid-cols-[1.1fr_0.9fr]">
-          <div className="space-y-6">
-            <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/15">
-              <Send className="h-6 w-6 text-primary" />
-            </div>
-            <div className="space-y-3">
-              <h1 className="text-4xl font-semibold tracking-tight">
-                {t("loginTitle")}
-              </h1>
-              <p className="max-w-lg text-sm text-muted-foreground">
-                {t("loginSubtitle")}
-              </p>
-            </div>
-          </div>
+    <div className="flex min-h-dvh flex-col bg-bg text-text">
+      <div className="flex items-center justify-end p-4 sm:p-6">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={toggleTheme}
+          aria-label={
+            resolvedTheme === "dark" ? t("switchToLight") : t("switchToDark")
+          }
+        >
+          {resolvedTheme === "dark" ? (
+            <Sun className="h-4 w-4" />
+          ) : (
+            <Moon className="h-4 w-4" />
+          )}
+        </Button>
+      </div>
 
-          <div className="glass-card flex min-h-[320px] flex-col items-center justify-center gap-5 p-8">
-            <div ref={containerRef} />
-            {isLoadingConfig ? (
-              <p className="text-center text-sm text-muted-foreground">
-                {t("loading")}
-              </p>
-            ) : !botUsername ? (
-              <p className="text-center text-sm text-destructive">
-                {t("botUsernameNotConfigured")}
-              </p>
-            ) : null}
-          </div>
-        </div>
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 pb-16">
+        <Card>
+          <CardContent className="space-y-6 p-6 sm:p-8">
+            <div className="space-y-3 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[14px] bg-accent text-accent-fg">
+                <Send className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h1 className="text-2xl font-semibold tracking-[-0.02em] text-text">
+                  {t("loginTitle")}
+                </h1>
+                <p className="text-sm leading-5 text-text-secondary">
+                  {t("loginSubtitle")}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex min-h-24 flex-col items-center justify-center rounded-[12px] border border-border bg-surface-2 px-4 py-6">
+              <div ref={containerRef} />
+              {isLoadingConfig ? (
+                <p className="text-center text-sm text-text-secondary">
+                  {t("loading")}
+                </p>
+              ) : !botUsername ? (
+                <p className="text-center text-sm text-danger-ink">
+                  {t("botUsernameNotConfigured")}
+                </p>
+              ) : null}
+            </div>
+          </CardContent>
+        </Card>
       </div>
     </div>
   );
-};
+}
 
 export default LoginPage;

@@ -1,12 +1,9 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Files, SlidersHorizontal, Users } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { RefreshCw, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import EventFeed from "@/components/EventFeed";
-import PagePagination from "@/components/PagePagination";
-import { ErrorState, LoadingState } from "@/components/PageState";
-import SectionHeader from "@/components/SectionHeader";
-import StatCard from "@/components/StatCard";
+import { EventFeed } from "@/components/events/EventFeed";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,83 +14,137 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { useSession } from "@/components/SessionProvider";
+} from "@/components/ui/AlertDialog";
+import { Button, buttonClasses } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { ErrorState, LoadingState } from "@/components/ui/PageState";
+import { Pagination } from "@/components/ui/Pagination";
+import { Select } from "@/components/ui/Select";
 import { api } from "@/lib/api";
+import { formatItemCount } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/providers/SessionProvider";
+import { eventsRoute } from "@/router";
 
-const EventsPage = () => {
-  const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState({
-    q: "",
-    origin: "all",
-  });
+export function EventsPage() {
+  const { page, q, origin } = eventsRoute.useSearch();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { t } = useSession();
-  const deferredQuery = useDeferredValue(filters.q.trim());
+  const { language, t } = useSession();
+
+  const [searchInput, setSearchInput] = useState(q);
+  const lastCommittedQueryRef = useRef(q);
 
   useEffect(() => {
-    setPage(1);
-  }, [deferredQuery, filters.origin]);
+    if (lastCommittedQueryRef.current !== q) {
+      lastCommittedQueryRef.current = q;
+      setSearchInput(q);
+    }
+  }, [q]);
+
+  const deferredQuery = useDeferredValue(q.trim());
 
   const query = useQuery({
-    queryKey: ["events", page, deferredQuery, filters.origin],
+    queryKey: ["events", page, deferredQuery, origin],
     queryFn: () =>
       api.getEvents(page, {
         q: deferredQuery,
-        origin: filters.origin,
+        origin,
       }),
     placeholderData: (previousData) => previousData,
   });
 
   useEffect(() => {
     if (query.data && !query.isPlaceholderData && query.data.page !== page) {
-      setPage(query.data.page);
+      void navigate({
+        to: "/events",
+        search: { page: query.data.page, q, origin },
+        replace: true,
+      });
     }
-  }, [page, query.data, query.isPlaceholderData]);
-
-  const events = query.data?.items;
-  const serverOrigins = query.data?.origins;
+  }, [navigate, origin, page, q, query.data, query.isPlaceholderData]);
 
   const resetMutation = useMutation({
-    mutationFn: api.resetEvents,
+    mutationFn: () => api.resetEvents(),
     onSuccess: async () => {
-      await queryClient.invalidateQueries();
       toast.success(t("resetDone"));
+      if (page !== 1 || q !== "" || origin !== "all") {
+        lastCommittedQueryRef.current = "";
+        setSearchInput("");
+        void navigate({
+          to: "/events",
+          search: { page: 1, q: "", origin: "all" },
+          replace: true,
+        });
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
     },
     onError: (error: Error) => toast.error(error.message),
   });
 
-  const origins = useMemo(() => {
+  const events = query.data?.items;
+  const serverOrigins = query.data?.origins;
+
+  const originOptions = useMemo(() => {
     const baseOrigins =
       serverOrigins && serverOrigins.length > 0
         ? serverOrigins
         : (events ?? [])
             .map((event) => event.origin)
-            .filter((origin): origin is string => Boolean(origin));
-    const uniqueOrigins = new Set(baseOrigins);
-    if (filters.origin !== "all") {
-      uniqueOrigins.add(filters.origin);
-    }
-    return Array.from(uniqueOrigins).sort((left, right) => left.localeCompare(right));
-  }, [events, filters.origin, serverOrigins]);
+            .filter((value): value is string => Boolean(value));
 
-  const visibleEvents = events ?? [];
-  const activeFilters = deferredQuery.length > 0 || filters.origin !== "all";
-  const affectedItems = visibleEvents.reduce((total, event) => total + event.items.length, 0);
-  const uniqueActors = new Set(
-    visibleEvents
-      .map((event) => event.actor)
-      .filter((actor): actor is string | number => actor != null && actor !== ""),
-  ).size;
+    const uniqueOrigins = new Set(baseOrigins);
+    if (origin !== "all") {
+      uniqueOrigins.add(origin);
+    }
+
+    return [
+      { value: "all", label: t("allOrigins") },
+      ...Array.from(uniqueOrigins)
+        .sort((left, right) => left.localeCompare(right))
+        .map((value) => ({ value, label: value })),
+    ];
+  }, [events, origin, serverOrigins, t]);
+
+  const handleSearchChange = (nextValue: string) => {
+    setSearchInput(nextValue);
+    lastCommittedQueryRef.current = nextValue;
+    void navigate({
+      to: "/events",
+      search: { page: 1, q: nextValue, origin },
+      replace: true,
+    });
+  };
+
+  const handleOriginChange = (nextOrigin: string) => {
+    void navigate({
+      to: "/events",
+      search: { page: 1, q, origin: nextOrigin },
+      replace: true,
+    });
+  };
+
+  const handleClearFilters = () => {
+    setSearchInput("");
+    lastCommittedQueryRef.current = "";
+    void navigate({
+      to: "/events",
+      search: { page: 1, q: "", origin: "all" },
+      replace: true,
+    });
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    void navigate({
+      to: "/events",
+      search: { page: nextPage, q, origin },
+    });
+  };
 
   if (query.isLoading) {
     return <LoadingState label={t("loading")} />;
@@ -102,53 +153,72 @@ const EventsPage = () => {
   if (query.isError || !query.data) {
     return (
       <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? "Unknown error" })}
+        message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
         retryLabel={t("retry")}
         onRetry={() => void query.refetch()}
       />
     );
   }
 
+  const visibleEvents = events ?? [];
+  const activeFilters = deferredQuery.length > 0 || origin !== "all";
+  const affectedItems = visibleEvents.reduce(
+    (total, event) => total + event.items.length,
+    0,
+  );
+  const uniqueActors = new Set(
+    visibleEvents
+      .map((event) => event.actor)
+      .filter((actor): actor is string | number => actor != null && actor !== ""),
+  ).size;
+
+  const headerDescription = activeFilters
+    ? t("matchingEvents", { count: query.data.total_items })
+    : formatItemCount(query.data.total_items, language);
+
   return (
     <div className="space-y-6">
-      <SectionHeader
-        badge={t("events")}
+      <PageHeader
         title={t("recentEvents")}
-        description={
-          activeFilters
-            ? `${t("matchingEvents", { count: query.data.total_items })} · ${t("pageOf", {
-                page: query.data.page,
-                total: query.data.total_pages,
-              })}`
-            : `${t("totalItems", { count: query.data.total_items })} · ${t("pageOf", {
-                page: query.data.page,
-                total: query.data.total_pages,
-              })}`
-        }
-        icon={Activity}
+        count={query.data.total_items}
+        description={headerDescription}
         actions={
           <>
+            {activeFilters ? (
+              <Button variant="ghost" size="sm" onClick={handleClearFilters}>
+                {t("clearFilters")}
+              </Button>
+            ) : null}
+
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
-              onClick={() =>
-                setFilters({
-                  q: "",
-                  origin: "all",
-                })
-              }
-              disabled={!activeFilters}
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
             >
-              {t("clearFilters")}
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  query.isFetching && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+              <span>{t("refresh")}</span>
             </Button>
-            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-              {t("refresh")}
-            </Button>
+
             <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="outline" size="sm" disabled={resetMutation.isPending}>
+              <AlertDialogTrigger
+                disabled={resetMutation.isPending}
+                className={buttonClasses({
+                  variant: "outline",
+                  size: "sm",
+                  className:
+                    "text-danger-ink hover:bg-danger-soft hover:border-transparent",
+                })}
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>
                   {resetMutation.isPending ? t("resetting") : t("clearHistory")}
-                </Button>
+                </span>
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
@@ -160,7 +230,7 @@ const EventsPage = () => {
                 <AlertDialogFooter>
                   <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
                   <AlertDialogAction
-                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    variant="danger"
                     disabled={resetMutation.isPending}
                     onClick={() => resetMutation.mutate()}
                   >
@@ -173,102 +243,81 @@ const EventsPage = () => {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          title={t("loggedActions")}
-          value={query.data.total_items}
-          icon={Activity}
-          description={
-            activeFilters
-              ? t("matchingEvents", { count: query.data.total_items })
-              : t("totalItems", { count: query.data.total_items })
-          }
-        />
-        <StatCard
-          title={t("affectedItems")}
-          value={affectedItems}
-          icon={Files}
-          description={t("pageOf", { page: query.data.page, total: query.data.total_pages })}
-        />
-        <StatCard
-          title={t("uniqueActors")}
-          value={uniqueActors}
-          icon={Users}
-          description={t("count") + `: ${visibleEvents.length}`}
-        />
-      </div>
-
-      <div className="glass-card p-4">
-        <SectionHeader
-          as="div"
-          badge={t("events")}
-          title={t("search")}
-          description={t("searchLogsPlaceholder")}
-          icon={SlidersHorizontal}
-          tone="neutral"
-          compact
-          className="mb-4"
-        />
-
-        <div className="grid gap-3 md:grid-cols-2">
-          <label className="space-y-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {t("search")}
-            </span>
-            <Input
-              value={filters.q}
-              onChange={(event) =>
-                setFilters((current) => ({
-                  ...current,
-                  q: event.target.value,
-                }))
-              }
-              placeholder={t("searchLogsPlaceholder")}
-            />
-          </label>
-
-          <label className="space-y-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {t("origin")}
-            </span>
-            <Select
-              value={filters.origin}
-              onValueChange={(value) =>
-                setFilters((current) => ({
-                  ...current,
-                  origin: value,
-                }))
-              }
+      {/* Compact filter bar & inline telemetry strip */}
+      <Card className="p-4">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_220px]">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="events-search-input"
+              className="block text-xs font-medium text-text-secondary"
             >
-              <SelectTrigger>
-                <SelectValue placeholder={t("allOrigins")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("allOrigins")}</SelectItem>
-                {origins.map((origin) => (
-                  <SelectItem key={origin} value={origin}>
-                    {origin}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
+              {t("search")}
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-muted" />
+              <Input
+                id="events-search-input"
+                type="search"
+                value={searchInput}
+                onChange={(event) => handleSearchChange(event.target.value)}
+                placeholder={t("searchLogsPlaceholder")}
+                className="pl-9 pr-9"
+              />
+              {searchInput ? (
+                <button
+                  type="button"
+                  aria-label={t("clear")}
+                  onClick={() => handleSearchChange("")}
+                  className="tap-pressable absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[6px] text-text-secondary hover:bg-hover hover:text-text"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="events-origin-select"
+              className="block text-xs font-medium text-text-secondary"
+            >
+              {t("origin")}
+            </label>
+            <Select
+              id="events-origin-select"
+              aria-label={t("origin")}
+              value={origin}
+              options={originOptions}
+              onValueChange={handleOriginChange}
+            />
+          </div>
         </div>
-      </div>
 
-      <EventFeed
-        events={visibleEvents}
-        emptyMessage={t("noEventsYet")}
-        denseDesktop
-      />
+        <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 border-t border-border pt-3 text-xs text-text-secondary tabular-nums">
+          <span>
+            {t("loggedActions")}:{" "}
+            <span className="font-medium text-text">{query.data.total_items}</span>
+          </span>
+          <span>
+            {t("affectedItems")}:{" "}
+            <span className="font-medium text-text">{affectedItems}</span>
+          </span>
+          <span>
+            {t("uniqueActors")}:{" "}
+            <span className="font-medium text-text">{uniqueActors}</span>
+          </span>
+        </div>
+      </Card>
 
-      <PagePagination
+      <EventFeed events={visibleEvents} emptyMessage={t("noEventsYet")} />
+
+      <Pagination
         page={query.data.page}
         totalPages={query.data.total_pages}
-        onPageChange={setPage}
+        onPageChange={handlePageChange}
       />
     </div>
   );
-};
+}
 
 export default EventsPage;

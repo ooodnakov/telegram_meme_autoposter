@@ -1,80 +1,81 @@
 import { useEffect, useState } from "react";
-import ContentLayoutSelect, {
-  type ContentLayoutMode,
-} from "@/components/ContentLayoutSelect";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Hash, Layers3, Send } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { CalendarClock, Layers3, RefreshCw, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import BatchGroupCard from "@/components/BatchGroupCard";
-import PagePagination from "@/components/PagePagination";
-import { ErrorState, LoadingState } from "@/components/PageState";
-import SectionHeader from "@/components/SectionHeader";
-import { Button } from "@/components/ui/button";
-import { useSession } from "@/components/SessionProvider";
+import { MediaGroupCard } from "@/components/media/MediaGroupCard";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/AlertDialog";
+import { Button, buttonClasses } from "@/components/ui/Button";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
+import { Pagination } from "@/components/ui/Pagination";
 import { api } from "@/lib/api";
 import { normalizeScheduledAtForApi } from "@/lib/datetime";
+import { formatItemCount } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/providers/SessionProvider";
+import { batchRoute } from "@/router";
 
-type BatchAction = "push" | "schedule" | "remove_batch";
+type BatchAction = "push" | "remove_batch";
 
-function BatchSummaryCard({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: typeof Layers3;
-  label: string;
-  value: string | number;
-}) {
-  return (
-    <div className="glass-card p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-[0.24em] text-muted-foreground">
-            {label}
-          </p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">{value}</p>
-        </div>
-        <div className="rounded-xl bg-primary/10 p-2 text-primary">
-          <Icon className="h-5 w-5" />
-        </div>
-      </div>
-    </div>
-  );
+function getGroupKey(paths: string[]): string {
+  return paths.join("|");
 }
 
-const getGroupKey = (paths: string[]) => paths.join("|");
-
-const BatchPage = () => {
-  const [page, setPage] = useState(1);
-  const [layoutMode, setLayoutMode] = useState<ContentLayoutMode>("comfortable");
-  const [scheduleInputs, setScheduleInputs] = useState<Record<string, string>>({});
+export function BatchPage() {
+  const { page } = batchRoute.useSearch();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { t } = useSession();
+  const { language, t } = useSession();
+  const [scheduleInputs, setScheduleInputs] = useState<Record<string, string>>({});
 
-  const refreshBatch = async () => {
+  const invalidateBatchCaches = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["batch"] }),
       queryClient.invalidateQueries({ queryKey: ["queue"] }),
+      queryClient.invalidateQueries({ queryKey: ["posts"] }),
+      queryClient.invalidateQueries({ queryKey: ["swipe-review"] }),
       queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
       queryClient.invalidateQueries({ queryKey: ["stats"] }),
       queryClient.invalidateQueries({ queryKey: ["events"] }),
     ]);
   };
 
-  const actionMutation = useMutation({
-    mutationFn: (payload: { action: BatchAction; paths: string[]; groupKey: string }) =>
-      api.postAction({ action: payload.action, origin: "batch", paths: payload.paths }),
-    onSuccess: async () => {
-      await refreshBatch();
-    },
-    onError: (error: Error) => toast.error(error.message),
+  const query = useQuery({
+    queryKey: ["batch", page],
+    queryFn: () => api.getBatch(page),
+    placeholderData: (previousData) => previousData,
   });
 
+  useEffect(() => {
+    if (query.data && !query.isPlaceholderData && query.data.page !== page) {
+      void navigate({
+        to: "/batch",
+        search: { page: query.data.page },
+        replace: true,
+      });
+    }
+  }, [navigate, page, query.data, query.isPlaceholderData]);
+
   const sendMutation = useMutation({
-    mutationFn: api.sendBatch,
+    mutationFn: () => api.sendBatch(),
     onSuccess: async () => {
-      setPage(1);
-      await refreshBatch();
+      toast.success(t("batchSent"));
+      if (page !== 1) {
+        void navigate({ to: "/batch", search: { page: 1 }, replace: true });
+      }
+      await invalidateBatchCaches();
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -88,26 +89,37 @@ const BatchPage = () => {
       }),
     onSuccess: async (_data, variables) => {
       setScheduleInputs((current) => {
+        if (!(variables.groupKey in current)) {
+          return current;
+        }
         const next = { ...current };
         delete next[variables.groupKey];
         return next;
       });
-      await refreshBatch();
+      await invalidateBatchCaches();
     },
     onError: (error: Error) => toast.error(error.message),
   });
 
-  const query = useQuery({
-    queryKey: ["batch", page],
-    queryFn: () => api.getBatch(page),
-    placeholderData: (previousData) => previousData,
+  const actionMutation = useMutation({
+    mutationFn: (payload: { action: BatchAction; paths: string[]; groupKey: string }) =>
+      api.postAction({
+        action: payload.action,
+        origin: "batch",
+        paths: payload.paths,
+      }),
+    onSuccess: async () => {
+      await invalidateBatchCaches();
+    },
+    onError: (error: Error) => toast.error(error.message),
   });
 
-  useEffect(() => {
-    if (query.data && !query.isPlaceholderData && query.data.page !== page) {
-      setPage(query.data.page);
-    }
-  }, [page, query.data, query.isPlaceholderData]);
+  const handlePageChange = (nextPage: number) => {
+    void navigate({
+      to: "/batch",
+      search: { page: nextPage },
+    });
+  };
 
   if (query.isLoading) {
     return <LoadingState label={t("loading")} />;
@@ -116,127 +128,193 @@ const BatchPage = () => {
   if (query.isError || !query.data) {
     return (
       <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? "Unknown error" })}
+        message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
         retryLabel={t("retry")}
         onRetry={() => void query.refetch()}
       />
     );
   }
 
-  return (
-    <div className="space-y-6">
-      <SectionHeader
-        badge={t("batch")}
-        title={t("itemsInBatch")}
-        description={`${t("totalItems", { count: query.data.total_items })} · ${t("pageOf", {
+  const isGlobalBusy = sendMutation.isPending;
+  const hasItems = query.data.total_items > 0 && query.data.items.length > 0;
+  const headerDescription =
+    query.data.total_pages > 1
+      ? `${formatItemCount(query.data.total_items, language)} · ${t("pageOf", {
           page: query.data.page,
           total: query.data.total_pages,
-        })}`}
-        icon={Layers3}
+        })}`
+      : formatItemCount(query.data.total_items, language);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t("itemsInBatch")}
+        count={query.data.total_items}
+        description={headerDescription}
         actions={
           <>
-            <ContentLayoutSelect value={layoutMode} onChange={setLayoutMode} />
+            <AlertDialog>
+              <AlertDialogTrigger
+                disabled={isGlobalBusy || !hasItems}
+                className={buttonClasses({ variant: "primary", size: "sm" })}
+              >
+                <Send className="h-4 w-4" />
+                <span>{isGlobalBusy ? t("loading") : t("sendBatchNow")}</span>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t("confirmSendBatchTitle")}</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t("confirmSendBatchDescription")}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+                  <AlertDialogAction
+                    variant="primary"
+                    disabled={isGlobalBusy}
+                    onClick={() => sendMutation.mutate()}
+                  >
+                    {t("sendBatchNow")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+
             <Button
+              variant="outline"
               size="sm"
-              onClick={() => sendMutation.mutate()}
-              disabled={sendMutation.isPending || query.data.items.length === 0}
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
             >
-              <Send className="h-4 w-4" />
-              {sendMutation.isPending ? t("loading") : t("sendBatchNow")}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-              {t("refresh")}
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  query.isFetching && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+              <span>{t("refresh")}</span>
             </Button>
           </>
         }
       />
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <BatchSummaryCard
-          icon={Layers3}
-          label={t("batchQueue")}
-          value={query.data.total_items}
-        />
-        <BatchSummaryCard
-          icon={Hash}
-          label={t("count")}
-          value={query.data.items.length}
-        />
-        <BatchSummaryCard
-          icon={Send}
-          label={t("batch")}
-          value={t("pageOf", { page: query.data.page, total: query.data.total_pages })}
-        />
-      </div>
-
-      {query.isFetching ? <p className="text-xs text-muted-foreground">{t("loading")}</p> : null}
-
       {query.data.items.length === 0 ? (
-        <LoadingState label={t("noBatch")} />
+        <EmptyState
+          title={t("noBatch")}
+          icon={<Layers3 className="h-5 w-5" />}
+        />
       ) : (
-        <div
-          className={`grid ${
-            layoutMode === "list"
-              ? "grid-cols-1 gap-4"
-              : layoutMode === "compact"
-                ? "grid-cols-1 gap-3 2xl:grid-cols-2"
-                : "grid-cols-1 gap-4 xl:grid-cols-2"
-          }`}
-        >
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {query.data.items.map((group) => {
-            const groupKey = getGroupKey(group.items.map((item) => item.path));
+            const paths = group.items.map((item) => item.path);
+            const groupKey = getGroupKey(paths);
+            const scheduleValue = scheduleInputs[groupKey] ?? "";
+            const normalizedScheduledAt = normalizeScheduledAtForApi(scheduleValue);
+
+            const isSchedulingGroup =
+              scheduleMutation.isPending && scheduleMutation.variables?.groupKey === groupKey;
             const activeAction =
               actionMutation.isPending && actionMutation.variables?.groupKey === groupKey
                 ? actionMutation.variables.action
                 : null;
-            const isSchedulingGroup =
-              scheduleMutation.isPending && scheduleMutation.variables?.groupKey === groupKey;
+            const isCardBusy =
+              isGlobalBusy || scheduleMutation.isPending || actionMutation.isPending;
 
             return (
-              <BatchGroupCard
+              <MediaGroupCard
                 key={groupKey}
                 group={group}
-                scheduleValue={scheduleInputs[groupKey] ?? ""}
-                onScheduleChange={(nextValue) =>
-                  setScheduleInputs((current) => ({
-                    ...current,
-                    [groupKey]: nextValue,
-                  }))
+                scheduleInput={
+                  <div className="space-y-1.5 rounded-[10px] bg-surface-2 p-3">
+                    <div className="text-xs font-medium text-text-secondary">
+                      {t("manualSchedule")}
+                    </div>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <DateTimePicker
+                        value={scheduleValue}
+                        onChange={(nextIso) =>
+                          setScheduleInputs((current) => ({
+                            ...current,
+                            [groupKey]: nextIso,
+                          }))
+                        }
+                        disabled={isCardBusy}
+                        className="bg-surface sm:flex-1"
+                      />
+                      <Button
+                        variant="outline"
+                        size="md"
+                        className="shrink-0"
+                        disabled={!normalizedScheduledAt || isCardBusy}
+                        onClick={() => {
+                          if (!normalizedScheduledAt) {
+                            return;
+                          }
+                          scheduleMutation.mutate({
+                            groupKey,
+                            paths,
+                            scheduled_at: normalizedScheduledAt,
+                          });
+                        }}
+                      >
+                        <CalendarClock className="h-4 w-4" />
+                        <span>{isSchedulingGroup ? t("loading") : t("schedule")}</span>
+                      </Button>
+                    </div>
+                  </div>
                 }
-                onManualSchedule={() => {
-                  const scheduledAt = normalizeScheduledAtForApi(scheduleInputs[groupKey]);
-                  if (!scheduledAt) {
-                    return;
-                  }
-                  scheduleMutation.mutate({
-                    groupKey,
-                    paths: group.items.map((item) => item.path),
-                    scheduled_at: scheduledAt,
-                  });
-                }}
-                onAction={(action) =>
-                  actionMutation.mutate({
-                    action,
-                    groupKey,
-                    paths: group.items.map((item) => item.path),
-                  })
+                actions={
+                  <>
+                    <Button
+                      variant="success"
+                      size="sm"
+                      disabled={isCardBusy}
+                      onClick={() =>
+                        actionMutation.mutate({
+                          action: "push",
+                          groupKey,
+                          paths,
+                        })
+                      }
+                    >
+                      <Send className="h-4 w-4" />
+                      <span>{activeAction === "push" ? t("loading") : t("pushNow")}</span>
+                    </Button>
+
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-danger-ink hover:bg-danger-soft hover:border-transparent"
+                      disabled={isCardBusy}
+                      onClick={() =>
+                        actionMutation.mutate({
+                          action: "remove_batch",
+                          groupKey,
+                          paths,
+                        })
+                      }
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      <span>
+                        {activeAction === "remove_batch" ? t("loading") : t("remove")}
+                      </span>
+                    </Button>
+                  </>
                 }
-                activeAction={activeAction}
-                isScheduling={isSchedulingGroup}
-                disabled={sendMutation.isPending}
               />
             );
           })}
         </div>
       )}
 
-      <PagePagination
+      <Pagination
         page={query.data.page}
         totalPages={query.data.total_pages}
-        onPageChange={setPage}
+        onPageChange={handlePageChange}
       />
     </div>
   );
-};
+}
 
 export default BatchPage;

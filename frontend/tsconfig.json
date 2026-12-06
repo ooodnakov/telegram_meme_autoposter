@@ -1,18 +1,4 @@
 {
-  "compilerOptions": {
-    "allowJs": true,
-    "noImplicitAny": true,
-    "noUnusedLocals": false,
-    "noUnusedParameters": false,
-    "paths": {
-      "@/*": [
-        "./src/*"
-      ]
-    },
-    "skipLibCheck": true,
-    "strict": true,
-    "strictNullChecks": true
-  },
   "files": [],
   "references": [
     {

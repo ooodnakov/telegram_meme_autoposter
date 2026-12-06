@@ -1,0 +1,842 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import {
+  animate,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useTransform,
+  type PanInfo,
+} from "motion/react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Clock,
+  Expand,
+  Film,
+  Images,
+  Layers,
+  RefreshCw,
+  Send,
+  X,
+} from "lucide-react";
+import { MediaLightbox } from "@/components/media/MediaLightbox";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/PageState";
+import type { MediaGroup } from "@/lib/api";
+import { formatItemCount } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/providers/SessionProvider";
+
+export type SwipeAction = "ok" | "notok" | "push" | "schedule";
+
+export interface SwipeDeckProps {
+  groups: ReadonlyArray<MediaGroup>;
+  totalItems?: number;
+  onAction: (group: MediaGroup, action: SwipeAction) => Promise<void>;
+  emptyTitle: string;
+  emptyDescription?: string;
+  emptyAction?: ReactNode;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
+}
+
+const SWIPE_OFFSET_THRESHOLD = 110;
+const SWIPE_VELOCITY_THRESHOLD = 420;
+const DRAG_CLICK_GUARD_PX = 8;
+const DRAG_CLICK_GUARD_MS = 250;
+
+function getGroupKey(group: MediaGroup | undefined): string {
+  if (!group) {
+    return "";
+  }
+  return group.group_id || group.items.map((item) => item.path).join("|");
+}
+
+function resolveSwipeFromPan(
+  offset: { x: number; y: number },
+  velocity: { x: number; y: number },
+): SwipeAction | null {
+  const absX = Math.abs(offset.x);
+  const absY = Math.abs(offset.y);
+  const velX = Math.abs(velocity.x);
+  const velY = Math.abs(velocity.y);
+
+  const isHorizontal = absX === 0 && absY === 0 ? velX >= velY : absX >= absY;
+
+  if (isHorizontal) {
+    if (absX >= SWIPE_OFFSET_THRESHOLD || velX > SWIPE_VELOCITY_THRESHOLD) {
+      const dir = offset.x !== 0 ? offset.x : velocity.x;
+      return dir > 0 ? "ok" : "notok";
+    }
+    return null;
+  }
+
+  if (absY >= SWIPE_OFFSET_THRESHOLD || velY > SWIPE_VELOCITY_THRESHOLD) {
+    const dir = offset.y !== 0 ? offset.y : velocity.y;
+    return dir < 0 ? "push" : "schedule";
+  }
+  return null;
+}
+
+function getExitTarget(action: SwipeAction): { x: number; y: number } {
+  switch (action) {
+    case "ok":
+      return { x: 420, y: 0 };
+    case "notok":
+      return { x: -420, y: 0 };
+    case "push":
+      return { x: 0, y: -360 };
+    case "schedule":
+      return { x: 0, y: 360 };
+  }
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tagName = target.tagName;
+  if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
+    return true;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  return Boolean(
+    target.closest('[contenteditable="true"], [role="textbox"], [role="combobox"]'),
+  );
+}
+
+function isInteractiveActivationTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return Boolean(
+    target.closest(
+      'button, a[href], [role="button"], [role="tab"], [role="menuitem"], [role="option"]',
+    ),
+  );
+}
+
+function hasOpenModalDialog(): boolean {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  return Boolean(
+    document.querySelector('[role="dialog"], [role="alertdialog"]'),
+  );
+}
+
+export function SwipeDeck({
+  groups,
+  totalItems,
+  onAction,
+  emptyTitle,
+  emptyDescription,
+  emptyAction,
+  isRefreshing = false,
+  onRefresh,
+}: SwipeDeckProps) {
+  const { language, t } = useSession();
+  const shouldReduceMotion = useReducedMotion() ?? false;
+
+  const activeGroup = groups[0];
+  const nextGroup = groups[1];
+  const activeGroupKey = getGroupKey(activeGroup);
+
+  const [activeItemIndex, setActiveItemIndex] = useState(0);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<SwipeAction | null>(null);
+
+  const busyRef = useRef(false);
+  const actionTokenRef = useRef(0);
+  const latestGroupKeyRef = useRef(activeGroupKey);
+  latestGroupKeyRef.current = activeGroupKey;
+
+  const isDraggingRef = useRef(false);
+  const didDragRef = useRef(false);
+  const cancelledPointerRef = useRef(false);
+  const lastDragEndedAtRef = useRef(0);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+
+  const rotate = useTransform(
+    x,
+    [-240, 0, 240],
+    shouldReduceMotion ? [0, 0, 0] : [-10, 0, 10],
+  );
+
+  const dragProgress = useTransform([x, y], ([lx, ly]: number[]) =>
+    Math.min(1, Math.hypot(lx, ly) / 140),
+  );
+  const nextCardScale = useTransform(
+    dragProgress,
+    [0, 1],
+    shouldReduceMotion ? [0.98, 0.98] : [0.955, 0.99],
+  );
+  const nextCardY = useTransform(
+    dragProgress,
+    [0, 1],
+    shouldReduceMotion ? [8, 8] : [12, 4],
+  );
+  const nextCardOpacity = useTransform(dragProgress, [0, 1], [0.65, 0.95]);
+
+  const rightBadgeOpacity = useTransform([x, y], ([lx, ly]: number[]) =>
+    Math.abs(lx) >= Math.abs(ly) && lx > 20
+      ? Math.min(1, (lx - 20) / 90)
+      : 0,
+  );
+  const leftBadgeOpacity = useTransform([x, y], ([lx, ly]: number[]) =>
+    Math.abs(lx) >= Math.abs(ly) && lx < -20
+      ? Math.min(1, (-lx - 20) / 90)
+      : 0,
+  );
+  const upBadgeOpacity = useTransform([x, y], ([lx, ly]: number[]) =>
+    Math.abs(ly) > Math.abs(lx) && ly < -20
+      ? Math.min(1, (-ly - 20) / 90)
+      : 0,
+  );
+  const downBadgeOpacity = useTransform([x, y], ([lx, ly]: number[]) =>
+    Math.abs(ly) > Math.abs(lx) && ly > 20
+      ? Math.min(1, (ly - 20) / 90)
+      : 0,
+  );
+
+  const resetCardPosition = useCallback(
+    (instant = false) => {
+      x.stop();
+      y.stop();
+      if (instant || shouldReduceMotion) {
+        x.set(0);
+        y.set(0);
+        return;
+      }
+      void animate(x, 0, {
+        type: "spring",
+        stiffness: 460,
+        damping: 34,
+        mass: 0.8,
+      });
+      void animate(y, 0, {
+        type: "spring",
+        stiffness: 460,
+        damping: 34,
+        mass: 0.8,
+      });
+    },
+    [shouldReduceMotion, x, y],
+  );
+
+  // Reset card state cleanly whenever the top card changes (advancement or source tab switch)
+  useEffect(() => {
+    actionTokenRef.current += 1;
+    busyRef.current = false;
+    setPendingAction(null);
+    setActiveItemIndex(0);
+    setLightboxOpen(false);
+    isDraggingRef.current = false;
+    didDragRef.current = false;
+    cancelledPointerRef.current = false;
+    x.stop();
+    y.stop();
+    x.set(0);
+    y.set(0);
+  }, [activeGroupKey, x, y]);
+
+  // Preload upcoming card preview images for snappy card transitions
+  useEffect(() => {
+    if (typeof Image === "undefined") {
+      return;
+    }
+    const upcoming = groups.slice(1, 3);
+    upcoming.forEach((group) => {
+      const preview = group.items.find((item) => item.kind === "image");
+      if (preview?.url) {
+        const img = new Image();
+        img.src = preview.url;
+      }
+    });
+  }, [groups]);
+
+  const triggerAction = useCallback(
+    async (action: SwipeAction, source: "drag" | "button" | "keyboard") => {
+      if (!activeGroup || busyRef.current) {
+        return;
+      }
+
+      const groupToModerate = activeGroup;
+      const groupKeyAtStart = activeGroupKey;
+      const token = ++actionTokenRef.current;
+
+      busyRef.current = true;
+      setPendingAction(action);
+
+      try {
+        if (source !== "keyboard" && !shouldReduceMotion) {
+          const target = getExitTarget(action);
+          void animate(x, target.x, {
+            duration: 0.18,
+            ease: [0.23, 1, 0.32, 1],
+          });
+          void animate(y, target.y, {
+            duration: 0.18,
+            ease: [0.23, 1, 0.32, 1],
+          });
+        }
+        await onAction(groupToModerate, action);
+      } catch {
+        // Error notifications are handled by the caller's mutation onError;
+        // always recover the card cleanly in finally so the deck never bricks.
+      } finally {
+        if (actionTokenRef.current === token) {
+          busyRef.current = false;
+          setPendingAction(null);
+          if (latestGroupKeyRef.current === groupKeyAtStart) {
+            resetCardPosition(source === "keyboard" || shouldReduceMotion);
+          }
+        }
+      }
+    },
+    [activeGroup, activeGroupKey, onAction, resetCardPosition, shouldReduceMotion, x, y],
+  );
+
+  // Instant keyboard shortcuts (zero animation delay, ignored in inputs/dialogs)
+  useEffect(() => {
+    if (!activeGroup) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        busyRef.current ||
+        lightboxOpen ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        isEditableTarget(event.target) ||
+        hasOpenModalDialog()
+      ) {
+        return;
+      }
+
+      const targetEl = event.target instanceof HTMLElement ? event.target : null;
+      const inTabList = Boolean(targetEl?.closest('[role="tablist"]'));
+
+      if (event.key === "ArrowLeft" && !inTabList) {
+        event.preventDefault();
+        void triggerAction("notok", "keyboard");
+      } else if (event.key === "ArrowRight" && !inTabList) {
+        event.preventDefault();
+        void triggerAction("ok", "keyboard");
+      } else if (event.key === "ArrowUp" && !inTabList) {
+        event.preventDefault();
+        void triggerAction("push", "keyboard");
+      } else if (event.key === "ArrowDown" && !inTabList) {
+        event.preventDefault();
+        void triggerAction("schedule", "keyboard");
+      } else if (
+        (event.key === " " || event.key === "Enter") &&
+        !isInteractiveActivationTarget(event.target)
+      ) {
+        event.preventDefault();
+        setLightboxOpen(true);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activeGroup, lightboxOpen, triggerAction]);
+
+  const handleCardPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    cancelledPointerRef.current = false;
+    didDragRef.current = false;
+    pointerStartRef.current = { x: event.clientX, y: event.clientY };
+  };
+
+  const handleCardPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!pointerStartRef.current) {
+      return;
+    }
+    const dx = event.clientX - pointerStartRef.current.x;
+    const dy = event.clientY - pointerStartRef.current.y;
+    if (Math.hypot(dx, dy) > DRAG_CLICK_GUARD_PX) {
+      didDragRef.current = true;
+    }
+  };
+
+  const handleCardPointerUp = () => {
+    pointerStartRef.current = null;
+  };
+
+  const handleCardPointerCancel = () => {
+    pointerStartRef.current = null;
+    cancelledPointerRef.current = true;
+    isDraggingRef.current = false;
+    didDragRef.current = true;
+    lastDragEndedAtRef.current = Date.now();
+    resetCardPosition(false);
+  };
+
+  const handleDragStart = () => {
+    isDraggingRef.current = true;
+    didDragRef.current = true;
+    cancelledPointerRef.current = false;
+  };
+
+  const handleDragEnd = (
+    _event: MouseEvent | TouchEvent | PointerEvent,
+    info: PanInfo,
+  ) => {
+    isDraggingRef.current = false;
+    pointerStartRef.current = null;
+    lastDragEndedAtRef.current = Date.now();
+
+    if (cancelledPointerRef.current) {
+      cancelledPointerRef.current = false;
+      resetCardPosition(false);
+      return;
+    }
+
+    const action = resolveSwipeFromPan(info.offset, info.velocity);
+    if (action) {
+      void triggerAction(action, "drag");
+    } else {
+      resetCardPosition(false);
+    }
+  };
+
+  const openLightboxIfNotDragged = () => {
+    if (
+      isDraggingRef.current ||
+      didDragRef.current ||
+      Date.now() - lastDragEndedAtRef.current < DRAG_CLICK_GUARD_MS
+    ) {
+      didDragRef.current = false;
+      return;
+    }
+    setLightboxOpen(true);
+  };
+
+  const activeItems = activeGroup?.items ?? [];
+  const safeItemIndex = Math.min(
+    activeItemIndex,
+    Math.max(0, activeItems.length - 1),
+  );
+  const activeItem = activeItems[safeItemIndex] ?? activeItems[0];
+
+  const nextPreviewItem = useMemo(
+    () =>
+      nextGroup?.items.find((item) => item.kind === "image") ??
+      nextGroup?.items[0] ??
+      null,
+    [nextGroup],
+  );
+
+  if (!activeGroup) {
+    return (
+      <EmptyState
+        title={emptyTitle}
+        description={emptyDescription}
+        action={
+          emptyAction ??
+          (onRefresh ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isRefreshing}
+              onClick={onRefresh}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  isRefreshing && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+              <span>{t("refresh")}</span>
+            </Button>
+          ) : undefined)
+        }
+      />
+    );
+  }
+
+  const isBusy = pendingAction !== null;
+  const caption =
+    activeGroup.caption ||
+    activeItem?.caption ||
+    activeItems[0]?.caption ||
+    "";
+  const submitter = activeGroup.submitter;
+  const shouldShowSubmitter = Boolean(
+    submitter &&
+      (submitter.is_suggestion || submitter.is_admin || submitter.user_id),
+  );
+  const remainingCount = totalItems ?? groups.length;
+
+  return (
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-2.5 pb-1 lg:gap-4 lg:pb-2">
+      {/* Deck status bar */}
+      <div className="flex items-center justify-between gap-3 text-xs text-text-secondary">
+        <span className="truncate">{t("swipeHelp")}</span>
+        <span className="shrink-0 font-mono tabular-nums">
+          {formatItemCount(remainingCount, language)}
+        </span>
+      </div>
+
+      {/* Stacked swipe card arena */}
+      <div className="relative select-none">
+        {/* Stacked preview card behind active card for depth */}
+        {nextGroup ? (
+          <motion.div
+            aria-hidden="true"
+            style={{
+              scale: nextCardScale,
+              y: nextCardY,
+              opacity: nextCardOpacity,
+            }}
+            className="pointer-events-none absolute inset-x-2 top-0 bottom-0 z-0 overflow-hidden rounded-[14px] border border-border bg-surface"
+          >
+            <div className="flex h-full flex-col">
+              <div className="relative h-[clamp(240px,46dvh,420px)] w-full overflow-hidden bg-surface-2 lg:h-[min(60vh,560px)]">
+                {nextPreviewItem?.kind === "image" && nextPreviewItem.url?.trim() ? (
+                  <img
+                    src={nextPreviewItem.url}
+                    alt=""
+                    className="h-full w-full object-contain opacity-80"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-text-muted">
+                    {nextPreviewItem?.kind === "image" ? (
+                      <Images className="h-8 w-8" />
+                    ) : (
+                      <Film className="h-8 w-8" />
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="flex-1 border-t border-border bg-surface px-4 py-3" />
+            </div>
+          </motion.div>
+        ) : null}
+
+        {/* Draggable active moderation card */}
+        <motion.div
+          key={activeGroupKey}
+          data-testid="swipe-active-card"
+          data-busy={isBusy ? "true" : "false"}
+          drag={!isBusy && !lightboxOpen}
+          dragMomentum={false}
+          dragElastic={0.85}
+          style={{ x, y, rotate }}
+          onPointerDown={handleCardPointerDown}
+          onPointerMove={handleCardPointerMove}
+          onPointerUp={handleCardPointerUp}
+          onPointerCancel={handleCardPointerCancel}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          className={cn(
+            "relative z-10 flex flex-col overflow-hidden rounded-[14px] border border-border bg-surface text-text touch-none",
+            isBusy ? "cursor-wait" : "cursor-grab active:cursor-grabbing",
+          )}
+        >
+          {/* Media viewport */}
+          <div className="relative h-[clamp(240px,46dvh,420px)] w-full overflow-hidden bg-surface-2 lg:h-[min(60vh,560px)]">
+            {activeItem ? (
+              activeItem.kind === "image" ? (
+                activeItem.url?.trim() ? (
+                  <button
+                    type="button"
+                    onClick={openLightboxIfNotDragged}
+                    aria-label={t("openFullscreen")}
+                    className="relative block h-full w-full cursor-pointer focus-visible:outline-none"
+                  >
+                    <img
+                      src={activeItem.url}
+                      alt={caption || activeItem.name}
+                      draggable={false}
+                      className="h-full w-full object-contain select-none"
+                    />
+                  </button>
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-text-muted">
+                    <Images className="h-8 w-8" />
+                  </div>
+                )
+              ) : (
+                <div
+                  className="relative h-full w-full bg-black"
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  <video
+                    src={activeItem.url}
+                    controls
+                    preload="metadata"
+                    playsInline
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              )
+            ) : null}
+
+            {/* Top-left fullscreen button (never initiates card drag) */}
+            <button
+              type="button"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() => setLightboxOpen(true)}
+              aria-label={t("preview")}
+              className="tap-pressable absolute top-3 left-3 z-20 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[10px] bg-black/60 text-white hover:bg-black/75"
+            >
+              <Expand className="h-4 w-4" />
+            </button>
+
+            {/* Top-right album counter */}
+            {activeItems.length > 1 ? (
+              <span className="pointer-events-none absolute top-3 right-3 z-20 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-xs font-medium text-white tabular-nums">
+                <Images className="h-3.5 w-3.5" />
+                <span>
+                  {safeItemIndex + 1} / {activeItems.length}
+                </span>
+              </span>
+            ) : null}
+
+            {/* Directional Telegram-colored swipe intent overlays */}
+            <motion.div
+              aria-hidden="true"
+              style={{ opacity: rightBadgeOpacity }}
+              className="pointer-events-none absolute top-4 left-14 z-20 inline-flex items-center gap-1.5 rounded-[10px] bg-success-solid px-3 py-1.5 text-sm font-semibold text-success-fg shadow-md"
+            >
+              <Layers className="h-4 w-4" />
+              <span>{t("sendToBatch")}</span>
+            </motion.div>
+
+            <motion.div
+              aria-hidden="true"
+              style={{ opacity: leftBadgeOpacity }}
+              className="pointer-events-none absolute top-4 right-4 z-20 inline-flex items-center gap-1.5 rounded-[10px] bg-danger-solid px-3 py-1.5 text-sm font-semibold text-danger-fg shadow-md"
+            >
+              <X className="h-4 w-4" />
+              <span>{t("reject")}</span>
+            </motion.div>
+
+            <motion.div
+              aria-hidden="true"
+              style={{ opacity: upBadgeOpacity }}
+              className="pointer-events-none absolute top-4 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-[10px] bg-accent px-3 py-1.5 text-sm font-semibold text-accent-fg shadow-md"
+            >
+              <Send className="h-4 w-4" />
+              <span>{t("pushNow")}</span>
+            </motion.div>
+
+            <motion.div
+              aria-hidden="true"
+              style={{ opacity: downBadgeOpacity }}
+              className="pointer-events-none absolute bottom-4 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-[10px] bg-scheduled px-3 py-1.5 text-sm font-semibold text-accent-fg shadow-md"
+            >
+              <Clock className="h-4 w-4" />
+              <span>{t("schedule")}</span>
+            </motion.div>
+          </div>
+
+          {/* Scrollable album filmstrip showing ALL items (1..10+, never capped) */}
+          {activeItems.length > 1 ? (
+            <div
+              data-testid="swipe-album-filmstrip"
+              onPointerDown={(event) => event.stopPropagation()}
+              className="flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface px-3 py-2"
+            >
+              {activeItems.map((item, idx) => {
+                const isSelected = idx === safeItemIndex;
+                return (
+                  <button
+                    key={item.path}
+                    type="button"
+                    onClick={() => setActiveItemIndex(idx)}
+                    aria-label={`${item.name} (${idx + 1}/${activeItems.length})`}
+                    aria-pressed={isSelected}
+                    className={cn(
+                      "tap-pressable relative h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-[8px] border-2 bg-surface-2",
+                      isSelected
+                        ? "border-accent opacity-100"
+                        : "border-transparent opacity-65 hover:opacity-100",
+                    )}
+                  >
+                    {item.kind === "image" && item.url?.trim() ? (
+                      <img
+                        src={item.url}
+                        alt=""
+                        draggable={false}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-text-secondary">
+                        {item.kind === "image" ? (
+                          <Images className="h-4 w-4" />
+                        ) : (
+                          <Film className="h-4 w-4" />
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* Dedicated metadata & caption band (never overlapped by action dock) */}
+          <div className="space-y-1.5 border-t border-border bg-surface px-3.5 py-2.5 sm:space-y-2 sm:px-4 sm:py-3.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeGroup.source ? (
+                <Badge variant="primary" className="max-w-full truncate">
+                  {t("submittedVia", { source: activeGroup.source })}
+                </Badge>
+              ) : null}
+              {shouldShowSubmitter && submitter ? (
+                <Badge variant="muted">
+                  {t("suggestedBy")}:{" "}
+                  {submitter.is_admin && submitter.source
+                    ? `${submitter.source} (${t("admin")})`
+                    : submitter.user_id
+                      ? t("userId", { id: submitter.user_id })
+                      : submitter.source || t("unknown")}
+                </Badge>
+              ) : null}
+              {activeItem?.name ? (
+                <code className="ml-auto max-w-[200px] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
+                  {activeItem.name}
+                </code>
+              ) : null}
+            </div>
+
+            {caption ? (
+              <p className="line-clamp-2 break-words text-sm leading-5 text-text sm:line-clamp-3">
+                {caption}
+              </p>
+            ) : (
+              <p className="text-xs text-text-secondary">{t("noCaption")}</p>
+            )}
+          </div>
+        </motion.div>
+      </div>
+
+      {/* Dedicated 4-button action dock OUTSIDE the card so it never overlaps caption/source */}
+      <div
+        data-testid="swipe-action-dock"
+        className="grid grid-cols-2 gap-2 pt-0.5 sm:grid-cols-4 sm:pt-1"
+      >
+        <Button
+          variant="danger"
+          size="md"
+          disabled={isBusy}
+          onClick={() => void triggerAction("notok", "button")}
+          className="justify-between sm:justify-center"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <X className="h-4 w-4" />
+            <span>{t("reject")}</span>
+          </span>
+          <ArrowLeft className="h-3.5 w-3.5 opacity-75 sm:hidden" />
+        </Button>
+
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void triggerAction("schedule", "button")}
+          className="tap-pressable inline-flex h-9 cursor-pointer items-center justify-between gap-2 rounded-[10px] border border-scheduled/35 bg-scheduled-soft px-3.5 text-sm font-medium whitespace-nowrap text-scheduled-ink select-none hover:opacity-90 disabled:pointer-events-none disabled:opacity-45 sm:justify-center [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Clock className="h-4 w-4" />
+            <span>{t("schedule")}</span>
+          </span>
+          <ArrowDown className="h-3.5 w-3.5 opacity-75 sm:hidden" />
+        </button>
+
+        <Button
+          variant="primary"
+          size="md"
+          disabled={isBusy}
+          onClick={() => void triggerAction("push", "button")}
+          className="justify-between sm:justify-center"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Send className="h-4 w-4" />
+            <span>{t("pushNow")}</span>
+          </span>
+          <ArrowUp className="h-3.5 w-3.5 opacity-75 sm:hidden" />
+        </Button>
+
+        <Button
+          variant="success"
+          size="md"
+          disabled={isBusy}
+          onClick={() => void triggerAction("ok", "button")}
+          className="justify-between sm:justify-center"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Layers className="h-4 w-4" />
+            <span>{t("sendToBatch")}</span>
+          </span>
+          <ArrowRight className="h-3.5 w-3.5 opacity-75 sm:hidden" />
+        </Button>
+      </div>
+
+      {/* Subtle desktop keyboard shortcut strip */}
+      <div className="hidden flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-text-secondary sm:flex">
+        <span className="inline-flex items-center gap-1.5">
+          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
+            ←
+          </kbd>
+          <span>{t("reject")}</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
+            →
+          </kbd>
+          <span>{t("sendToBatch")}</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
+            ↑
+          </kbd>
+          <span>{t("pushNow")}</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
+            ↓
+          </kbd>
+          <span>{t("schedule")}</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
+            Space
+          </kbd>
+          <span>{t("preview")}</span>
+        </span>
+      </div>
+
+      <MediaLightbox
+        items={activeItems}
+        initialIndex={safeItemIndex}
+        open={lightboxOpen}
+        onOpenChange={setLightboxOpen}
+        groupCaption={activeGroup.caption}
+        groupSource={activeGroup.source}
+      />
+    </div>
+  );
+}

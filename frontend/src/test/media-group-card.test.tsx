@@ -1,41 +1,33 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import MediaGroupCard from "@/components/MediaGroupCard";
+import { MediaGroupCard } from "@/components/media/MediaGroupCard";
 
-vi.mock("@/components/SessionProvider", () => ({
+vi.mock("@/providers/SessionProvider", () => ({
   useSession: () => ({
+    language: "en" as const,
     t: (key: string, params?: Record<string, string | number>) => {
-      if (key === "suggestedBy") {
-        return "Suggested by";
-      }
-      if (key === "userId") {
-        return `User #${params?.id}`;
-      }
-      if (key === "totalItems") {
-        return `${params?.count} items`;
-      }
-      if (key === "submittedVia") {
-        return `Source: ${params?.source}`;
-      }
-      if (key === "trashedAt") {
-        return `Trashed at ${params?.time}`;
-      }
-      if (key === "expiresAt") {
-        return `Expires at ${params?.time}`;
-      }
-      if (key === "unknown") {
-        return "Unknown";
-      }
-      if (key === "admin") {
-        return "Admin";
-      }
-      return key;
+      const map: Record<string, string> = {
+        suggestedBy: "Suggested by",
+        userId: `User #${params?.id}`,
+        totalItems: `${params?.count} items`,
+        submittedVia: `Source: ${params?.source}`,
+        trashedAt: `Trashed at ${params?.time}`,
+        expiresAt: `Expires at ${params?.time}`,
+        unknown: "Unknown",
+        admin: "Admin",
+        openFullscreen: "Open fullscreen preview",
+        fullscreenPreviewDescription: "Preview the selected media in full screen.",
+        close: "Close",
+        previousMedia: "Previous media",
+        nextMedia: "Next media",
+      };
+      return map[key] ?? key;
     },
   }),
 }));
 
 describe("MediaGroupCard", () => {
-  it("renders grouped media details", () => {
+  it("renders grouped media details, switches album thumbnails, and opens lightbox", async () => {
     render(
       <MediaGroupCard
         group={{
@@ -71,6 +63,20 @@ describe("MediaGroupCard", () => {
     expect(screen.getByText("2 items")).toBeInTheDocument();
     expect(screen.getByText("Source: @source")).toBeInTheDocument();
     expect(screen.getByText(/User #42/)).toBeInTheDocument();
+
+    // Open fullscreen lightbox from image preview
+    fireEvent.click(screen.getByRole("button", { name: "Open fullscreen preview" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+
+    // Navigate album via ArrowRight and close via Escape
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
   });
 
   it("omits 'Suggested by: Unknown' for channel-ingested posts", () => {

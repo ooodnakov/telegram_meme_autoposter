@@ -1,18 +1,12 @@
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  CheckCircle2,
-  RefreshCw,
-  RotateCcw,
-  ShieldAlert,
-  Trophy,
-  Users,
-  XCircle,
-  type LucideIcon,
-} from "lucide-react";
+import { RefreshCw, RotateCcw, Search, X } from "lucide-react";
 import { toast } from "sonner";
-import { ErrorState, LoadingState } from "@/components/PageState";
-import SectionHeader from "@/components/SectionHeader";
-import { useSession } from "@/components/SessionProvider";
+import {
+  clampPercent,
+  formatNumber,
+  formatPercent,
+} from "@/components/charts/statsCharts";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,43 +17,34 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+} from "@/components/ui/AlertDialog";
+import { Badge, type BadgeVariant } from "@/components/ui/Badge";
+import { Button, buttonClasses } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { api, type LeaderboardEntry, type LeaderboardPayload } from "@/lib/api";
+import { formatItemCount } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useSession } from "@/providers/SessionProvider";
 
 type LeaderboardCategory = keyof LeaderboardPayload;
 type LeaderboardMetric = "submissions" | "approved" | "rejected";
 
-interface CategoryConfig {
+interface RankedEntry {
+  entry: LeaderboardEntry;
+  rank: number;
+}
+
+interface CategoryDescriptor {
   key: LeaderboardCategory;
-  label: string;
   metric: LeaderboardMetric;
-  icon: LucideIcon;
-  accent: string;
-  badgeClassName: string;
+  label: string;
 }
 
-function formatNumber(value: number): string {
-  return new Intl.NumberFormat().format(value);
-}
-
-function formatPercent(value: number): string {
-  return `${value.toFixed(1)}%`;
-}
-
-function sumEntries(entries: LeaderboardEntry[], key: LeaderboardMetric): number {
+function sumEntries(entries: readonly LeaderboardEntry[], key: LeaderboardMetric): number {
   return entries.reduce((total, entry) => total + Number(entry[key] ?? 0), 0);
 }
 
@@ -71,346 +56,172 @@ function getMetricShare(value: number, total: number): number {
 }
 
 function dedupeEntries(payload: LeaderboardPayload): LeaderboardEntry[] {
-  const entries = new Map<string, LeaderboardEntry>();
-
-  for (const list of Object.values(payload)) {
+  const bySource = new Map<string, LeaderboardEntry>();
+  const lists: LeaderboardEntry[][] = [
+    payload.submissions ?? [],
+    payload.approved ?? [],
+    payload.rejected ?? [],
+  ];
+  for (const list of lists) {
     for (const entry of list) {
-      if (!entries.has(entry.source)) {
-        entries.set(entry.source, entry);
+      if (!bySource.has(entry.source)) {
+        bySource.set(entry.source, entry);
       }
     }
   }
-
-  return Array.from(entries.values());
+  return Array.from(bySource.values());
 }
 
-function RankBadge({ rank, className }: { rank: number; className?: string }) {
+function getRankVariant(rank: number): BadgeVariant {
+  if (rank === 1) {
+    return "primary";
+  }
+  if (rank === 2) {
+    return "success";
+  }
+  if (rank === 3) {
+    return "warning";
+  }
+  return "muted";
+}
+
+function RankPill({ rank }: { rank: number }) {
   return (
-    <div
-      className={cn(
-        "inline-flex h-7 min-w-7 items-center justify-center rounded-full border border-border/70 bg-background/70 px-2 text-[11px] font-semibold text-muted-foreground sm:h-8 sm:min-w-8 sm:text-xs",
-        rank === 1 && "border-primary/40 bg-primary/10 text-primary",
-        rank === 2 && "border-success/40 bg-success/10 text-success",
-        rank === 3 && "border-warning/40 bg-warning/10 text-warning",
-        className,
-      )}
+    <Badge
+      variant={getRankVariant(rank)}
+      className="min-w-8 justify-center px-2 font-mono text-xs"
     >
       #{rank}
-    </div>
+    </Badge>
   );
 }
 
-function LeaderboardSpotlight({
-  title,
-  source,
-  value,
-  description,
-  icon: Icon,
-  accentClassName,
-}: {
-  title: string;
-  source?: string;
-  value: string;
-  description: string;
-  icon: LucideIcon;
-  accentClassName: string;
-}) {
-  return (
-    <Card className="glass-card h-full overflow-hidden border-border/60">
-      <CardContent className="flex h-full flex-col gap-3 p-4 sm:gap-4 sm:p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground sm:text-xs sm:tracking-[0.18em]">
-              {title}
-            </p>
-            <p className="mt-1.5 text-base font-semibold text-foreground sm:mt-2 sm:text-lg">
-              {source ?? "—"}
-            </p>
-          </div>
-          <div className={cn("rounded-xl p-2.5 sm:rounded-2xl sm:p-3", accentClassName)}>
-            <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
-          </div>
-        </div>
-        <div className="text-2xl font-semibold tracking-tight sm:text-3xl">{value}</div>
-        <p className="text-xs text-muted-foreground sm:text-sm">{description}</p>
-      </CardContent>
-    </Card>
-  );
-}
-
-function CompactStatCard({
-  title,
-  value,
-  icon: Icon,
-  description,
-}: {
-  title: string;
-  value: string;
-  icon: LucideIcon;
-  description?: string;
-}) {
-  return (
-    <Card className="glass-card border-border/60">
-      <CardContent className="p-3 sm:p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground sm:text-xs">
-              {title}
-            </p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
-              {value}
-            </p>
-          </div>
-          <div className="rounded-xl bg-primary/10 p-2 text-primary sm:rounded-2xl sm:p-2.5">
-            <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
-          </div>
-        </div>
-        {description ? (
-          <p className="mt-2 truncate text-xs text-muted-foreground sm:mt-3 sm:text-sm">
-            {description}
-          </p>
-        ) : null}
-      </CardContent>
-    </Card>
-  );
-}
-
-function PodiumCard({
-  entry,
-  rank,
-  totalMetric,
-  config,
-  acceptanceLabel,
-  shareLabel,
-}: {
-  entry: LeaderboardEntry;
-  rank: number;
-  totalMetric: number;
-  config: CategoryConfig;
-  acceptanceLabel: string;
-  shareLabel: string;
-}) {
-  const metricValue = entry[config.metric];
-  const share = getMetricShare(metricValue, totalMetric);
-
-  return (
-    <Card
-      className={cn(
-        "glass-card overflow-hidden border-border/60 transition-transform duration-200 hover:-translate-y-1",
-        rank === 1 && "border-primary/30 bg-primary/[0.08]",
-      )}
-    >
-      <CardContent className="space-y-4 p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <RankBadge rank={rank} />
-            <p className="mt-3 truncate text-lg font-semibold text-foreground">
-              {entry.source}
-            </p>
-          </div>
-          <div className={cn("rounded-2xl p-3", config.accent)}>
-            <config.icon className="h-5 w-5" />
-          </div>
-        </div>
-
-        <div>
-          <div className="text-3xl font-semibold tracking-tight">
-            {formatNumber(metricValue)}
-          </div>
-          <p className="text-sm text-muted-foreground">{config.label}</p>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="rounded-2xl bg-secondary/50 px-3 py-2.5">
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">
-              {shareLabel}
-            </p>
-            <p className="mt-1 font-medium tabular-nums">{formatPercent(share)}</p>
-          </div>
-          <div className="rounded-2xl bg-secondary/50 px-3 py-2.5">
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">
-              {acceptanceLabel}
-            </p>
-            <p className="mt-1 font-medium tabular-nums">
-              {formatPercent(entry.approved_pct)}
-            </p>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-function LeaderboardTable({
-  rows,
-  config,
-  emptyMessage,
-  acceptanceLabel,
+function RatioBar({
+  approvedPct,
+  rejectedPct,
   approvedLabel,
   rejectedLabel,
-  shareLabel,
-  sourceLabel,
 }: {
-  rows: LeaderboardEntry[];
-  config: CategoryConfig;
-  emptyMessage: string;
-  acceptanceLabel: string;
+  approvedPct: number;
+  rejectedPct: number;
   approvedLabel: string;
   rejectedLabel: string;
-  shareLabel: string;
-  sourceLabel: string;
 }) {
-  if (rows.length === 0) {
-    return (
-      <div className="glass-card p-12 text-center">
-        <p className="text-muted-foreground">{emptyMessage}</p>
-      </div>
-    );
-  }
-
-  const totalMetric = sumEntries(rows, config.metric);
+  const approvedWidth = clampPercent(approvedPct);
+  const rejectedWidth = clampPercent(Math.min(rejectedPct, 100 - approvedWidth));
 
   return (
-    <div className="space-y-3 sm:space-y-4">
-      <div className="hidden gap-4 md:grid lg:grid-cols-3">
-        {rows.slice(0, 3).map((entry, index) => (
-          <PodiumCard
-            key={`${config.key}-${entry.source}`}
-            entry={entry}
-            rank={index + 1}
-            totalMetric={totalMetric}
-            config={config}
-            acceptanceLabel={acceptanceLabel}
-            shareLabel={shareLabel}
+    <div className="space-y-1.5">
+      <div
+        className="flex h-1.5 w-full min-w-24 overflow-hidden rounded-full bg-surface-2"
+        role="img"
+        aria-label={`${approvedLabel} ${formatPercent(approvedPct)}, ${rejectedLabel} ${formatPercent(rejectedPct)}`}
+      >
+        {approvedWidth > 0 ? (
+          <div
+            className="h-full bg-success"
+            style={{ width: `${approvedWidth}%` }}
           />
-        ))}
+        ) : null}
+        {rejectedWidth > 0 ? (
+          <div
+            className="h-full bg-danger"
+            style={{ width: `${rejectedWidth}%` }}
+          />
+        ) : null}
       </div>
-
-      <div className="space-y-2.5 md:hidden">
-        {rows.map((entry, index) => {
-          const metricValue = entry[config.metric];
-          const share = getMetricShare(metricValue, totalMetric);
-
-          return (
-            <Card key={`${config.key}-mobile-${entry.source}`} className="glass-card border-border/60">
-              <CardContent className="p-3">
-                <div className="flex items-start gap-2.5">
-                  <div className="pt-0.5">
-                    <RankBadge rank={index + 1} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="truncate pr-2 text-sm font-semibold text-foreground">
-                        {entry.source}
-                      </p>
-                      <div className="shrink-0 text-right">
-                        <p className="text-xl font-semibold tracking-tight">
-                          {formatNumber(metricValue)}
-                        </p>
-                        <p className="text-[11px] text-muted-foreground">
-                          {config.label}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      <Badge
-                        variant="outline"
-                        className="h-7 border-border/60 bg-secondary/40 px-2 text-[11px] font-medium"
-                      >
-                        {shareLabel} {formatPercent(share)}
-                      </Badge>
-                      <Badge
-                        variant="outline"
-                        className="h-7 border-border/60 bg-secondary/40 px-2 text-[11px] font-medium"
-                      >
-                        {acceptanceLabel} {formatPercent(entry.approved_pct)}
-                      </Badge>
-                      <Badge
-                        variant="outline"
-                        className="h-7 border-success/20 bg-success/10 px-2 text-[11px] font-medium text-success"
-                      >
-                        {approvedLabel} {formatNumber(entry.approved)}
-                      </Badge>
-                      <Badge
-                        variant="outline"
-                        className="h-7 border-destructive/20 bg-destructive/10 px-2 text-[11px] font-medium text-destructive"
-                      >
-                        {rejectedLabel} {formatNumber(entry.rejected)}
-                      </Badge>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
+      <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+        <span className="font-medium text-success-ink">
+          {formatPercent(approvedPct)}
+        </span>
+        <span className="text-danger-ink">{formatPercent(rejectedPct)}</span>
       </div>
-
-      <Card className="glass-card hidden overflow-hidden border-border/60 md:block">
-        <Table>
-          <TableHeader>
-            <TableRow className="border-border/60 hover:bg-transparent">
-              <TableHead className="w-20">#</TableHead>
-              <TableHead>{sourceLabel}</TableHead>
-              <TableHead>{config.label}</TableHead>
-              <TableHead>{shareLabel}</TableHead>
-              <TableHead>{approvedLabel}</TableHead>
-              <TableHead>{rejectedLabel}</TableHead>
-              <TableHead>{acceptanceLabel}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((entry, index) => {
-              const metricValue = entry[config.metric];
-              const share = getMetricShare(metricValue, totalMetric);
-
-              return (
-                <TableRow key={`${config.key}-row-${entry.source}`} className="border-border/40">
-                  <TableCell>
-                    <RankBadge rank={index + 1} />
-                  </TableCell>
-                  <TableCell className="font-medium text-foreground">
-                    <div className="max-w-[16rem] truncate">{entry.source}</div>
-                  </TableCell>
-                  <TableCell className="font-semibold tabular-nums">
-                    {formatNumber(metricValue)}
-                  </TableCell>
-                  <TableCell className="tabular-nums text-muted-foreground">
-                    {formatPercent(share)}
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="secondary"
-                      className="bg-success/10 font-medium text-success hover:bg-success/10"
-                    >
-                      {formatNumber(entry.approved)} · {formatPercent(entry.approved_pct)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="secondary"
-                      className="bg-destructive/10 font-medium text-destructive hover:bg-destructive/10"
-                    >
-                      {formatNumber(entry.rejected)} · {formatPercent(entry.rejected_pct)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="tabular-nums">
-                    {formatPercent(entry.approved_pct)}
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </Card>
     </div>
   );
 }
 
-const LeaderboardPage = () => {
+function SummaryStatTile({
+  label,
+  value,
+  subtext,
+}: {
+  label: string;
+  value: string;
+  subtext?: string;
+}) {
+  return (
+    <Card className="p-4">
+      <p className="text-xs font-medium text-text-secondary">{label}</p>
+      <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums">
+        {value}
+      </p>
+      {subtext ? (
+        <p className="mt-1.5 truncate text-xs text-text-secondary tabular-nums">
+          {subtext}
+        </p>
+      ) : null}
+    </Card>
+  );
+}
+
+function SpotlightTile({
+  label,
+  badgeText,
+  badgeVariant,
+  source,
+  value,
+  subtext,
+  valueClassName,
+}: {
+  label: string;
+  badgeText: string;
+  badgeVariant: BadgeVariant;
+  source?: string;
+  value: string;
+  subtext: string;
+  valueClassName?: string;
+}) {
+  return (
+    <Card className="flex flex-col justify-between gap-3 p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-text-secondary">{label}</p>
+          <p
+            className="mt-1 truncate text-base font-semibold tracking-[-0.01em] text-text"
+            title={source}
+          >
+            {source ?? "—"}
+          </p>
+        </div>
+        <Badge variant={badgeVariant} className="shrink-0">
+          {badgeText}
+        </Badge>
+      </div>
+      <div className="flex items-baseline justify-between gap-3 border-t border-border pt-3">
+        <span
+          className={cn(
+            "text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums",
+            valueClassName,
+          )}
+        >
+          {value}
+        </span>
+        <span className="truncate text-xs text-text-secondary tabular-nums">
+          {subtext}
+        </span>
+      </div>
+    </Card>
+  );
+}
+
+export function LeaderboardPage() {
   const queryClient = useQueryClient();
-  const { t } = useSession();
+  const { language, t } = useSession();
+  const [activeCategory, setActiveCategory] =
+    useState<LeaderboardCategory>("submissions");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const locale = language === "ru" ? "ru-RU" : "en-US";
 
   const query = useQuery({
     queryKey: ["leaderboard"],
@@ -423,12 +234,24 @@ const LeaderboardPage = () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["leaderboard"] }),
         queryClient.invalidateQueries({ queryKey: ["stats"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
         queryClient.invalidateQueries({ queryKey: ["events"] }),
       ]);
       toast.success(t("resetDone"));
     },
     onError: (error: Error) => toast.error(error.message),
   });
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
+  const categories = useMemo<CategoryDescriptor[]>(
+    () => [
+      { key: "submissions", metric: "submissions", label: t("submissions") },
+      { key: "approved", metric: "approved", label: t("approved") },
+      { key: "rejected", metric: "rejected", label: t("rejected") },
+    ],
+    [t],
+  );
 
   if (query.isLoading) {
     return <LoadingState label={t("loading")} />;
@@ -437,7 +260,9 @@ const LeaderboardPage = () => {
   if (query.isError || !query.data) {
     return (
       <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? "Unknown error" })}
+        message={t("errorPrefix", {
+          message: query.error?.message ?? t("unknown"),
+        })}
         retryLabel={t("retry")}
         onRetry={() => void query.refetch()}
       />
@@ -451,60 +276,55 @@ const LeaderboardPage = () => {
   const totalRejected = sumEntries(allEntries, "rejected");
   const overallApprovalRate = getMetricShare(totalApproved, totalSubmissions);
   const overallRejectionRate = getMetricShare(totalRejected, totalSubmissions);
-  const topSource = [...allEntries].sort((left, right) => right.submissions - left.submissions)[0];
+
+  const topSource = [...allEntries].sort(
+    (left, right) =>
+      right.submissions - left.submissions || right.approved - left.approved,
+  )[0];
   const bestApprovalSource = [...allEntries]
     .filter((entry) => entry.submissions > 0)
-    .sort((left, right) => right.approved_pct - left.approved_pct)[0];
+    .sort(
+      (left, right) =>
+        right.approved_pct - left.approved_pct || right.approved - left.approved,
+    )[0];
   const highestRejectionSource = [...allEntries]
     .filter((entry) => entry.submissions > 0)
-    .sort((left, right) => right.rejected_pct - left.rejected_pct)[0];
-
-  const categories: CategoryConfig[] = [
-    {
-      key: "submissions",
-      label: t("submissions"),
-      metric: "submissions",
-      icon: Trophy,
-      accent: "bg-primary/12 text-primary",
-      badgeClassName: "bg-primary/10 text-primary border-primary/20",
-    },
-    {
-      key: "approved",
-      label: t("approved"),
-      metric: "approved",
-      icon: CheckCircle2,
-      accent: "bg-success/12 text-success",
-      badgeClassName: "bg-success/10 text-success border-success/20",
-    },
-    {
-      key: "rejected",
-      label: t("rejected"),
-      metric: "rejected",
-      icon: XCircle,
-      accent: "bg-destructive/12 text-destructive",
-      badgeClassName: "bg-destructive/10 text-destructive border-destructive/20",
-    },
-  ];
+    .sort(
+      (left, right) =>
+        right.rejected_pct - left.rejected_pct || right.rejected - left.rejected,
+    )[0];
 
   return (
-    <div className="space-y-4 sm:space-y-6">
-      <SectionHeader
-        badge={t("leaderboard")}
+    <div className="space-y-6">
+      <PageHeader
         title={t("leaderboard")}
         description={t("leaderboardSubtitle")}
-        icon={Trophy}
+        count={totalSources}
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-              <RefreshCw className="h-4 w-4" />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  query.isFetching && "animate-spin motion-reduce:animate-none",
+                )}
+                aria-hidden="true"
+              />
               {t("refresh")}
             </Button>
+
             <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="outline" size="sm" disabled={resetMutation.isPending}>
-                  <RotateCcw className="h-4 w-4" />
-                  {resetMutation.isPending ? t("resetting") : t("resetLeaderboard")}
-                </Button>
+              <AlertDialogTrigger
+                disabled={resetMutation.isPending}
+                className={buttonClasses({ variant: "outline", size: "sm" })}
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                {resetMutation.isPending ? t("resetting") : t("resetLeaderboard")}
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
@@ -514,9 +334,12 @@ const LeaderboardPage = () => {
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+                  <AlertDialogCancel disabled={resetMutation.isPending}>
+                    {t("cancel")}
+                  </AlertDialogCancel>
                   <AlertDialogAction
-                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    variant="danger"
+                    disabled={resetMutation.isPending}
                     onClick={() => resetMutation.mutate()}
                   >
                     {t("resetLeaderboard")}
@@ -528,135 +351,306 @@ const LeaderboardPage = () => {
         }
       />
 
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
-        <CompactStatCard
-          title={t("trackedSources")}
-          value={formatNumber(totalSources)}
-          icon={Users}
-          description={t("totalItems", { count: totalSubmissions })}
-        />
-        <CompactStatCard
-          title={t("submissions")}
-          value={formatNumber(totalSubmissions)}
-          icon={Trophy}
-          description={topSource ? `${t("source")}: ${topSource.source}` : undefined}
-        />
-        <CompactStatCard
-          title={t("overallApprovalRate")}
-          value={formatPercent(overallApprovalRate)}
-          icon={CheckCircle2}
-          description={`${t("approved")}: ${formatNumber(totalApproved)}`}
-        />
-        <CompactStatCard
-          title={t("overallRejectionRate")}
-          value={formatPercent(overallRejectionRate)}
-          icon={ShieldAlert}
-          description={`${t("rejected")}: ${formatNumber(totalRejected)}`}
-        />
-      </div>
+      <section aria-label={t("trackedSources")}>
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <SummaryStatTile
+            label={t("trackedSources")}
+            value={formatNumber(totalSources, locale)}
+            subtext={formatItemCount(totalSubmissions, language)}
+          />
+          <SummaryStatTile
+            label={t("submissions")}
+            value={formatNumber(totalSubmissions, locale)}
+            subtext={topSource ? `${t("source")}: ${topSource.source}` : "—"}
+          />
+          <SummaryStatTile
+            label={t("overallApprovalRate")}
+            value={formatPercent(overallApprovalRate)}
+            subtext={`${t("approved")}: ${formatNumber(totalApproved, locale)}`}
+          />
+          <SummaryStatTile
+            label={t("overallRejectionRate")}
+            value={formatPercent(overallRejectionRate)}
+            subtext={`${t("rejected")}: ${formatNumber(totalRejected, locale)}`}
+          />
+        </div>
+      </section>
 
-      <div className="grid gap-2.5 sm:gap-4 xl:grid-cols-3">
-        <LeaderboardSpotlight
-          title={t("topSource")}
-          source={topSource?.source}
-          value={topSource ? formatNumber(topSource.submissions) : "—"}
-          description={
-            topSource
-              ? `${t("acceptanceRate")}: ${formatPercent(topSource.approved_pct)}`
-              : t("noLeaderboardData")
-          }
-          icon={Trophy}
-          accentClassName="bg-primary/12 text-primary"
-        />
-        <LeaderboardSpotlight
-          title={t("bestApprovalSource")}
-          source={bestApprovalSource?.source}
-          value={bestApprovalSource ? formatPercent(bestApprovalSource.approved_pct) : "—"}
-          description={
-            bestApprovalSource
-              ? `${formatNumber(bestApprovalSource.approved)} ${t("approved")}`
-              : t("noLeaderboardData")
-          }
-          icon={CheckCircle2}
-          accentClassName="bg-success/12 text-success"
-        />
-        <LeaderboardSpotlight
-          title={t("highestRejectionRate")}
-          source={highestRejectionSource?.source}
-          value={
-            highestRejectionSource
-              ? formatPercent(highestRejectionSource.rejected_pct)
-              : "—"
-          }
-          description={
-            highestRejectionSource
-              ? `${formatNumber(highestRejectionSource.rejected)} ${t("rejected")}`
-              : t("noLeaderboardData")
-          }
-          icon={ShieldAlert}
-          accentClassName="bg-destructive/12 text-destructive"
-        />
-      </div>
+      {totalSources > 0 ? (
+        <section
+          aria-label={t("topSource")}
+          className="grid gap-3 sm:gap-4 md:grid-cols-3"
+        >
+          <SpotlightTile
+            label={t("topSource")}
+            badgeText="#1"
+            badgeVariant="primary"
+            source={topSource?.source}
+            value={topSource ? formatNumber(topSource.submissions, locale) : "—"}
+            subtext={
+              topSource
+                ? `${t("acceptanceRate")}: ${formatPercent(topSource.approved_pct)}`
+                : t("noLeaderboardData")
+            }
+          />
+          <SpotlightTile
+            label={t("bestApprovalSource")}
+            badgeText={t("approved")}
+            badgeVariant="success"
+            source={bestApprovalSource?.source}
+            value={
+              bestApprovalSource
+                ? formatPercent(bestApprovalSource.approved_pct)
+                : "—"
+            }
+            valueClassName="text-success-ink"
+            subtext={
+              bestApprovalSource
+                ? `${formatNumber(bestApprovalSource.approved, locale)} / ${formatNumber(bestApprovalSource.submissions, locale)}`
+                : t("noLeaderboardData")
+            }
+          />
+          <SpotlightTile
+            label={t("highestRejectionRate")}
+            badgeText={t("rejected")}
+            badgeVariant="danger"
+            source={highestRejectionSource?.source}
+            value={
+              highestRejectionSource
+                ? formatPercent(highestRejectionSource.rejected_pct)
+                : "—"
+            }
+            valueClassName="text-danger-ink"
+            subtext={
+              highestRejectionSource
+                ? `${formatNumber(highestRejectionSource.rejected, locale)} / ${formatNumber(highestRejectionSource.submissions, locale)}`
+                : t("noLeaderboardData")
+            }
+          />
+        </section>
+      ) : null}
 
-      <Tabs defaultValue="submissions" className="space-y-3 sm:space-y-4">
-        <TabsList className="h-auto flex-wrap gap-1.5 rounded-2xl bg-secondary/60 p-1">
-          {categories.map((category) => {
-            const count = query.data[category.key].length;
+      <Tabs
+        value={activeCategory}
+        onValueChange={(value) => setActiveCategory(value as LeaderboardCategory)}
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <TabsList className="w-full justify-start overflow-x-auto sm:w-auto">
+            {categories.map((category) => {
+              const count = query.data[category.key]?.length ?? 0;
+              return (
+                <TabsTrigger key={category.key} value={category.key}>
+                  <span>{category.label}</span>
+                  <span className="text-xs text-text-secondary tabular-nums">
+                    {formatNumber(count, locale)}
+                  </span>
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
 
-            return (
-              <TabsTrigger
-                key={category.key}
-                value={category.key}
-                className="rounded-xl px-3 py-2 text-xs data-[state=active]:bg-background sm:px-4 sm:py-2.5 sm:text-sm"
+          <div className="relative w-full sm:w-72">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder={t("search")}
+              aria-label={t("search")}
+              className="pl-9 pr-8"
+            />
+            {searchQuery.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label={t("clear")}
+                className="tap-pressable absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[6px] text-text-secondary hover:bg-hover hover:text-text"
               >
-                <span className="flex items-center gap-2">
-                  <category.icon className="h-4 w-4" />
-                  {category.label}
-                  <Badge
-                    variant="outline"
-                    className={cn("border text-[10px] font-semibold", category.badgeClassName)}
-                  >
-                    {count}
-                  </Badge>
-                </span>
-              </TabsTrigger>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {categories.map((category) => {
+          const rawRows = query.data[category.key] ?? [];
+          const totalMetric = sumEntries(rawRows, category.metric);
+          const rankedRows: RankedEntry[] = rawRows
+            .map((entry, index) => ({ entry, rank: index + 1 }))
+            .filter(({ entry }) =>
+              normalizedSearch
+                ? entry.source.toLowerCase().includes(normalizedSearch)
+                : true,
             );
-          })}
-        </TabsList>
 
-        {categories.map((category) => (
-          <TabsContent key={category.key} value={category.key} className="space-y-4">
-            <SectionHeader
-              as="div"
-              badge={t("leaderboard")}
-              title={category.label}
-              description={t("totalItems", { count: query.data[category.key].length })}
-              icon={category.icon}
-              tone={
-                category.key === "approved"
-                  ? "success"
-                  : category.key === "rejected"
-                    ? "destructive"
-                    : "primary"
-              }
-              compact
-            />
+          return (
+            <TabsContent key={category.key} value={category.key}>
+              {rawRows.length === 0 ? (
+                <EmptyState title={t("noLeaderboardData")} />
+              ) : rankedRows.length === 0 ? (
+                <EmptyState
+                  title={t("noResultsFound")}
+                  action={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSearchQuery("")}
+                    >
+                      {t("clearFilters")}
+                    </Button>
+                  }
+                />
+              ) : (
+                <>
+                  <Card className="hidden overflow-hidden md:block">
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-sm">
+                        <thead>
+                          <tr className="border-b border-border bg-surface-2/70 text-xs font-medium text-text-secondary">
+                            <th scope="col" className="w-20 px-4 py-3 font-medium">
+                              {t("rank")}
+                            </th>
+                            <th scope="col" className="px-4 py-3 font-medium">
+                              {t("source")}
+                            </th>
+                            <th
+                              scope="col"
+                              className="px-4 py-3 text-right font-medium"
+                            >
+                              {category.label}
+                            </th>
+                            <th
+                              scope="col"
+                              className="px-4 py-3 text-right font-medium"
+                            >
+                              {t("share")}
+                            </th>
+                            <th
+                              scope="col"
+                              className="px-4 py-3 text-right font-medium"
+                            >
+                              {t("approved")}
+                            </th>
+                            <th
+                              scope="col"
+                              className="px-4 py-3 text-right font-medium"
+                            >
+                              {t("rejected")}
+                            </th>
+                            <th scope="col" className="w-44 px-4 py-3 font-medium">
+                              {t("acceptanceRate")}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {rankedRows.map(({ entry, rank }) => {
+                            const metricValue = entry[category.metric];
+                            const share = getMetricShare(metricValue, totalMetric);
 
-            <LeaderboardTable
-              rows={query.data[category.key]}
-              config={category}
-              emptyMessage={t("noLeaderboardData")}
-              acceptanceLabel={t("acceptanceRate")}
-              approvedLabel={t("approved")}
-              rejectedLabel={t("rejected")}
-              shareLabel={t("share")}
-              sourceLabel={t("source")}
-            />
-          </TabsContent>
-        ))}
+                            return (
+                              <tr
+                                key={`${category.key}-${entry.source}`}
+                                className="tap-hover-surface"
+                              >
+                                <td className="px-4 py-3">
+                                  <RankPill rank={rank} />
+                                </td>
+                                <td className="px-4 py-3 font-medium text-text">
+                                  <div
+                                    className="max-w-[18rem] truncate"
+                                    title={entry.source}
+                                  >
+                                    {entry.source}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 text-right font-semibold text-text tabular-nums">
+                                  {formatNumber(metricValue, locale)}
+                                </td>
+                                <td className="px-4 py-3 text-right text-text-secondary tabular-nums">
+                                  {formatPercent(share)}
+                                </td>
+                                <td className="px-4 py-3 text-right text-success-ink tabular-nums">
+                                  {formatNumber(entry.approved, locale)}
+                                </td>
+                                <td className="px-4 py-3 text-right text-danger-ink tabular-nums">
+                                  {formatNumber(entry.rejected, locale)}
+                                </td>
+                                <td className="px-4 py-3">
+                                  <RatioBar
+                                    approvedPct={entry.approved_pct}
+                                    rejectedPct={entry.rejected_pct}
+                                    approvedLabel={t("approved")}
+                                    rejectedLabel={t("rejected")}
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
+
+                  <Card className="divide-y divide-border overflow-hidden md:hidden">
+                    {rankedRows.map(({ entry, rank }) => {
+                      const metricValue = entry[category.metric];
+                      const share = getMetricShare(metricValue, totalMetric);
+
+                      return (
+                        <div
+                          key={`${category.key}-mobile-${entry.source}`}
+                          className="space-y-3 p-4"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <RankPill rank={rank} />
+                              <p
+                                className="truncate text-sm font-semibold text-text"
+                                title={entry.source}
+                              >
+                                {entry.source}
+                              </p>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <p className="text-lg font-semibold leading-tight text-text tabular-nums">
+                                {formatNumber(metricValue, locale)}
+                              </p>
+                              <p className="text-xs text-text-secondary tabular-nums">
+                                {t("share")} {formatPercent(share)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <RatioBar
+                            approvedPct={entry.approved_pct}
+                            rejectedPct={entry.rejected_pct}
+                            approvedLabel={t("approved")}
+                            rejectedLabel={t("rejected")}
+                          />
+
+                          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                            <Badge variant="success">
+                              {t("approved")}: {formatNumber(entry.approved, locale)}
+                            </Badge>
+                            <Badge variant="danger">
+                              {t("rejected")}: {formatNumber(entry.rejected, locale)}
+                            </Badge>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </Card>
+                </>
+              )}
+            </TabsContent>
+          );
+        })}
       </Tabs>
     </div>
   );
-};
+}
 
 export default LeaderboardPage;

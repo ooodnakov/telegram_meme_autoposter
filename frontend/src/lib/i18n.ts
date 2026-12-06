@@ -6,6 +6,7 @@ export const translations = {
     suggestions: "Suggestions",
     posts: "Posts",
     swipeReview: "Swipe review",
+    swipeReviewShort: "Swipe",
     analytics: "Analytics",
     jobs: "Jobs",
     leaderboard: "Leaderboard",
@@ -171,6 +172,7 @@ export const translations = {
     successRate24h: "Success rate 24h",
     busiestHour: "Busiest hour",
     approvalTotal: "Approval total",
+    allTimeShort: "All time",
     errorsTotal: "Errors total",
     posts14d: "Posts 14d",
     telegramAnalytics: "Telegram channel analytics",
@@ -180,6 +182,9 @@ export const translations = {
     telegramPeriod: "Telegram period",
     recentTopPosts: "Recent top posts",
     noRecentTopPosts: "No recent Telegram post stats.",
+    telegramChannelBroadcast: "Channel",
+    telegramChannelMegagroup: "Supergroup",
+    telegramChannelGroup: "Group",
     followers: "Followers",
     viewsPerPost: "Views per post",
     sharesPerPost: "Shares per post",
@@ -190,12 +195,19 @@ export const translations = {
     viewers: "Viewers",
     posters: "Posters",
     followersGraph: "Followers trend",
+    growthGraph: "Growth",
     interactionsGraph: "Interactions",
     topHoursGraph: "Top hours",
     viewsBySourceGraph: "Views by source",
     membersGraph: "Members trend",
     messagesGraph: "Messages trend",
     weekdaysGraph: "Weekdays",
+    languagesGraph: "Languages",
+    muteGraph: "Notifications (mute / unmute)",
+    reactionsByEmotionGraph: "Reactions by emotion",
+    newFollowersBySourceGraph: "New followers by source",
+    storyInteractionsGraph: "Story interactions",
+    ivInteractionsGraph: "Instant View interactions",
     telegramFetchError: "Telegram returned an analytics error",
     resetStats: "Reset stats",
     resetLeaderboard: "Reset leaderboard",
@@ -302,7 +314,7 @@ export const translations = {
     reviewDeck: "Review deck",
     settingsSubtitle: "Manage the live list of source channels watched by the Telethon client.",
     sourceChannelsHint:
-      "Use one channel username or numeric chat ID per line. Changes apply without restarting the bot.",
+      "Enter a channel username (@channel) or numeric chat ID (-100...) and press Enter to add. Changes apply without restarting the bot.",
     sourceChannelsPlaceholder: "@channel_name\n-1001234567890",
     settingsSaveSuccess: "Settings saved",
     settingsSavedCount: "{count} channels saved",
@@ -327,6 +339,39 @@ export const translations = {
       "This permanently deletes all recorded moderation and operational events.",
     trendVsPrev7d: "vs prev 7d",
     localTimeLabel: "Local time ({tz})",
+    theme: "Theme",
+    themeLight: "Day",
+    themeDark: "Night",
+    themeSystem: "System",
+    switchToDark: "Switch to Night theme",
+    switchToLight: "Switch to Day theme",
+    commandPalette: "Command palette",
+    commandPalettePlaceholder: "Jump to a page or run an action",
+    commandPaletteEmpty: "No matching commands",
+    quickJump: "Quick jump",
+    navigationGroup: "Navigation",
+    moderationGroup: "Moderation",
+    operationsGroup: "Publishing & Ops",
+    analyticsGroup: "Insights",
+    actionsGroup: "Preferences",
+    shortcuts: "Shortcuts",
+    more: "More",
+    openMenu: "Open menu",
+    close: "Close",
+    previousMedia: "Previous media",
+    nextMedia: "Next media",
+    openFullscreen: "Open fullscreen preview",
+    videoPreview: "Video preview",
+    plusThreeHours: "+3 hours",
+    tomorrowTen: "Tomorrow 10:00",
+    date: "Date",
+    undo: "Undo",
+    confirm: "Confirm",
+    confirmSendBatchTitle: "Send current batch?",
+    confirmSendBatchDescription:
+      "All queued batch items will be scheduled and published according to your channel settings.",
+    noResultsFound: "No matching items",
+    pageInProgress: "Loading workspace",
   },
   ru: {
     dashboard: "Панель",
@@ -335,6 +380,7 @@ export const translations = {
     suggestions: "Предложка",
     posts: "Посты",
     swipeReview: "Свайп-модерация",
+    swipeReviewShort: "Свайп",
     analytics: "Аналитика",
     jobs: "Задачи",
     leaderboard: "Лидерборд",
@@ -500,6 +546,7 @@ export const translations = {
     successRate24h: "Успешность за 24ч",
     busiestHour: "Самый активный час",
     approvalTotal: "Процент одобрения всего",
+    allTimeShort: "Всего",
     errorsTotal: "Ошибок всего",
     posts14d: "Постов за 14 дней",
     telegramAnalytics: "Телеграм-аналитика канала",
@@ -509,6 +556,9 @@ export const translations = {
     telegramPeriod: "Период Telegram",
     recentTopPosts: "Недавние топ-посты",
     noRecentTopPosts: "Нет данных по недавним постам из Telegram.",
+    telegramChannelBroadcast: "Канал",
+    telegramChannelMegagroup: "Супергруппа",
+    telegramChannelGroup: "Группа",
     followers: "Подписчики",
     viewsPerPost: "Просмотры на пост",
     sharesPerPost: "Репосты на пост",
@@ -519,12 +569,19 @@ export const translations = {
     viewers: "Смотрящие",
     posters: "Пишущие",
     followersGraph: "Тренд подписчиков",
+    growthGraph: "Рост аудитории",
     interactionsGraph: "Взаимодействия",
     topHoursGraph: "Топ часы",
     viewsBySourceGraph: "Источники просмотров",
     membersGraph: "Тренд участников",
     messagesGraph: "Тренд сообщений",
     weekdaysGraph: "Дни недели",
+    languagesGraph: "Языки",
+    muteGraph: "Уведомления (вкл/выкл)",
+    reactionsByEmotionGraph: "Реакции по эмоциям",
+    newFollowersBySourceGraph: "Новые подписчики по источникам",
+    storyInteractionsGraph: "Взаимодействия со сторис",
+    ivInteractionsGraph: "Взаимодействия с Instant View",
     telegramFetchError: "Telegram вернул ошибку аналитики",
     resetStats: "Сбросить статистику",
     resetLeaderboard: "Сбросить лидерборд",
@@ -632,7 +689,7 @@ export const translations = {
     settingsSubtitle:
       "Управляйте живым списком каналов-источников, которые отслеживает клиент Telethon.",
     sourceChannelsHint:
-      "Указывайте по одному username канала или числовому chat ID в строке. Изменения применяются без перезапуска бота.",
+      "Введите @username канала или числовой ID (-100...) и нажмите Enter, чтобы добавить. Изменения применяются без перезапуска бота.",
     sourceChannelsPlaceholder: "@channel_name\n-1001234567890",
     settingsSaveSuccess: "Настройки сохранены",
     settingsSavedCount: "Сохранено каналов: {count}",
@@ -657,6 +714,39 @@ export const translations = {
       "Это безвозвратно удалит всю историю модерации и системных событий.",
     trendVsPrev7d: "к пред. 7д",
     localTimeLabel: "Местное время ({tz})",
+    theme: "Тема",
+    themeLight: "День",
+    themeDark: "Ночь",
+    themeSystem: "Система",
+    switchToDark: "Переключить на ночную тему",
+    switchToLight: "Переключить на дневную тему",
+    commandPalette: "Командная палитра",
+    commandPalettePlaceholder: "Перейти в раздел или выполнить действие",
+    commandPaletteEmpty: "Ничего не найдено",
+    quickJump: "Быстрый переход",
+    navigationGroup: "Навигация",
+    moderationGroup: "Модерация",
+    operationsGroup: "Публикация и операции",
+    analyticsGroup: "Аналитика",
+    actionsGroup: "Настройки вида",
+    shortcuts: "Горячие клавиши",
+    more: "Ещё",
+    openMenu: "Открыть меню",
+    close: "Закрыть",
+    previousMedia: "Предыдущее медиа",
+    nextMedia: "Следующее медиа",
+    openFullscreen: "Открыть во весь экран",
+    videoPreview: "Превью видео",
+    plusThreeHours: "+3 часа",
+    tomorrowTen: "Завтра 10:00",
+    date: "Дата",
+    undo: "Отменить",
+    confirm: "Подтвердить",
+    confirmSendBatchTitle: "Отправить текущий батч?",
+    confirmSendBatchDescription:
+      "Все элементы в батче будут запланированы и опубликованы по настройкам канала.",
+    noResultsFound: "Ничего не найдено",
+    pageInProgress: "Загрузка раздела",
   },
 } as const;
 
@@ -676,4 +766,31 @@ export function normalizeLanguage(value?: string | null): SupportedLanguage {
     return primary as SupportedLanguage;
   }
   return "en";
+}
+
+export function formatItemCount(
+  count: number,
+  language: SupportedLanguage = "en",
+): string {
+  const safeCount = Number.isFinite(count) ? count : 0;
+  const abs = Math.abs(Math.trunc(safeCount));
+
+  if (language === "ru") {
+    if (!Number.isInteger(safeCount)) {
+      return `${safeCount} элемента`;
+    }
+    const mod100 = abs % 100;
+    const mod10 = abs % 10;
+    if (mod10 === 1 && mod100 !== 11) {
+      return `${safeCount} элемент`;
+    }
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+      return `${safeCount} элемента`;
+    }
+    return `${safeCount} элементов`;
+  }
+
+  return abs === 1 && Number.isInteger(safeCount)
+    ? `${safeCount} item`
+    : `${safeCount} items`;
 }

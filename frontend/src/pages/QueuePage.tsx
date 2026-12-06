@@ -1,53 +1,262 @@
-import { useEffect, useState } from "react";
-import ContentLayoutSelect, {
-  type ContentLayoutMode,
-} from "@/components/ContentLayoutSelect";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock3, Hash, Layers3 } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  Clock3,
+  Expand,
+  Film,
+  Image as ImageIcon,
+  RefreshCw,
+  RotateCcw,
+  Save,
+} from "lucide-react";
 import { toast } from "sonner";
-import PagePagination from "@/components/PagePagination";
-import { ErrorState, LoadingState } from "@/components/PageState";
-import QueueItemCard from "@/components/QueueItemCard";
-import SectionHeader from "@/components/SectionHeader";
-import { Button } from "@/components/ui/button";
-import { useSession } from "@/components/SessionProvider";
-import { api, type QueueItem } from "@/lib/api";
-import { normalizeScheduledAtForApi } from "@/lib/datetime";
+import { MediaLightbox } from "@/components/media/MediaLightbox";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
+import { Pagination } from "@/components/ui/Pagination";
+import { api, type MediaAsset, type QueueItem } from "@/lib/api";
+import {
+  formatDisplayDate,
+  getLocalTimeZoneLabel,
+  normalizeScheduledAtForApi,
+  parseDateTimeValue,
+} from "@/lib/datetime";
+import { formatItemCount, type SupportedLanguage } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/providers/SessionProvider";
+import { queueRoute } from "@/router";
 
-function QueueSummaryCard({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: typeof Clock3;
-  label: string;
-  value: string | number;
-}) {
+function formatRelativeTime(
+  value: string,
+  language: SupportedLanguage,
+): { label: string; isOverdue: boolean } | null {
+  const parsed = parseDateTimeValue(value);
+  if (!parsed) {
+    return null;
+  }
+
+  const diffSeconds = Math.round((parsed.getTime() - Date.now()) / 1000);
+  const isOverdue = diffSeconds < 0;
+  const absSeconds = Math.abs(diffSeconds);
+
+  let amount: number;
+  let unit: Intl.RelativeTimeFormatUnit;
+
+  if (absSeconds < 60) {
+    amount = diffSeconds;
+    unit = "second";
+  } else if (absSeconds < 3600) {
+    amount = Math.round(diffSeconds / 60);
+    unit = "minute";
+  } else if (absSeconds < 86_400) {
+    amount = Math.round(diffSeconds / 3600);
+    unit = "hour";
+  } else if (absSeconds < 2_592_000) {
+    amount = Math.round(diffSeconds / 86_400);
+    unit = "day";
+  } else if (absSeconds < 31_536_000) {
+    amount = Math.round(diffSeconds / 2_592_000);
+    unit = "month";
+  } else {
+    amount = Math.round(diffSeconds / 31_536_000);
+    unit = "year";
+  }
+
+  try {
+    const formatter = new Intl.RelativeTimeFormat(
+      language === "ru" ? "ru-RU" : "en-US",
+      { numeric: "auto" },
+    );
+    return {
+      label: formatter.format(amount, unit),
+      isOverdue,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function queueItemToAsset(item: QueueItem): MediaAsset {
+  return {
+    path: item.path,
+    name: item.name,
+    url: item.url,
+    mime_type: item.mime_type,
+    kind: item.kind,
+    caption: item.caption,
+    source: item.source,
+  };
+}
+
+interface QueueRowProps {
+  item: QueueItem;
+  draftValue: string;
+  canSave: boolean;
+  isSaving: boolean;
+  isUnscheduling: boolean;
+  onDraftChange: (nextIso: string) => void;
+  onSave: () => void;
+  onUnschedule: () => void;
+  onOpenPreview: () => void;
+}
+
+function QueueRow({
+  item,
+  draftValue,
+  canSave,
+  isSaving,
+  isUnscheduling,
+  onDraftChange,
+  onSave,
+  onUnschedule,
+  onOpenPreview,
+}: QueueRowProps) {
+  const { language, t } = useSession();
+  const isBusy = isSaving || isUnscheduling;
+  const hasCaption = Boolean(item.caption?.trim());
+  const relative = formatRelativeTime(item.scheduled_at, language);
+
   return (
-    <div className="glass-card p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-[0.24em] text-muted-foreground">
-            {label}
-          </p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">{value}</p>
-        </div>
-        <div className="rounded-xl bg-primary/10 p-2 text-primary">
-          <Icon className="h-5 w-5" />
+    <article className="flex flex-col overflow-hidden rounded-[14px] border border-border bg-surface text-text sm:flex-row">
+      {/* Media preview */}
+      <div className="p-3 sm:w-52 sm:shrink-0 md:w-60">
+        <div className="group relative aspect-[4/3] overflow-hidden rounded-[10px] bg-surface-2">
+          {item.kind === "image" ? (
+            item.url?.trim() ? (
+              <button
+                type="button"
+                onClick={onOpenPreview}
+                aria-label={t("openFullscreen")}
+                className="relative block h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+              >
+                <img
+                  src={item.url}
+                  alt={item.caption ?? item.name}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                />
+                <span className="pointer-events-none absolute right-2 bottom-2 inline-flex h-7 w-7 items-center justify-center rounded-[8px] bg-black/55 text-white transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100">
+                  <Expand className="h-3.5 w-3.5" />
+                </span>
+              </button>
+            ) : null
+          ) : (
+            <div className="relative h-full w-full bg-black">
+              <video
+                src={item.url}
+                controls
+                preload="metadata"
+                playsInline
+                className="h-full w-full object-contain"
+              />
+              <button
+                type="button"
+                onClick={onOpenPreview}
+                aria-label={t("openFullscreen")}
+                className="tap-pressable absolute top-2 left-2 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] bg-black/60 text-white hover:bg-black/80"
+              >
+                <Expand className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
-    </div>
+
+      {/* Details & scheduling controls */}
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-3 px-4 pt-1 pb-4 sm:py-4 sm:pl-1">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="scheduled" className="tabular-nums">
+              <Clock3 className="h-3.5 w-3.5" />
+              <span>{formatDisplayDate(item.scheduled_at)}</span>
+            </Badge>
+
+            {relative ? (
+              <Badge
+                variant={relative.isOverdue ? "warning" : "muted"}
+                className="tabular-nums"
+              >
+                {relative.label}
+              </Badge>
+            ) : null}
+
+            {item.source ? (
+              <Badge variant="primary" className="max-w-full truncate">
+                {t("submittedVia", { source: item.source })}
+              </Badge>
+            ) : null}
+
+            <Badge variant="muted">
+              {item.kind === "video" ? (
+                <Film className="h-3.5 w-3.5" />
+              ) : (
+                <ImageIcon className="h-3.5 w-3.5" />
+              )}
+              <span>{item.kind === "video" ? t("videoOnly") : t("imageOnly")}</span>
+            </Badge>
+          </div>
+
+          <p className="line-clamp-2 break-words text-sm leading-5 font-medium text-text">
+            {hasCaption ? item.caption : item.name}
+          </p>
+
+          <p className="truncate font-mono text-xs text-text-secondary" title={item.path}>
+            {item.path}
+          </p>
+        </div>
+
+        {/* Inline reschedule + unschedule controls */}
+        <div className="flex flex-col gap-2 border-t border-border pt-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
+            <DateTimePicker
+              value={draftValue}
+              onChange={onDraftChange}
+              disabled={isBusy}
+              className="sm:max-w-xs"
+            />
+            <Button
+              variant="primary"
+              size="sm"
+              className="h-9 shrink-0"
+              disabled={!canSave || isBusy}
+              onClick={onSave}
+            >
+              <Save className="h-4 w-4" />
+              <span>{isSaving ? t("loading") : t("save")}</span>
+            </Button>
+          </div>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            className="h-9 shrink-0"
+            disabled={isBusy}
+            onClick={onUnschedule}
+          >
+            <RotateCcw className="h-4 w-4" />
+            <span>{isUnscheduling ? t("loading") : t("unschedule")}</span>
+          </Button>
+        </div>
+      </div>
+    </article>
   );
 }
 
-const QueuePage = () => {
-  const [page, setPage] = useState(1);
-  const [layoutMode, setLayoutMode] = useState<ContentLayoutMode>("comfortable");
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+export function QueuePage() {
+  const { page } = queueRoute.useSearch();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { t } = useSession();
+  const { language, t } = useSession();
+  const localTimeZone = useMemo(() => getLocalTimeZoneLabel(), []);
 
-  const refreshQueue = async () => {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [previewItem, setPreviewItem] = useState<QueueItem | null>(null);
+
+  const invalidateQueueCaches = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["queue"] }),
       queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
@@ -59,8 +268,6 @@ const QueuePage = () => {
     ]);
   };
 
-  const getDraftValue = (item: QueueItem) => drafts[item.path] ?? item.scheduled_at;
-
   const query = useQuery({
     queryKey: ["queue", page],
     queryFn: () => api.getQueue(page),
@@ -69,26 +276,33 @@ const QueuePage = () => {
 
   useEffect(() => {
     if (query.data && !query.isPlaceholderData && query.data.page !== page) {
-      setPage(query.data.page);
+      void navigate({
+        to: "/queue",
+        search: { page: query.data.page },
+        replace: true,
+      });
     }
-  }, [page, query.data, query.isPlaceholderData]);
+  }, [navigate, page, query.data, query.isPlaceholderData]);
 
   const scheduleMutation = useMutation({
     mutationFn: (payload: { path: string; scheduled_at: string }) =>
       api.scheduleQueue(payload.path, payload.scheduled_at),
     onSuccess: async (_data, variables) => {
       setDrafts((current) => {
+        if (!(variables.path in current)) {
+          return current;
+        }
         const next = { ...current };
         delete next[variables.path];
         return next;
       });
-      await refreshQueue();
+      await invalidateQueueCaches();
     },
     onError: (error: Error) => toast.error(error.message),
   });
 
   const unscheduleMutation = useMutation({
-    mutationFn: api.unscheduleQueue,
+    mutationFn: (path: string) => api.unscheduleQueue(path),
     onSuccess: async (_data, path) => {
       setDrafts((current) => {
         if (!(path in current)) {
@@ -98,10 +312,17 @@ const QueuePage = () => {
         delete next[path];
         return next;
       });
-      await refreshQueue();
+      await invalidateQueueCaches();
     },
     onError: (error: Error) => toast.error(error.message),
   });
+
+  const handlePageChange = (nextPage: number) => {
+    void navigate({
+      to: "/queue",
+      search: { page: nextPage },
+    });
+  };
 
   if (query.isLoading) {
     return <LoadingState label={t("loading")} />;
@@ -110,114 +331,113 @@ const QueuePage = () => {
   if (query.isError || !query.data) {
     return (
       <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? "Unknown error" })}
+        message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
         retryLabel={t("retry")}
         onRetry={() => void query.refetch()}
       />
     );
   }
 
+  const description = `${formatItemCount(query.data.total_items, language)} · ${t(
+    "localTimeLabel",
+    { tz: localTimeZone },
+  )}`;
+
   return (
     <div className="space-y-6">
-      <SectionHeader
-        badge={t("queue")}
+      <PageHeader
         title={t("scheduledPosts")}
-        description={`${t("totalItems", { count: query.data.total_items })} · ${t("pageOf", {
-          page: query.data.page,
-          total: query.data.total_pages,
-        })}`}
-        icon={Clock3}
+        count={query.data.total_items}
+        description={description}
         actions={
-          <>
-            <ContentLayoutSelect value={layoutMode} onChange={setLayoutMode} />
-            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-              {t("refresh")}
-            </Button>
-          </>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw
+              className={cn(
+                "h-4 w-4",
+                query.isFetching && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+            <span>{t("refresh")}</span>
+          </Button>
         }
       />
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <QueueSummaryCard
-          icon={Layers3}
-          label={t("scheduledPosts")}
-          value={query.data.total_items}
-        />
-        <QueueSummaryCard
-          icon={Clock3}
-          label={t("count")}
-          value={query.data.items.length}
-        />
-        <QueueSummaryCard
-          icon={Hash}
-          label={t("queue")}
-          value={t("pageOf", { page: query.data.page, total: query.data.total_pages })}
-        />
-      </div>
-
-      {query.isFetching ? <p className="text-xs text-muted-foreground">{t("loading")}</p> : null}
-
       {query.data.items.length === 0 ? (
-        <LoadingState label={t("noQueue")} />
+        <EmptyState
+          title={t("noQueue")}
+          icon={<Clock3 className="h-5 w-5" />}
+        />
       ) : (
-        <div
-          className={`grid ${
-            layoutMode === "list"
-              ? "grid-cols-1 gap-4"
-              : layoutMode === "compact"
-                ? "grid-cols-1 gap-3 2xl:grid-cols-2"
-                : "grid-cols-1 gap-4 xl:grid-cols-2"
-          }`}
-        >
+        <div className="space-y-3">
           {query.data.items.map((item) => {
-            const draftValue = getDraftValue(item);
+            const draftValue = drafts[item.path] ?? item.scheduled_at;
             const normalizedDraft = normalizeScheduledAtForApi(draftValue);
             const normalizedOriginal = normalizeScheduledAtForApi(item.scheduled_at);
             const canSave =
               Boolean(normalizedDraft) && normalizedDraft !== normalizedOriginal;
+
             const isSavingItem =
-              scheduleMutation.isPending && scheduleMutation.variables?.path === item.path;
+              scheduleMutation.isPending &&
+              scheduleMutation.variables?.path === item.path;
             const isUnschedulingItem =
-              unscheduleMutation.isPending && unscheduleMutation.variables === item.path;
+              unscheduleMutation.isPending &&
+              unscheduleMutation.variables === item.path;
 
             return (
-              <QueueItemCard
+              <QueueRow
                 key={item.path}
                 item={item}
                 draftValue={draftValue}
                 canSave={canSave}
-                onDraftChange={(nextValue) =>
+                isSaving={isSavingItem}
+                isUnscheduling={isUnschedulingItem}
+                onDraftChange={(nextIso) =>
                   setDrafts((current) => ({
                     ...current,
-                    [item.path]: nextValue,
+                    [item.path]: nextIso,
                   }))
                 }
                 onSave={() => {
-                  const scheduledAt = normalizedDraft ?? normalizedOriginal;
-                  if (!scheduledAt) {
+                  if (!normalizedDraft || normalizedDraft === normalizedOriginal) {
                     return;
                   }
                   scheduleMutation.mutate({
                     path: item.path,
-                    scheduled_at: scheduledAt,
+                    scheduled_at: normalizedDraft,
                   });
                 }}
                 onUnschedule={() => unscheduleMutation.mutate(item.path)}
-                isSaving={isSavingItem}
-                isUnscheduling={isUnschedulingItem}
+                onOpenPreview={() => setPreviewItem(item)}
               />
             );
           })}
         </div>
       )}
 
-      <PagePagination
+      <Pagination
         page={query.data.page}
         totalPages={query.data.total_pages}
-        onPageChange={setPage}
+        onPageChange={handlePageChange}
+      />
+
+      <MediaLightbox
+        items={previewItem ? [queueItemToAsset(previewItem)] : []}
+        open={Boolean(previewItem)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setPreviewItem(null);
+          }
+        }}
+        groupCaption={previewItem?.caption}
+        groupSource={previewItem?.source}
       />
     </div>
   );
-};
+}
 
 export default QueuePage;

@@ -2,16 +2,25 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Telegram Meme Autoposter</title>
-    <meta name="description" content="Automatically post memes to Telegram" />
-
-    <meta property="og:title" content="Telegram Meme Autoposter" />
-    <meta property="og:description" content="Automatically post memes to Telegram" />
-    <meta property="og:type" content="website" />
-
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:site" content="@ooodnakov" />
+    <meta name="description" content="Moderation and publishing console for Telegram media channels" />
+    <meta name="theme-color" content="#F4F4F5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0E1621" media="(prefers-color-scheme: dark)" />
+    <script>
+      (function () {
+        try {
+          var stored = window.localStorage.getItem("tap-theme");
+          var pref = stored === "light" || stored === "dark" || stored === "system" ? stored : "system";
+          var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var resolved = pref === "system" ? (prefersDark ? "dark" : "light") : pref;
+          var root = document.documentElement;
+          root.classList.toggle("dark", resolved === "dark");
+          root.setAttribute("data-theme", resolved);
+          root.style.colorScheme = resolved;
+        } catch (_e) {}
+      })();
+    </script>
   </head>
 
   <body>

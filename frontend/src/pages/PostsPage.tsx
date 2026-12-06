@@ -1,355 +1,547 @@
-import { useDeferredValue, useEffect, useState } from "react";
-import ContentLayoutSelect, {
-  type ContentLayoutMode,
-} from "@/components/ContentLayoutSelect";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, SlidersHorizontal } from "lucide-react";
-import { toast } from "sonner";
-import MediaGroupCard from "@/components/MediaGroupCard";
-import PagePagination from "@/components/PagePagination";
-import { ErrorState, LoadingState } from "@/components/PageState";
-import SectionHeader from "@/components/SectionHeader";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { useSession } from "@/components/SessionProvider";
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  Clock,
+  FileText,
+  Grid2x2,
+  Layers,
+  LayoutGrid,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { MediaGroupCard } from "@/components/media/MediaGroupCard";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
+import { Pagination } from "@/components/ui/Pagination";
+import { Select, type SelectOption } from "@/components/ui/Select";
 import { api, type PostsFilters } from "@/lib/api";
+import type { TranslationKey } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/providers/SessionProvider";
+import { postsRoute } from "@/router";
 
-const PostsPage = () => {
-  const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState<PostsFilters>({
-    q: "",
-    kind: "all",
-    layout: "all",
-    source: "all",
-    sort: "newest",
-  });
-  const [layoutMode, setLayoutMode] = useState<ContentLayoutMode>("comfortable");
-  const queryClient = useQueryClient();
+type ModerationAction = "ok" | "schedule" | "push" | "notok";
+type GridDensity = "comfortable" | "compact";
+
+const SEARCH_DEBOUNCE_MS = 250;
+
+const MODERATION_INVALIDATION_KEYS = [
+  "posts",
+  "suggestions",
+  "batch",
+  "queue",
+  "trash",
+  "swipe-review",
+  "dashboard",
+  "stats",
+  "events",
+] as const;
+
+const ACTION_LABEL_KEYS: Record<ModerationAction, TranslationKey> = {
+  ok: "sendToBatch",
+  schedule: "schedule",
+  push: "pushNow",
+  notok: "reject",
+};
+
+const KIND_OPTIONS: ReadonlyArray<{
+  value: PostsFilters["kind"];
+  labelKey: TranslationKey;
+}> = [
+  { value: "all", labelKey: "allMedia" },
+  { value: "image", labelKey: "imageOnly" },
+  { value: "video", labelKey: "videoOnly" },
+];
+
+const LAYOUT_OPTIONS: ReadonlyArray<{
+  value: PostsFilters["layout"];
+  labelKey: TranslationKey;
+}> = [
+  { value: "all", labelKey: "allLayouts" },
+  { value: "single", labelKey: "singlePosts" },
+  { value: "group", labelKey: "groupedPosts" },
+];
+
+export function PostsPage() {
   const { t } = useSession();
-  const deferredQuery = useDeferredValue(filters.q.trim());
-  const activeFilters =
-    deferredQuery.length > 0 ||
-    filters.kind !== "all" ||
-    filters.layout !== "all" ||
-    filters.source !== "all" ||
-    filters.sort !== "newest";
+  const queryClient = useQueryClient();
+  const search = postsRoute.useSearch();
+  const navigate = postsRoute.useNavigate();
 
+  const [searchInput, setSearchInput] = useState(search.q);
+  const [density, setDensity] = useState<GridDensity>("comfortable");
+
+  // Sync local search input when URL changes externally (e.g., clear filters or history nav)
   useEffect(() => {
-    setPage(1);
-  }, [deferredQuery, filters.kind, filters.layout, filters.source, filters.sort]);
+    setSearchInput(search.q);
+  }, [search.q]);
+
+  // Debounce search text updates into URL search params
+  useEffect(() => {
+    if (searchInput === search.q) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void navigate({
+        search: (prev) => ({ ...prev, q: searchInput, page: 1 }),
+        replace: true,
+      });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [navigate, search.q, searchInput]);
 
   const query = useQuery({
-    queryKey: ["posts", page, deferredQuery, filters.kind, filters.layout, filters.source, filters.sort],
+    queryKey: [
+      "posts",
+      search.page,
+      search.q,
+      search.kind,
+      search.layout,
+      search.source,
+      search.sort,
+    ],
     queryFn: () =>
-      api.getPosts(page, {
-        q: deferredQuery,
-        kind: filters.kind,
-        layout: filters.layout,
-        source: filters.source,
-        sort: filters.sort,
+      api.getPosts(search.page, {
+        q: search.q,
+        kind: search.kind,
+        layout: search.layout,
+        source: search.source,
+        sort: search.sort,
       }),
-    placeholderData: (previousData) => previousData,
+    placeholderData: keepPreviousData,
   });
 
+  // Sync URL when server clamps page number after filtering or moderating
   useEffect(() => {
-    if (query.data && !query.isPlaceholderData && query.data.page !== page) {
-      setPage(query.data.page);
+    if (
+      query.data &&
+      !query.isPlaceholderData &&
+      query.data.page !== search.page
+    ) {
+      void navigate({
+        search: (prev) => ({ ...prev, page: query.data.page }),
+        replace: true,
+      });
     }
-  }, [page, query.data, query.isPlaceholderData]);
+  }, [navigate, query.data, query.isPlaceholderData, search.page]);
 
   const mutation = useMutation({
-    mutationFn: (payload: { action: string; paths: string[] }) =>
+    mutationFn: (payload: { action: ModerationAction; paths: string[] }) =>
       api.postAction({
         action: payload.action,
         origin: "posts",
         paths: payload.paths,
       }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
+    onSuccess: async (_result, variables) => {
+      toast.success(t(ACTION_LABEL_KEYS[variables.action]));
+      await Promise.all(
+        MODERATION_INVALIDATION_KEYS.map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
     },
     onError: (error: Error) => {
       toast.error(error.message);
     },
   });
 
-  if (query.isLoading) {
-    return <LoadingState label={t("loading")} />;
-  }
+  const sourceOptions = useMemo<SelectOption<string>[]>(() => {
+    const rawSources = query.data?.filters.sources ?? [];
+    const uniqueSources = Array.from(new Set(rawSources));
+    if (
+      search.source &&
+      search.source !== "all" &&
+      !uniqueSources.includes(search.source)
+    ) {
+      uniqueSources.unshift(search.source);
+    }
+    return [
+      { value: "all", label: t("allSources") },
+      ...uniqueSources.map((src) => ({ value: src, label: src })),
+    ];
+  }, [query.data?.filters.sources, search.source, t]);
 
-  if (query.isError || !query.data) {
+  const sortOptions = useMemo<SelectOption<PostsFilters["sort"]>[]>(
+    () => [
+      { value: "newest", label: t("newestFirst") },
+      { value: "oldest", label: t("oldestFirst") },
+    ],
+    [t],
+  );
+
+  const hasActiveFilters = Boolean(
+    search.q.trim() !== "" ||
+      search.kind !== "all" ||
+      search.layout !== "all" ||
+      search.source !== "all" ||
+      search.sort !== "newest",
+  );
+
+  const updateFilter = <K extends keyof PostsFilters>(
+    key: K,
+    value: PostsFilters[K],
+  ) => {
+    void navigate({
+      search: (prev) => ({ ...prev, [key]: value, page: 1 }),
+    });
+  };
+
+  const clearAllFilters = () => {
+    setSearchInput("");
+    void navigate({
+      search: {
+        page: 1,
+        q: "",
+        kind: "all",
+        layout: "all",
+        source: "all",
+        sort: "newest",
+      },
+    });
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    void navigate({
+      search: (prev) => ({ ...prev, page: nextPage }),
+    });
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
+
+  if (query.isLoading && !query.data) {
     return (
-      <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? "Unknown error" })}
-        retryLabel={t("retry")}
-        onRetry={() => void query.refetch()}
-      />
+      <div className="space-y-6">
+        <PageHeader title={t("posts")} />
+        <LoadingState label={t("loading")} />
+      </div>
     );
   }
 
+  if (query.isError && !query.data) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={t("posts")} />
+        <ErrorState
+          message={t("errorPrefix", {
+            message: query.error?.message ?? t("unexpectedError"),
+          })}
+          retryLabel={t("retry")}
+          onRetry={() => void query.refetch()}
+        />
+      </div>
+    );
+  }
+
+  const data = query.data!;
+
   return (
-    <div className="space-y-6">
-      <SectionHeader
-        badge={t("posts")}
-        title={t("pendingPosts")}
+    <div className="space-y-5">
+      <PageHeader
+        title={t("posts")}
+        count={data.total_items}
         description={
-          activeFilters
-            ? t("filteredItems", { count: query.data.total_items })
-            : t("totalItems", { count: query.data.total_items })
+          hasActiveFilters
+            ? t("filteredItems", { count: data.total_items })
+            : undefined
         }
-        icon={FileText}
         actions={
           <>
-            <ContentLayoutSelect value={layoutMode} onChange={setLayoutMode} />
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() =>
-                setFilters({
-                  q: "",
-                  kind: "all",
-                  layout: "all",
-                  source: "all",
-                  sort: "newest",
-                })
-              }
-              disabled={!activeFilters}
+            {/* Density toggle */}
+            <div
+              role="group"
+              aria-label={t("layout")}
+              className="inline-flex items-center rounded-[10px] bg-surface-2 p-0.5"
             >
-              {t("clearFilters")}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-              {t("refresh")}
+              <button
+                type="button"
+                aria-pressed={density === "comfortable"}
+                onClick={() => setDensity("comfortable")}
+                className={cn(
+                  "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
+                  density === "comfortable"
+                    ? "bg-surface text-text border border-border"
+                    : "text-text-secondary hover:text-text border border-transparent",
+                )}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t("comfortableLayout")}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={density === "compact"}
+                onClick={() => setDensity("compact")}
+                className={cn(
+                  "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
+                  density === "compact"
+                    ? "bg-surface text-text border border-border"
+                    : "text-text-secondary hover:text-text border border-transparent",
+                )}
+              >
+                <Grid2x2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t("compactLayout")}</span>
+              </button>
+            </div>
+
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  query.isFetching && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+              <span>{t("refresh")}</span>
             </Button>
           </>
         }
       />
 
-      <div className="glass-card p-4">
-        <SectionHeader
-          as="div"
-          badge={t("posts")}
-          title={t("search")}
-          description={t("searchPostsPlaceholder")}
-          icon={SlidersHorizontal}
-          tone="neutral"
-          compact
-          className="mb-4"
-        />
-
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-          <label className="space-y-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {t("search")}
-            </span>
+      {/* Telegram-style filter toolbar */}
+      <section
+        aria-label={t("search")}
+        className="space-y-3 rounded-[14px] border border-border bg-surface p-3.5 sm:p-4"
+      >
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          {/* Debounced search input */}
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary" />
             <Input
-              value={filters.q}
-              onChange={(event) =>
-                setFilters((current) => ({
-                  ...current,
-                  q: event.target.value,
-                }))
-              }
+              type="search"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
               placeholder={t("searchPostsPlaceholder")}
+              aria-label={t("search")}
+              className="pl-9 pr-8"
             />
-          </label>
-
-          <label className="space-y-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {t("source")}
-            </span>
-            <Select
-              value={filters.source}
-              onValueChange={(value) =>
-                setFilters((current) => ({
-                  ...current,
-                  source: value,
-                }))
-              }
-            >
-              <SelectTrigger>
-                <SelectValue placeholder={t("allSources")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("allSources")}</SelectItem>
-                {query.data.filters.sources.map((source) => (
-                  <SelectItem key={source} value={source}>
-                    {source}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
-
-          <label className="space-y-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {t("mediaType")}
-            </span>
-            <Select
-              value={filters.kind}
-              onValueChange={(value: PostsFilters["kind"]) =>
-                setFilters((current) => ({
-                  ...current,
-                  kind: value,
-                }))
-              }
-            >
-              <SelectTrigger>
-                <SelectValue placeholder={t("allMedia")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("allMedia")}</SelectItem>
-                <SelectItem value="image">{t("imageOnly")}</SelectItem>
-                <SelectItem value="video">{t("videoOnly")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </label>
-
-          <label className="space-y-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {t("layout")}
-            </span>
-            <Select
-              value={filters.layout}
-              onValueChange={(value: PostsFilters["layout"]) =>
-                setFilters((current) => ({
-                  ...current,
-                  layout: value,
-                }))
-              }
-            >
-              <SelectTrigger>
-                <SelectValue placeholder={t("allLayouts")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("allLayouts")}</SelectItem>
-                <SelectItem value="single">{t("singlePosts")}</SelectItem>
-                <SelectItem value="group">{t("groupedPosts")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </label>
-
-          <label className="space-y-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {t("sortOrder")}
-            </span>
-            <Select
-              value={filters.sort}
-              onValueChange={(value: PostsFilters["sort"]) =>
-                setFilters((current) => ({
-                  ...current,
-                  sort: value,
-                }))
-              }
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="newest">{t("newestFirst")}</SelectItem>
-                <SelectItem value="oldest">{t("oldestFirst")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </label>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        {query.isFetching ? (
-          <p className="text-xs text-muted-foreground">{t("loading")}</p>
-        ) : null}
-
-        {query.data.items.length === 0 ? (
-          <LoadingState label={activeFilters ? t("noPostsMatchFilters") : t("noPosts")} />
-        ) : (
-          <div className="relative">
-            <div
-              className={`grid grid-cols-1 transition-opacity ${
-                layoutMode === "list"
-                  ? "gap-4"
-                  : layoutMode === "compact"
-                    ? "gap-3 md:grid-cols-2 2xl:grid-cols-3"
-                    : "gap-4 xl:grid-cols-2"
-              } ${query.isFetching ? "opacity-60" : "opacity-100"}`}
-            >
-              {query.data.items.map((group) => (
-                <MediaGroupCard
-                  key={group.items.map((item) => item.path).join("|")}
-                  group={group}
-                  actions={
-                    <>
-                      <Button
-                        size="sm"
-                        disabled={mutation.isPending}
-                        onClick={() =>
-                          mutation.mutate({
-                            action: "ok",
-                            paths: group.items.map((item) => item.path),
-                          })
-                        }
-                      >
-                        {t("sendToBatch")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={mutation.isPending}
-                        onClick={() =>
-                          mutation.mutate({
-                            action: "schedule",
-                            paths: group.items.map((item) => item.path),
-                          })
-                        }
-                      >
-                        {t("schedule")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={mutation.isPending}
-                        onClick={() =>
-                          mutation.mutate({
-                            action: "push",
-                            paths: group.items.map((item) => item.path),
-                          })
-                        }
-                      >
-                        {t("pushNow")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        disabled={mutation.isPending}
-                        onClick={() =>
-                          mutation.mutate({
-                            action: "notok",
-                            paths: group.items.map((item) => item.path),
-                          })
-                        }
-                      >
-                        {t("reject")}
-                      </Button>
-                    </>
-                  }
-                />
-              ))}
-            </div>
+            {searchInput ? (
+              <button
+                type="button"
+                aria-label={t("clear")}
+                onClick={() => {
+                  setSearchInput("");
+                  void navigate({
+                    search: (prev) => ({ ...prev, q: "", page: 1 }),
+                    replace: true,
+                  });
+                }}
+                className="tap-pressable absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[6px] text-text-secondary hover:bg-hover hover:text-text"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
           </div>
-        )}
-      </div>
 
-      <PagePagination
-        page={query.data.page}
-        totalPages={query.data.total_pages}
-        onPageChange={setPage}
+          {/* Media kind pill tabs */}
+          <div
+            role="group"
+            aria-label={t("mediaType")}
+            className="inline-flex shrink-0 items-center gap-1 rounded-[10px] bg-surface-2 p-1"
+          >
+            {KIND_OPTIONS.map((option) => {
+              const active = search.kind === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateFilter("kind", option.value)}
+                  className={cn(
+                    "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
+                    active
+                      ? "bg-surface text-text border border-border"
+                      : "text-text-secondary hover:text-text border border-transparent",
+                  )}
+                >
+                  {t(option.labelKey)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-border pt-3">
+          {/* Layout filter pills */}
+          <div
+            role="group"
+            aria-label={t("layout")}
+            className="inline-flex items-center gap-1 rounded-[10px] bg-surface-2 p-1"
+          >
+            {LAYOUT_OPTIONS.map((option) => {
+              const active = search.layout === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateFilter("layout", option.value)}
+                  className={cn(
+                    "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
+                    active
+                      ? "bg-surface text-text border border-border"
+                      : "text-text-secondary hover:text-text border border-transparent",
+                  )}
+                >
+                  {t(option.labelKey)}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Source filter dropdown */}
+          <div className="min-w-[180px] flex-1 sm:max-w-[240px]">
+            <Select
+              value={search.source}
+              onValueChange={(value) => updateFilter("source", value)}
+              options={sourceOptions}
+              aria-label={t("source")}
+              placeholder={t("allSources")}
+            />
+          </div>
+
+          {/* Sort dropdown */}
+          <div className="w-[160px]">
+            <Select
+              value={search.sort}
+              onValueChange={(value) => updateFilter("sort", value)}
+              options={sortOptions}
+              aria-label={t("sortOrder")}
+            />
+          </div>
+
+          {hasActiveFilters ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={clearAllFilters}
+              className="ml-auto"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>{t("clearFilters")}</span>
+            </Button>
+          ) : null}
+        </div>
+      </section>
+
+      {/* Posts grid */}
+      {data.items.length === 0 ? (
+        <EmptyState
+          title={hasActiveFilters ? t("noPostsMatchFilters") : t("noPosts")}
+          icon={<FileText className="h-5 w-5" />}
+          action={
+            hasActiveFilters ? (
+              <Button variant="outline" size="sm" onClick={clearAllFilters}>
+                <RotateCcw className="h-4 w-4" />
+                <span>{t("clearFilters")}</span>
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={query.isFetching}
+                onClick={() => void query.refetch()}
+              >
+                <RefreshCw
+                  className={cn(
+                    "h-4 w-4",
+                    query.isFetching && "animate-spin motion-reduce:animate-none",
+                  )}
+                />
+                <span>{t("refresh")}</span>
+              </Button>
+            )
+          }
+        />
+      ) : (
+        <div
+          data-testid="posts-grid"
+          data-density={density}
+          className={cn(
+            "grid grid-cols-1 transition-opacity duration-150",
+            density === "compact"
+              ? "gap-3 sm:grid-cols-2 lg:grid-cols-3"
+              : "gap-4 xl:grid-cols-2",
+            query.isPlaceholderData && query.isFetching ? "opacity-65" : "opacity-100",
+          )}
+        >
+          {data.items.map((group) => {
+            const paths = group.items.map((item) => item.path);
+            const groupKey = group.group_id || paths.join("|");
+            return (
+              <MediaGroupCard
+                key={groupKey}
+                group={group}
+                density={density}
+                actions={
+                  <>
+                    <Button
+                      size="sm"
+                      variant="success"
+                      disabled={mutation.isPending}
+                      onClick={() => mutation.mutate({ action: "ok", paths })}
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      <span>{t("sendToBatch")}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={mutation.isPending}
+                      onClick={() =>
+                        mutation.mutate({ action: "schedule", paths })
+                      }
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>{t("schedule")}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={mutation.isPending}
+                      onClick={() => mutation.mutate({ action: "push", paths })}
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{t("pushNow")}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={mutation.isPending}
+                      onClick={() => mutation.mutate({ action: "notok", paths })}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>{t("reject")}</span>
+                    </Button>
+                  </>
+                }
+              />
+            );
+          })}
+        </div>
+      )}
+
+      <Pagination
+        page={data.page}
+        totalPages={data.total_pages}
+        onPageChange={handlePageChange}
       />
     </div>
   );
-};
+}
 
 export default PostsPage;

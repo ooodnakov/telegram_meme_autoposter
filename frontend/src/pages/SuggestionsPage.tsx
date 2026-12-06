@@ -1,185 +1,258 @@
-import { useEffect, useState } from "react";
-import ContentLayoutSelect, {
-  type ContentLayoutMode,
-} from "@/components/ContentLayoutSelect";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lightbulb } from "lucide-react";
-import { toast } from "sonner";
-import MediaGroupCard from "@/components/MediaGroupCard";
-import PagePagination from "@/components/PagePagination";
-import { ErrorState, LoadingState } from "@/components/PageState";
-import SectionHeader from "@/components/SectionHeader";
-import { Button } from "@/components/ui/button";
-import { useSession } from "@/components/SessionProvider";
+import { useEffect } from "react";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { Clock, Layers, Lightbulb, RefreshCw, Send, X } from "lucide-react";
+import { toast } from "sonner";
+import { MediaGroupCard } from "@/components/media/MediaGroupCard";
+import { Button } from "@/components/ui/Button";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
+import { Pagination } from "@/components/ui/Pagination";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
 import { api } from "@/lib/api";
+import type { TranslationKey } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/providers/SessionProvider";
+import { suggestionsRoute } from "@/router";
 
-const SuggestionsPage = () => {
-  const [page, setPage] = useState(1);
-  const [sort, setSort] = useState<"newest" | "oldest">("newest");
-  const [layoutMode, setLayoutMode] = useState<ContentLayoutMode>("comfortable");
-  const queryClient = useQueryClient();
+type ModerationAction = "ok" | "schedule" | "push" | "notok";
+
+const MODERATION_INVALIDATION_KEYS = [
+  "suggestions",
+  "posts",
+  "batch",
+  "queue",
+  "trash",
+  "swipe-review",
+  "dashboard",
+  "stats",
+  "events",
+] as const;
+
+const ACTION_LABEL_KEYS: Record<ModerationAction, TranslationKey> = {
+  ok: "sendToBatch",
+  schedule: "schedule",
+  push: "pushNow",
+  notok: "reject",
+};
+
+export function SuggestionsPage() {
   const { t } = useSession();
-
-  useEffect(() => {
-    setPage(1);
-  }, [sort]);
+  const queryClient = useQueryClient();
+  const search = suggestionsRoute.useSearch();
+  const navigate = suggestionsRoute.useNavigate();
 
   const query = useQuery({
-    queryKey: ["suggestions", page, sort],
-    queryFn: () => api.getSuggestions(page, sort),
+    queryKey: ["suggestions", search.page, search.sort],
+    queryFn: () => api.getSuggestions(search.page, search.sort),
+    placeholderData: keepPreviousData,
   });
 
+  // Sync URL when server clamps page number after items are moderated
   useEffect(() => {
-    if (query.data && query.data.page !== page) {
-      setPage(query.data.page);
+    if (
+      query.data &&
+      !query.isPlaceholderData &&
+      query.data.page !== search.page
+    ) {
+      void navigate({
+        search: (prev) => ({ ...prev, page: query.data.page }),
+        replace: true,
+      });
     }
-  }, [page, query.data]);
+  }, [navigate, query.data, query.isPlaceholderData, search.page]);
 
   const mutation = useMutation({
-    mutationFn: (payload: { action: string; paths: string[] }) =>
+    mutationFn: (payload: { action: ModerationAction; paths: string[] }) =>
       api.postAction({
         action: payload.action,
         origin: "suggestions",
         paths: payload.paths,
       }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries();
+    onSuccess: async (_result, variables) => {
+      toast.success(t(ACTION_LABEL_KEYS[variables.action]));
+      await Promise.all(
+        MODERATION_INVALIDATION_KEYS.map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
     },
     onError: (error: Error) => {
       toast.error(error.message);
     },
   });
 
-  if (query.isLoading) {
-    return <LoadingState label={t("loading")} />;
-  }
+  const handleSortChange = (nextSort: string) => {
+    if (nextSort !== "newest" && nextSort !== "oldest") {
+      return;
+    }
+    if (nextSort === search.sort) {
+      return;
+    }
+    void navigate({
+      search: (prev) => ({ ...prev, sort: nextSort, page: 1 }),
+    });
+  };
 
-  if (query.isError || !query.data) {
+  const handlePageChange = (nextPage: number) => {
+    void navigate({
+      search: (prev) => ({ ...prev, page: nextPage }),
+    });
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
+
+  if (query.isLoading && !query.data) {
     return (
-      <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? "Unknown error" })}
-        retryLabel={t("retry")}
-        onRetry={() => void query.refetch()}
-      />
+      <div className="space-y-6">
+        <PageHeader title={t("suggestions")} />
+        <LoadingState label={t("loading")} />
+      </div>
     );
   }
 
+  if (query.isError && !query.data) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title={t("suggestions")} />
+        <ErrorState
+          message={t("errorPrefix", {
+            message: query.error?.message ?? t("unexpectedError"),
+          })}
+          retryLabel={t("retry")}
+          onRetry={() => void query.refetch()}
+        />
+      </div>
+    );
+  }
+
+  const data = query.data!;
+
   return (
     <div className="space-y-6">
-      <SectionHeader
-        badge={t("suggestions")}
-        title={t("pendingSuggestions")}
-        description={t("totalItems", { count: query.data.total_items })}
-        icon={Lightbulb}
+      <PageHeader
+        title={t("suggestions")}
+        count={data.total_items}
         actions={
-          <div className="flex items-center gap-2">
-            <ContentLayoutSelect value={layoutMode} onChange={setLayoutMode} />
-            <Select value={sort} onValueChange={(value: "newest" | "oldest") => setSort(value)}>
-              <SelectTrigger className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="newest">{t("newestFirst")}</SelectItem>
-                <SelectItem value="oldest">{t("oldestFirst")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-              {t("refresh")}
+          <>
+            <Tabs value={search.sort} onValueChange={handleSortChange}>
+              <TabsList aria-label={t("sortOrder")}>
+                <TabsTrigger value="newest">{t("newestFirst")}</TabsTrigger>
+                <TabsTrigger value="oldest">{t("oldestFirst")}</TabsTrigger>
+              </TabsList>
+            </Tabs>
+
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  query.isFetching && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+              <span>{t("refresh")}</span>
             </Button>
-          </div>
+          </>
         }
       />
 
-      {query.data.items.length === 0 ? (
-        <LoadingState label={t("noSuggestions")} />
+      {data.items.length === 0 ? (
+        <EmptyState
+          title={t("noSuggestions")}
+          icon={<Lightbulb className="h-5 w-5" />}
+          action={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  query.isFetching && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+              <span>{t("refresh")}</span>
+            </Button>
+          }
+        />
       ) : (
         <div
-          className={`grid grid-cols-1 ${
-            layoutMode === "list"
-              ? "gap-4"
-              : layoutMode === "compact"
-                ? "gap-3 md:grid-cols-2 2xl:grid-cols-3"
-                : "gap-4 xl:grid-cols-2"
-          }`}
+          className={cn(
+            "grid grid-cols-1 gap-4 transition-opacity duration-150 xl:grid-cols-2",
+            query.isPlaceholderData && query.isFetching ? "opacity-65" : "opacity-100",
+          )}
         >
-          {query.data.items.map((group) => (
-            <MediaGroupCard
-              key={group.items.map((item) => item.path).join("|")}
-              group={group}
-              actions={
-                <>
-                  <Button
-                    size="sm"
-                    disabled={mutation.isPending}
-                    onClick={() =>
-                      mutation.mutate({
-                        action: "ok",
-                        paths: group.items.map((item) => item.path),
-                      })
-                    }
-                  >
-                    {t("sendToBatch")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={mutation.isPending}
-                    onClick={() =>
-                      mutation.mutate({
-                        action: "schedule",
-                        paths: group.items.map((item) => item.path),
-                      })
-                    }
-                  >
-                    {t("schedule")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={mutation.isPending}
-                    onClick={() =>
-                      mutation.mutate({
-                        action: "push",
-                        paths: group.items.map((item) => item.path),
-                      })
-                    }
-                  >
-                    {t("pushNow")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    disabled={mutation.isPending}
-                    onClick={() =>
-                      mutation.mutate({
-                        action: "notok",
-                        paths: group.items.map((item) => item.path),
-                      })
-                    }
-                  >
-                    {t("reject")}
-                  </Button>
-                </>
-              }
-            />
-          ))}
+          {data.items.map((group) => {
+            const paths = group.items.map((item) => item.path);
+            const groupKey = group.group_id || paths.join("|");
+            return (
+              <MediaGroupCard
+                key={groupKey}
+                group={group}
+                actions={
+                  <>
+                    <Button
+                      size="sm"
+                      variant="success"
+                      disabled={mutation.isPending}
+                      onClick={() => mutation.mutate({ action: "ok", paths })}
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      <span>{t("sendToBatch")}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={mutation.isPending}
+                      onClick={() =>
+                        mutation.mutate({ action: "schedule", paths })
+                      }
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>{t("schedule")}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={mutation.isPending}
+                      onClick={() => mutation.mutate({ action: "push", paths })}
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{t("pushNow")}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={mutation.isPending}
+                      onClick={() => mutation.mutate({ action: "notok", paths })}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>{t("reject")}</span>
+                    </Button>
+                  </>
+                }
+              />
+            );
+          })}
         </div>
       )}
 
-      <PagePagination
-        page={query.data.page}
-        totalPages={query.data.total_pages}
-        onPageChange={setPage}
+      <Pagination
+        page={data.page}
+        totalPages={data.total_pages}
+        onPageChange={handlePageChange}
       />
     </div>
   );
-};
+}
 
 export default SuggestionsPage;

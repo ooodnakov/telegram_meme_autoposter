@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pause, Play, ScanSearch, Workflow } from "lucide-react";
+import { AlertTriangle, Pause, Play, RefreshCw, Workflow } from "lucide-react";
 import { toast } from "sonner";
-import BadgeStatus from "@/components/BadgeStatus";
-import { ErrorState, LoadingState } from "@/components/PageState";
-import SectionHeader from "@/components/SectionHeader";
-import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { useSession } from "@/components/SessionProvider";
+import { Badge, type BadgeVariant } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { api, type JobRecord } from "@/lib/api";
 import { formatDisplayDate } from "@/lib/datetime";
 import type { TranslationKey } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/providers/SessionProvider";
 
 const statLabels: Partial<Record<string, TranslationKey>> = {
   images_total: "imagesTotal",
@@ -57,16 +58,21 @@ const statLabels: Partial<Record<string, TranslationKey>> = {
   failed: "errors",
 };
 
-function startCase(value: string): string {
-  return value
-    .replace(/[_-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/\b\w/g, (match) => match.toUpperCase());
+type TranslateFn = (
+  key: TranslationKey,
+  params?: Record<string, string | number>,
+) => string;
+
+function sentenceCase(value: string): string {
+  const cleaned = value.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) {
+    return "—";
+  }
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
 function formatDuration(seconds?: number | null): string {
-  if (seconds == null) {
+  if (seconds == null || !Number.isFinite(seconds)) {
     return "—";
   }
   if (seconds < 60) {
@@ -88,7 +94,9 @@ function formatMetric(value: number | string | undefined): string {
   return "0";
 }
 
-function formatDetailValue(value: string | number | boolean | null | undefined): string {
+function formatDetailValue(
+  value: string | number | boolean | null | undefined,
+): string {
   if (typeof value === "number") {
     return new Intl.NumberFormat().format(value);
   }
@@ -101,18 +109,18 @@ function formatDetailValue(value: string | number | boolean | null | undefined):
   return "—";
 }
 
-function metricLabel(key: string, t: (key: TranslationKey, values?: Record<string, string | number>) => string): string {
+function metricLabel(key: string, t: TranslateFn): string {
   const translationKey = statLabels[key];
   if (translationKey) {
     return t(translationKey);
   }
-  return startCase(key);
+  return sentenceCase(key);
 }
 
 function runtimeLabel(
   labelKey: TranslationKey | null | undefined,
   fallback: string | null | undefined,
-  t: (key: TranslationKey, values?: Record<string, string | number>) => string,
+  t: TranslateFn,
 ): string {
   if (labelKey) {
     return t(labelKey);
@@ -120,7 +128,40 @@ function runtimeLabel(
   return fallback?.trim() || "—";
 }
 
-function resolveProgress(job: JobRecord, stats: Record<string, number | string>) {
+function statusVariant(status: JobRecord["status"]): BadgeVariant {
+  switch (status) {
+    case "running":
+      return "primary";
+    case "paused":
+      return "warning";
+    case "succeeded":
+      return "success";
+    case "failed":
+      return "danger";
+    default:
+      return "muted";
+  }
+}
+
+function statusLabelKey(status: JobRecord["status"]): TranslationKey {
+  switch (status) {
+    case "running":
+      return "jobRunning";
+    case "paused":
+      return "jobPausedStatus";
+    case "succeeded":
+      return "jobSucceeded";
+    case "failed":
+      return "jobFailed";
+    default:
+      return "jobIdle";
+  }
+}
+
+function resolveProgress(
+  job: JobRecord,
+  stats: Record<string, number | string>,
+) {
   const progress = job.runtime.progress;
   if (!progress) {
     return null;
@@ -132,77 +173,118 @@ function resolveProgress(job: JobRecord, stats: Record<string, number | string>)
     return null;
   }
 
+  const clampedRatio = Math.max(0, Math.min(1, current / total));
   return {
-    label: progress.label_key ? null : progress.label ?? "Progress",
     labelKey: progress.label_key,
+    label: progress.label ?? null,
     current,
     total,
-    value: Math.min(100, (current / total) * 100),
+    ratio: clampedRatio,
+    percent: Math.round(clampedRatio * 100),
   };
 }
 
-function statusVariant(status: JobRecord["status"]): "default" | "primary" | "success" | "destructive" {
-  if (status === "running") {
-    return "primary";
+function buildRuntimeDiagnosticRows(
+  job: JobRecord,
+  t: TranslateFn,
+): Array<{ id: string; label: string; value: string }> {
+  const rows: Array<{ id: string; label: string; value: string }> = [];
+  const details = job.runtime.details ?? [];
+
+  let hasTesseractDetail = false;
+  let hasOcrLanguagesDetail = false;
+
+  details.forEach((detail, index) => {
+    const label = runtimeLabel(detail.label_key, detail.label, t);
+    const normalizedLabel = label.toLowerCase();
+    if (
+      detail.label_key === "jobDetailTesseract" ||
+      normalizedLabel.includes("tesseract")
+    ) {
+      hasTesseractDetail = true;
+    }
+    if (
+      detail.label_key === "jobDetailOcrLanguages" ||
+      normalizedLabel.includes("ocr")
+    ) {
+      hasOcrLanguagesDetail = true;
+    }
+
+    rows.push({
+      id: `${detail.label_key ?? detail.label}-${index}`,
+      label,
+      value: detail.value_key
+        ? t(detail.value_key)
+        : formatDetailValue(detail.value),
+    });
+  });
+
+  if (!hasTesseractDetail && job.runtime.tesseract_available !== undefined) {
+    const tesseractValue = job.runtime.tesseract_available
+      ? job.runtime.tesseract_version?.trim() || "OK"
+      : job.runtime.tesseract_error?.trim() || t("unavailable");
+    rows.push({
+      id: "runtime-tesseract",
+      label: t("tesseract"),
+      value: tesseractValue,
+    });
   }
-  if (status === "paused") {
-    return "default";
+
+  if (!hasOcrLanguagesDetail && job.runtime.languages) {
+    rows.push({
+      id: "runtime-ocr-languages",
+      label: t("ocrLanguages"),
+      value: job.runtime.languages,
+    });
+  } else if (
+    !hasOcrLanguagesDetail &&
+    !hasTesseractDetail &&
+    job.runtime.ocr_enabled === false
+  ) {
+    rows.push({
+      id: "runtime-ocr-disabled",
+      label: t("ocrLanguages"),
+      value: t("unavailable"),
+    });
   }
-  if (status === "succeeded") {
-    return "success";
-  }
-  if (status === "failed") {
-    return "destructive";
-  }
-  return "default";
+
+  return rows;
 }
 
-function statusLabel(status: JobRecord["status"]): TranslationKey {
-  if (status === "running") {
-    return "jobRunning";
-  }
-  if (status === "paused") {
-    return "jobPausedStatus";
-  }
-  if (status === "succeeded") {
-    return "jobSucceeded";
-  }
-  if (status === "failed") {
-    return "jobFailed";
-  }
-  return "jobIdle";
-}
-
-function statusTone(
-  status: JobRecord["status"],
-): "primary" | "success" | "warning" | "destructive" | "neutral" {
-  if (status === "running") {
-    return "primary";
-  }
-  if (status === "paused") {
-    return "warning";
-  }
-  if (status === "succeeded") {
-    return "success";
-  }
-  if (status === "failed") {
-    return "destructive";
-  }
-  return "neutral";
-}
-
-function InfoRow({ label, value }: { label: string; value: string }) {
+function MetadataRow({
+  label,
+  value,
+}: {
+  label: string;
+  value: string;
+}) {
   return (
-    <div className="flex items-center justify-between rounded-lg bg-secondary/40 px-3 py-2.5">
-      <span className="text-sm text-muted-foreground">{label}</span>
-      <span className="text-sm font-medium">{value}</span>
+    <div className="flex items-baseline justify-between gap-4 py-2 text-xs">
+      <span className="shrink-0 text-text-secondary">{label}</span>
+      <span className="min-w-0 text-right font-medium text-text tabular-nums break-words">
+        {value}
+      </span>
     </div>
   );
 }
 
-const JobsPage = () => {
+export function JobsPage() {
   const queryClient = useQueryClient();
   const { t } = useSession();
+
+  const invalidateAfterJobAction = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["jobs"] }),
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      queryClient.invalidateQueries({ queryKey: ["events"] }),
+      queryClient.invalidateQueries({ queryKey: ["stats"] }),
+      queryClient.invalidateQueries({ queryKey: ["queue"] }),
+      queryClient.invalidateQueries({ queryKey: ["trash"] }),
+      queryClient.invalidateQueries({ queryKey: ["posts"] }),
+      queryClient.invalidateQueries({ queryKey: ["batch"] }),
+      queryClient.invalidateQueries({ queryKey: ["leaderboard"] }),
+    ]);
+  };
 
   const query = useQuery({
     queryKey: ["jobs"],
@@ -214,34 +296,34 @@ const JobsPage = () => {
       return queryState.state.data?.items.some(
         (item) => item.status === "running" || item.status === "paused",
       )
-        ? 3000
-        : 15000;
+        ? 3_000
+        : 15_000;
     },
   });
 
   const runMutation = useMutation({
-    mutationFn: api.runJob,
+    mutationFn: (jobName: string) => api.runJob(jobName),
     onSuccess: async () => {
       toast.success(t("jobStarted"));
-      await queryClient.invalidateQueries();
+      await invalidateAfterJobAction();
     },
     onError: (error: Error) => toast.error(error.message),
   });
 
   const pauseMutation = useMutation({
-    mutationFn: api.pauseJob,
+    mutationFn: (jobName: string) => api.pauseJob(jobName),
     onSuccess: async () => {
       toast.success(t("jobPaused"));
-      await queryClient.invalidateQueries();
+      await invalidateAfterJobAction();
     },
     onError: (error: Error) => toast.error(error.message),
   });
 
   const resumeMutation = useMutation({
-    mutationFn: api.resumeJob,
+    mutationFn: (jobName: string) => api.resumeJob(jobName),
     onSuccess: async () => {
       toast.success(t("jobResumed"));
-      await queryClient.invalidateQueries();
+      await invalidateAfterJobAction();
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -253,177 +335,255 @@ const JobsPage = () => {
   if (query.isError || !query.data) {
     return (
       <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? "Unknown error" })}
+        message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
         retryLabel={t("retry")}
         onRetry={() => void query.refetch()}
       />
     );
   }
 
-  if (query.data.items.length === 0) {
-    return <LoadingState label={t("noJobs")} />;
-  }
+  const isMutating =
+    runMutation.isPending || pauseMutation.isPending || resumeMutation.isPending;
 
   return (
     <div className="space-y-6">
-      <SectionHeader
-        badge={t("jobs")}
+      <PageHeader
         title={t("jobs")}
+        count={query.data.items.length}
         description={t("jobsLiveHint")}
-        icon={Workflow}
         actions={
-          <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-            {t("refresh")}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw
+              className={cn(
+                "h-4 w-4",
+                query.isFetching && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+            <span>{t("refresh")}</span>
           </Button>
         }
       />
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {query.data.items.map((job) => {
-          const stats =
-            job.status === "running" || job.status === "paused"
-              ? job.current_stats
-              : job.last_run_stats;
-          const progress = resolveProgress(job, stats);
-          const runtimeDetails = job.runtime.details ?? [];
-          const statEntries = Object.entries(stats);
-          const isMutating = runMutation.isPending || pauseMutation.isPending || resumeMutation.isPending;
-          const actionButton = job.can_pause ? (
-            <Button
-              size="sm"
-              variant="outline"
-              className="gap-2"
-              disabled={isMutating}
-              onClick={() => pauseMutation.mutate(job.name)}
-            >
-              <Pause className="h-4 w-4" />
-              {t("pauseJob")}
-            </Button>
-          ) : job.can_resume ? (
-            <Button
-              size="sm"
-              className="gap-2"
-              disabled={isMutating}
-              onClick={() => resumeMutation.mutate(job.name)}
-            >
-              <Play className="h-4 w-4" />
-              {t("resumeJob")}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              className="gap-2"
-              disabled={!job.can_run || isMutating}
-              onClick={() => runMutation.mutate(job.name)}
-            >
-              <Play className="h-4 w-4" />
-              {t("runJob")}
-            </Button>
-          );
+      {query.data.items.length === 0 ? (
+        <EmptyState title={t("noJobs")} icon={<Workflow className="h-5 w-5" />} />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          {query.data.items.map((job) => {
+            const isActiveRun = job.status === "running" || job.status === "paused";
+            const stats =
+              isActiveRun && Object.keys(job.current_stats).length > 0
+                ? job.current_stats
+                : job.last_run_stats;
+            const progress = resolveProgress(job, stats);
+            const diagnosticRows = buildRuntimeDiagnosticRows(job, t);
+            const statEntries = Object.entries(stats);
 
-          return (
-            <section key={job.name} className="glass-card space-y-5 p-5">
-              <SectionHeader
-                as="div"
-                badge={t(statusLabel(job.status))}
-                title={job.title}
-                description={job.description}
-                icon={ScanSearch}
-                tone={statusTone(job.status)}
-                compact
-                actions={actionButton}
-              />
+            const isThisJobRunningAction =
+              (runMutation.isPending && runMutation.variables === job.name) ||
+              (pauseMutation.isPending && pauseMutation.variables === job.name) ||
+              (resumeMutation.isPending && resumeMutation.variables === job.name);
 
-              <BadgeStatus variant={statusVariant(job.status)}>
-                {t(statusLabel(job.status))}
-              </BadgeStatus>
+            const disabledReason =
+              !job.can_run && job.runtime.reason ? job.runtime.reason : undefined;
 
-              {job.runtime.reason ? (
-                <div className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
-                  {job.runtime.reason}
-                </div>
-              ) : null}
-
-              {(job.status === "running" || job.status === "paused") && progress ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground">
-                      {runtimeLabel(progress.labelKey, progress.label, t)}
-                    </span>
-                    <span className="font-medium">
-                      {progress.current}/{progress.total}
-                    </span>
+            return (
+              <Card key={job.name} className="flex flex-col gap-4 p-4 sm:p-5">
+                {/* Job title, status, and primary action */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-semibold tracking-[-0.01em] text-text">
+                        {job.title}
+                      </h2>
+                      <Badge variant={statusVariant(job.status)}>
+                        {job.status === "running" ? (
+                          <span
+                            aria-hidden="true"
+                            className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse"
+                          />
+                        ) : null}
+                        <span>{t(statusLabelKey(job.status))}</span>
+                      </Badge>
+                    </div>
+                    {job.description ? (
+                      <p className="text-xs leading-5 text-text-secondary">
+                        {job.description}
+                      </p>
+                    ) : null}
                   </div>
-                  <Progress value={progress.value} />
-                </div>
-              ) : null}
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <InfoRow
-                  label={t("runningNow")}
-                  value={formatDuration(job.current_run_duration_seconds)}
-                />
-                <InfoRow
-                  label={t("lastDuration")}
-                  value={formatDuration(job.last_run_duration_seconds)}
-                />
-                <InfoRow
-                  label={t("currentRun")}
-                  value={job.current_run_started_at ? formatDisplayDate(job.current_run_started_at) : "—"}
-                />
-                <InfoRow
-                  label={t("lastRun")}
-                  value={job.last_run_finished_at ? formatDisplayDate(job.last_run_finished_at) : t("neverRun")}
-                />
-                {runtimeDetails.map((detail, index) => (
-                  <InfoRow
-                    key={`${detail.label}-${index}`}
-                    label={runtimeLabel(detail.label_key, detail.label, t)}
+                  <div className="shrink-0">
+                    {job.can_pause ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={isMutating}
+                        onClick={() => pauseMutation.mutate(job.name)}
+                      >
+                        <Pause className="h-4 w-4" />
+                        <span>
+                          {isThisJobRunningAction ? t("loading") : t("pauseJob")}
+                        </span>
+                      </Button>
+                    ) : job.can_resume ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={isMutating}
+                        onClick={() => resumeMutation.mutate(job.name)}
+                      >
+                        <Play className="h-4 w-4" />
+                        <span>
+                          {isThisJobRunningAction ? t("loading") : t("resumeJob")}
+                        </span>
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        title={disabledReason}
+                        disabled={!job.can_run || isMutating}
+                        onClick={() => runMutation.mutate(job.name)}
+                      >
+                        <Play className="h-4 w-4" />
+                        <span>
+                          {isThisJobRunningAction ? t("loading") : t("runJob")}
+                        </span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Runtime reason notice */}
+                {job.runtime.reason ? (
+                  <div className="flex items-start gap-2 rounded-[10px] bg-warning-soft px-3 py-2 text-xs leading-5 text-warning-ink">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{job.runtime.reason}</span>
+                  </div>
+                ) : null}
+
+                {/* Live progress bar */}
+                {isActiveRun && progress ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-text-secondary">
+                        {runtimeLabel(progress.labelKey, progress.label, t)}
+                      </span>
+                      <span className="font-medium text-text tabular-nums">
+                        {new Intl.NumberFormat().format(progress.current)} /{" "}
+                        {new Intl.NumberFormat().format(progress.total)} (
+                        {progress.percent}%)
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label={runtimeLabel(progress.labelKey, progress.label, t)}
+                      aria-valuenow={progress.percent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      className="h-2 w-full overflow-hidden rounded-full bg-surface-2"
+                    >
+                      <div
+                        className={cn(
+                          "h-full w-full origin-left rounded-full transition-transform duration-300 ease-out motion-reduce:transition-none",
+                          job.status === "paused" ? "bg-warning" : "bg-accent",
+                        )}
+                        style={{ transform: `scaleX(${progress.ratio})` }}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Status detail */}
+                {job.status_detail ? (
+                  <div className="rounded-[10px] bg-surface-2 px-3 py-2 text-xs leading-5 text-text-secondary">
+                    {job.status_detail}
+                  </div>
+                ) : null}
+
+                {/* Run timing & runtime diagnostics */}
+                <div className="rounded-[10px] bg-surface-2 px-3.5 py-1 divide-y divide-border">
+                  <MetadataRow
+                    label={t("currentRun")}
                     value={
-                      detail.value_key
-                        ? t(detail.value_key)
-                        : formatDetailValue(detail.value)
+                      job.current_run_started_at
+                        ? formatDisplayDate(job.current_run_started_at)
+                        : "—"
                     }
                   />
-                ))}
-              </div>
-
-              {job.status_detail ? (
-                <div className="rounded-lg bg-secondary/40 px-3 py-2 text-sm text-muted-foreground">
-                  {job.status_detail}
+                  <MetadataRow
+                    label={t("runningNow")}
+                    value={formatDuration(job.current_run_duration_seconds)}
+                  />
+                  <MetadataRow
+                    label={t("lastRun")}
+                    value={
+                      job.last_run_finished_at
+                        ? formatDisplayDate(job.last_run_finished_at)
+                        : t("neverRun")
+                    }
+                  />
+                  <MetadataRow
+                    label={t("lastDuration")}
+                    value={formatDuration(job.last_run_duration_seconds)}
+                  />
+                  {diagnosticRows.map((row) => (
+                    <MetadataRow
+                      key={row.id}
+                      label={row.label}
+                      value={row.value}
+                    />
+                  ))}
                 </div>
-              ) : null}
 
-              {statEntries.length > 0 ? (
-                <div className="space-y-3">
-                  <div className="text-sm font-semibold">{t("jobStats")}</div>
-                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-                    {statEntries.map(([key, value]) => (
-                      <div key={key} className="rounded-xl border border-border/60 bg-secondary/25 px-3 py-3">
-                        <div className="text-xs uppercase tracking-wide text-muted-foreground">
-                          {metricLabel(key, t)}
+                {/* Stats grid */}
+                {statEntries.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-text-secondary">
+                      {t("jobStats")}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {statEntries.map(([key, value]) => (
+                        <div
+                          key={key}
+                          className="rounded-[10px] bg-surface-2 px-3 py-2.5"
+                        >
+                          <div className="truncate text-xs text-text-secondary">
+                            {metricLabel(key, t)}
+                          </div>
+                          <div className="mt-1 text-base font-semibold text-text tabular-nums">
+                            {formatMetric(value)}
+                          </div>
                         </div>
-                        <div className="mt-1 text-lg font-semibold">
-                          {formatMetric(value)}
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ) : null}
+                ) : null}
 
-              {job.last_error ? (
-                <div className="rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-3 text-sm text-destructive">
-                  <div className="font-medium">{t("lastError")}</div>
-                  <div className="mt-1 break-words">{job.last_error}</div>
-                </div>
-              ) : null}
-            </section>
-          );
-        })}
-      </div>
+                {/* Last error callout */}
+                {job.last_error ? (
+                  <div
+                    role="alert"
+                    className="rounded-[10px] bg-danger-soft px-3.5 py-3 text-xs text-danger-ink"
+                  >
+                    <div className="font-medium">{t("lastError")}</div>
+                    <p className="mt-1 font-mono leading-5 break-words">
+                      {job.last_error}
+                    </p>
+                  </div>
+                ) : null}
+              </Card>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
-};
+}
 
 export default JobsPage;

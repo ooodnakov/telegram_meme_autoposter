@@ -1,0 +1,503 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EventFeed } from "@/components/events/EventFeed";
+import type { EventEntry, JobRecord } from "@/lib/api";
+import { formatDisplayDate } from "@/lib/datetime";
+import { createAppQueryClient } from "@/lib/query-client";
+import JobsPage from "@/pages/JobsPage";
+import { SessionProvider } from "@/providers/SessionProvider";
+import { ThemeProvider } from "@/providers/ThemeProvider";
+import { createAppRouter } from "@/router";
+
+const apiMock = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  setLanguage: vi.fn(),
+  getDashboard: vi.fn(),
+  getJobs: vi.fn(),
+  runJob: vi.fn(),
+  pauseJob: vi.fn(),
+  resumeJob: vi.fn(),
+  getEvents: vi.fn(),
+  resetEvents: vi.fn(),
+  getChannelSettings: vi.fn(),
+  updateChannelSettings: vi.fn(),
+}));
+
+const toastMock = vi.hoisted(() => ({
+  error: vi.fn(),
+  success: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({
+  toast: toastMock,
+  Toaster: () => null,
+}));
+
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      getSession: apiMock.getSession,
+      setLanguage: apiMock.setLanguage,
+      getDashboard: apiMock.getDashboard,
+      getJobs: apiMock.getJobs,
+      runJob: apiMock.runJob,
+      pauseJob: apiMock.pauseJob,
+      resumeJob: apiMock.resumeJob,
+      getEvents: apiMock.getEvents,
+      resetEvents: apiMock.resetEvents,
+      getChannelSettings: apiMock.getChannelSettings,
+      updateChannelSettings: apiMock.updateChannelSettings,
+    },
+  };
+});
+
+function renderAtRoute(initialPath: string) {
+  const queryClient = createAppQueryClient();
+  const router = createAppRouter(
+    createMemoryHistory({ initialEntries: [initialPath] }),
+  );
+
+  const view = render(
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider>
+          <RouterProvider router={router} />
+        </SessionProvider>
+      </QueryClientProvider>
+    </ThemeProvider>,
+  );
+
+  return { ...view, queryClient, router };
+}
+
+function makeJob(overrides: Partial<JobRecord>): JobRecord {
+  return {
+    name: "ocr_backfill",
+    title: "OCR backfill",
+    description: "Extract caption text from stored images.",
+    status: "idle",
+    status_detail: null,
+    current_run_started_at: null,
+    current_run_duration_seconds: null,
+    current_stats: {},
+    last_run_started_at: null,
+    last_run_finished_at: "2026-08-12T08:00:00Z",
+    last_run_duration_seconds: 12.4,
+    last_run_status: "succeeded",
+    last_run_stats: { images_total: 40, images_ocred: 38 },
+    last_error: null,
+    can_run: true,
+    can_pause: false,
+    can_resume: false,
+    runtime: {
+      can_run: true,
+      details: [
+        {
+          label: "Tesseract",
+          label_key: "jobDetailTesseract",
+          value: "5.3.4",
+        },
+        {
+          label: "Source",
+          label_key: "jobDetailSource",
+          value: "MinIO metadata",
+          value_key: "jobValueMinioMetadataOcrCache",
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+
+    apiMock.getSession.mockResolvedValue({
+      user_id: 1,
+      username: "admin_ops",
+      language: "en",
+      languages: { en: "English", ru: "Русский" },
+      default_language: "en",
+      bot_username: "meme_bot",
+    });
+
+    apiMock.getDashboard.mockResolvedValue({
+      suggestions_count: 0,
+      batch_count: 0,
+      posts_count: 0,
+      trash_count: 0,
+      scheduled_count: 0,
+      daily: {},
+      recent_events: [],
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("renders JobsPage diagnostics, progress, Run/Pause/Resume controls, and disabled reason", async () => {
+    const runningJob = makeJob({
+      name: "ocr_backfill",
+      title: "OCR backfill",
+      status: "running",
+      status_detail: "Scanning photos/2026/08",
+      current_run_started_at: "2026-08-12T09:00:00Z",
+      current_run_duration_seconds: 45.2,
+      current_stats: { images_checked: 25, images_total: 100 },
+      can_run: false,
+      can_pause: true,
+      can_resume: false,
+      runtime: {
+        can_run: true,
+        progress: {
+          current_key: "images_checked",
+          total_key: "images_total",
+          label_key: "ocrProgressLabel",
+        },
+        details: [
+          {
+            label: "Tesseract",
+            label_key: "jobDetailTesseract",
+            value: "5.4.1",
+          },
+          {
+            label: "Source",
+            label_key: "jobDetailSource",
+            value: "ignored",
+            value_key: "jobValueMinioMetadataOcrCache",
+          },
+        ],
+      },
+    });
+
+    const pausedJob = makeJob({
+      name: "dedup_index",
+      title: "Dedup index",
+      status: "paused",
+      can_run: false,
+      can_pause: false,
+      can_resume: true,
+      current_stats: {},
+      last_run_stats: {},
+      runtime: { can_run: true },
+    });
+
+    const idleJob = makeJob({
+      name: "trash_cleanup",
+      title: "Trash cleanup",
+      status: "failed",
+      last_error: "MinIO timeout on bucket",
+      can_run: true,
+      can_pause: false,
+      can_resume: false,
+      runtime: { can_run: true },
+    });
+
+    const blockedJob = makeJob({
+      name: "ocr_disabled",
+      title: "Blocked OCR",
+      status: "idle",
+      can_run: false,
+      can_pause: false,
+      can_resume: false,
+      runtime: {
+        can_run: false,
+        reason: "Tesseract binary is not installed",
+        tesseract_available: false,
+      },
+    });
+
+    apiMock.getJobs.mockResolvedValue({
+      items: [runningJob, pausedJob, idleJob, blockedJob],
+    });
+    apiMock.pauseJob.mockResolvedValue({ ...runningJob, status: "paused" });
+    apiMock.resumeJob.mockResolvedValue({ ...pausedJob, status: "running" });
+    apiMock.runJob.mockResolvedValue({ ...idleJob, status: "running" });
+
+    renderAtRoute("/jobs");
+
+    expect(await screen.findByText("OCR backfill")).toBeInTheDocument();
+    expect(screen.getByText("Scanning photos/2026/08")).toBeInTheDocument();
+    expect(screen.getByText("MinIO metadata + OCR cache")).toBeInTheDocument();
+    expect(screen.getByText("5.4.1")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.getByText("MinIO timeout on bucket")).toBeInTheDocument();
+    expect(
+      screen.getByText("Tesseract binary is not installed"),
+    ).toBeInTheDocument();
+
+    // Pause, Resume, and Run calls
+    fireEvent.click(screen.getByRole("button", { name: "Pause job" }));
+    await waitFor(() => {
+      expect(apiMock.pauseJob).toHaveBeenCalledWith("ocr_backfill");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume job" }));
+    await waitFor(() => {
+      expect(apiMock.resumeJob).toHaveBeenCalledWith("dedup_index");
+    });
+
+    const runButtons = screen.getAllByRole("button", { name: "Run job" });
+    expect(runButtons).toHaveLength(2);
+    expect(runButtons[0]).toBeEnabled();
+    expect(runButtons[1]).toBeDisabled();
+
+    fireEvent.click(runButtons[0]);
+    await waitFor(() => {
+      expect(apiMock.runJob).toHaveBeenCalledWith("trash_cleanup");
+    });
+  });
+
+  it("polls JobsPage at 3s when running and stops polling on error (FE-7)", async () => {
+    vi.useFakeTimers();
+
+    apiMock.getJobs
+      .mockResolvedValueOnce({
+        items: [
+          makeJob({
+            status: "running",
+            can_run: false,
+            can_pause: true,
+          }),
+        ],
+      })
+      .mockRejectedValueOnce(new Error("Valkey unreachable"));
+
+    const queryClient = createAppQueryClient();
+    render(
+      <ThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <SessionProvider>
+            <JobsPage />
+          </SessionProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    // Flush initial session + jobs queries
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(apiMock.getJobs).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("OCR backfill")).toBeInTheDocument();
+
+    // Active running job triggers 3_000ms poll -> second call fails
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_100);
+    });
+    expect(apiMock.getJobs).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Error: Valkey unreachable")).toBeInTheDocument();
+
+    // Advance well past 15s idle interval — polling must stay stopped on error
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(45_000);
+    });
+    expect(apiMock.getJobs).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders EventFeed extra metadata safely without misparsing numbers as dates (FE-12)", () => {
+    const isoTimestamp = "2026-08-15T14:30:00Z";
+    const events: EventEntry[] = [
+      {
+        timestamp: "2026-08-15T10:00:00Z",
+        action: "manual_schedule",
+        origin: "batch",
+        actor: "moderator_1",
+        items: [
+          {
+            path: "photos/funny.jpg",
+            name: "funny.jpg",
+            media_type: "image",
+            submitter: {
+              is_admin: false,
+              is_suggestion: false,
+              source: "@funny_memes",
+            },
+          },
+        ],
+        extra: {
+          scheduled_at: isoTimestamp,
+          processed_groups: "42",
+          batch_label: "batch 2",
+          item_count: 7,
+        },
+      },
+    ];
+
+    const queryClient = createAppQueryClient();
+    render(
+      <ThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <SessionProvider>
+            <EventFeed events={events} emptyMessage="No events yet." />
+          </SessionProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText("Manual Schedule")).toBeInTheDocument();
+    expect(screen.getByText("batch")).toBeInTheDocument();
+    expect(screen.getByText("moderator_1")).toBeInTheDocument();
+    expect(screen.getByText("funny.jpg")).toBeInTheDocument();
+
+    // Strict regex guard: "42" and "batch 2" remain literal, ISO datetime is formatted
+    expect(screen.getByText("42")).toBeInTheDocument();
+    expect(screen.getByText("batch 2")).toBeInTheDocument();
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText(formatDisplayDate(isoTimestamp))).toBeInTheDocument();
+  });
+
+  it("passes server-side q and origin filters on EventsPage and guards Clear history with AlertDialog", async () => {
+    apiMock.getEvents.mockImplementation(
+      async (page: number, filters?: { q?: string; origin?: string }) => ({
+        items: [
+          {
+            timestamp: "2026-08-15T11:00:00Z",
+            action: "push",
+            origin: filters?.origin && filters.origin !== "all" ? filters.origin : "queue",
+            actor: "admin_ops",
+            items: [
+              {
+                path: "photos/e1.jpg",
+                name: "e1.jpg",
+                media_type: "image",
+              },
+            ],
+            extra: { count: "42" },
+          },
+        ],
+        page,
+        per_page: 50,
+        total_pages: 1,
+        total_items: 1,
+        origins: ["batch", "queue", "trash"],
+      }),
+    );
+    apiMock.resetEvents.mockResolvedValue({ status: "ok" });
+
+    const { router } = renderAtRoute("/events");
+
+    expect(await screen.findByText("e1.jpg")).toBeInTheDocument();
+    expect(apiMock.getEvents).toHaveBeenCalledWith(1, { q: "", origin: "all" });
+
+    // Server-side search filter updates URL & triggers api.getEvents with q
+    const searchInput = screen.getByRole("searchbox", { name: "Search" });
+    fireEvent.change(searchInput, { target: { value: "schedule" } });
+
+    await waitFor(() => {
+      expect(apiMock.getEvents).toHaveBeenCalledWith(1, {
+        q: "schedule",
+        origin: "all",
+      });
+    });
+    expect(router.state.location.search).toMatchObject({
+      page: 1,
+      q: "schedule",
+      origin: "all",
+    });
+
+    // Origin dropdown built from server origins
+    const originTrigger = screen.getByRole("combobox", { name: "Origin" });
+    fireEvent.click(originTrigger);
+    const queueOption = await screen.findByRole("option", { name: "queue" });
+    fireEvent.pointerDown(queueOption);
+    fireEvent.click(queueOption);
+
+    await waitFor(() => {
+      expect(apiMock.getEvents).toHaveBeenCalledWith(1, {
+        q: "schedule",
+        origin: "queue",
+      });
+    });
+
+    // Reopen origin dropdown to confirm selecting an origin keeps all server origins available
+    fireEvent.click(originTrigger);
+    expect(await screen.findByRole("option", { name: "batch" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "trash" })).toBeInTheDocument();
+    fireEvent.keyDown(originTrigger, { key: "Escape" });
+
+    // Clear history opens AlertDialog confirmation
+    fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Clear event history?")).toBeInTheDocument();
+    expect(apiMock.resetEvents).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Clear history" }),
+    );
+    await waitFor(() => {
+      expect(apiMock.resetEvents).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("updates theme, language, and monitored channels cleanly on SettingsPage", async () => {
+    apiMock.getChannelSettings.mockResolvedValue({
+      selected_chats: ["@memes_alpha", "-1001234567890"],
+      default_selected_chats: ["@default_memes"],
+      valkey_key: "tap:selected_chats",
+    });
+    apiMock.updateChannelSettings.mockImplementation(async (chats: string[]) => ({
+      selected_chats: chats,
+      default_selected_chats: ["@default_memes"],
+      valkey_key: "tap:selected_chats",
+    }));
+    apiMock.setLanguage.mockResolvedValue({ status: "ok", language: "ru" });
+
+    renderAtRoute("/settings");
+
+    expect(await screen.findByText("@memes_alpha")).toBeInTheDocument();
+    expect(screen.getByText("tap:selected_chats")).toBeInTheDocument();
+
+    // Switch theme live to Night
+    fireEvent.click(screen.getByRole("radio", { name: "Night" }));
+    await waitFor(() => {
+      expect(document.documentElement.dataset.theme).toBe("dark");
+    });
+
+    // Add a new channel via input + Enter
+    const input = screen.getByRole("textbox", { name: "Live channel list" });
+    fireEvent.change(input, { target: { value: "@fresh_channel" } });
+    fireEvent.submit(input.closest("form")!);
+
+    expect(screen.getByText("@fresh_channel")).toBeInTheDocument();
+
+    // Remove an existing channel
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove -1001234567890" }),
+    );
+    expect(screen.queryByText("-1001234567890")).not.toBeInTheDocument();
+
+    // Save updated list
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(apiMock.updateChannelSettings).toHaveBeenCalledWith([
+        "@memes_alpha",
+        "@fresh_channel",
+      ]);
+    });
+
+    // Reset to defaults populates draft and enables Save
+    fireEvent.click(screen.getByRole("button", { name: "Use config defaults" }));
+    expect(screen.getAllByText("@default_memes").length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(apiMock.updateChannelSettings).toHaveBeenLastCalledWith([
+        "@default_memes",
+      ]);
+    });
+
+    // Switch language to RU
+    fireEvent.click(screen.getByRole("radio", { name: "Русский" }));
+    await waitFor(() => {
+      expect(apiMock.setLanguage).toHaveBeenCalledWith("ru");
+    });
+  });
+});
