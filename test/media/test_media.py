@@ -1,29 +1,55 @@
+import asyncio
+import json
 import os
+import shutil
+import subprocess
 
+import piexif
 import pytest
 from PIL import Image
 from pytest_mock import MockerFixture
-from telegram_auto_poster.media.photo import add_watermark_to_image
-from telegram_auto_poster.media.video import add_watermark_to_video
+from telegram_auto_poster.media.photo import (
+    _apply_watermark_sync,
+    add_watermark_to_image,
+)
+from telegram_auto_poster.media.video import _probe_video_size, add_watermark_to_video
 from telegram_auto_poster.utils.general import MinioError
 
 
 @pytest.fixture
-def sample_image(tmpdir):
-    """Fixture to create a sample image file"""
-    img = Image.new("RGB", (200, 200), color="blue")
-    path = os.path.join(tmpdir, "sample.jpg")
-    img.save(path)
-    return path
+def sample_image(tmp_path):
+    """Fixture to create a sample RGB image file."""
+    path = tmp_path / "sample.jpg"
+    with Image.new("RGB", (200, 200), color="blue") as img:
+        img.save(path)
+    return str(path)
 
 
 @pytest.fixture
-def sample_video(tmpdir):
-    """Fixture to create a sample video file"""
-    path = os.path.join(tmpdir, "sample.mp4")
-    with open(path, "wb") as f:
-        f.write(os.urandom(1024))
-    return path
+def sample_video(tmp_path):
+    """Fixture to create a tiny real MP4 video when ffmpeg is installed, or a dummy file."""
+    path = tmp_path / "sample.mp4"
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        result = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=64x48:d=0.1",
+                "-pix_fmt",
+                "yuv420p",
+                str(path),
+            ],
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0 and path.exists():
+            return str(path)
+    path.write_bytes(os.urandom(1024))
+    return str(path)
 
 
 @pytest.mark.asyncio
@@ -47,8 +73,7 @@ async def test_add_watermark_to_image(mocker, sample_image):
 
     await add_watermark_to_image(sample_image, "output.jpg", media_hash="some_hash")
 
-    # Check that upload_file was called with the correct arguments
-    from telegram_auto_poster.config import BUCKET_MAIN, PHOTOS_PATH
+    from telegram_auto_poster.config import BUCKET_MAIN, CONFIG, PHOTOS_PATH
 
     mock_upload.assert_awaited_once()
     call_args = mock_upload.await_args.args
@@ -60,16 +85,76 @@ async def test_add_watermark_to_image(mocker, sample_image):
     assert call_kwargs["message_id"] == 789
     assert call_kwargs["media_hash"] == "some_hash"
 
-    # Check that the EXIF data was correct
     mock_piexif_dump.assert_called_once()
     exif_data = mock_piexif_dump.call_args[0][0]
-    from telegram_auto_poster.config import CONFIG
-
     attribution = CONFIG.branding.attribution
     if attribution:
-        assert exif_data["0th"][270] == attribution  # ImageDescription
-        assert exif_data["0th"][315] == attribution  # Artist
-        assert exif_data["0th"][33432] == attribution  # Copyright
+        expected_bytes = attribution.encode("utf-8")
+        assert exif_data["0th"][270] == expected_bytes  # ImageDescription
+        assert exif_data["0th"][315] == expected_bytes  # Artist
+        assert exif_data["0th"][33432] == expected_bytes  # Copyright
+
+
+def test_apply_watermark_rgba_wide_banner_unicode_exif_and_transparency(tmp_path):
+    """Verify RGBA input, wide banner bounds, Cyrillic EXIF, and transparent PNG alpha."""
+    input_path = tmp_path / "wide_rgba.png"
+    output_path = tmp_path / "out.jpg"
+    watermark_path = tmp_path / "wm_transparent.png"
+
+    # Wide banner RGBA image (height << width * size_ratio)
+    with Image.new("RGBA", (400, 20), color=(20, 40, 60, 128)) as img:
+        img.save(input_path)
+
+    # Transparent PNG watermark: left half fully transparent, right half opaque red
+    with Image.new("RGBA", (40, 20), color=(0, 0, 0, 0)) as wm:
+        for x in range(20, 40):
+            for y in range(20):
+                wm.putpixel((x, y), (255, 0, 0, 255))
+        wm.save(watermark_path)
+
+    _apply_watermark_sync(
+        str(input_path),
+        str(output_path),
+        watermark_path,
+        size_ratio=0.5,
+        opacity=128,
+        attribution="Привет 🎉 @memes",
+    )
+
+    assert output_path.exists()
+    with Image.open(output_path) as result:
+        assert result.format == "JPEG"
+        assert result.mode == "RGB"
+        assert result.size == (400, 20)
+        exif_loaded = piexif.load(result.info["exif"])
+        assert exif_loaded["0th"][piexif.ImageIFD.Artist] == "Привет 🎉 @memes".encode(
+            "utf-8"
+        )
+
+
+def test_apply_watermark_respects_exif_orientation(tmp_path):
+    """Verify portrait photo with EXIF Orientation=6 is transposed before saving."""
+    input_path = tmp_path / "rotated.jpg"
+    output_path = tmp_path / "out.jpg"
+    watermark_path = tmp_path / "wm.png"
+
+    exif_bytes = piexif.dump({"0th": {piexif.ImageIFD.Orientation: 6}})
+    with Image.new("RGB", (200, 100), color="green") as img:
+        img.save(input_path, format="JPEG", exif=exif_bytes)
+    with Image.new("RGBA", (20, 20), color=(255, 255, 255, 255)) as wm:
+        wm.save(watermark_path)
+
+    _apply_watermark_sync(
+        str(input_path),
+        str(output_path),
+        watermark_path,
+        size_ratio=0.1,
+        opacity=40,
+        attribution="test",
+    )
+
+    with Image.open(output_path) as result:
+        assert result.size == (100, 200)
 
 
 @pytest.mark.asyncio
@@ -92,22 +177,81 @@ async def test_add_watermark_to_image_upload_failure(mocker, sample_image):
 
 
 @pytest.mark.asyncio
-async def test_probe_video_size(sample_video):
-    """Test that video dimensions are probed correctly."""
-    # This test requires ffprobe to be installed
-    from telegram_auto_poster.media.video import _probe_video_size
-
-    try:
+async def test_probe_video_size(mocker: MockerFixture, sample_video):
+    """Test video dimension probing both with real ffprobe (if available) and mocked output."""
+    if shutil.which("ffprobe") and shutil.which("ffmpeg"):
         width, height = await _probe_video_size(sample_video)
-        assert isinstance(width, int)
-        assert isinstance(height, int)
-    except FileNotFoundError:
-        pytest.skip("ffprobe not found, skipping test")
+        assert (width, height) == (64, 48)
+        return
+
+    payload = json.dumps({"streams": [{"width": 640, "height": 360}]}).encode("utf-8")
+    mock_proc = mocker.AsyncMock()
+    mock_proc.communicate = mocker.AsyncMock(return_value=(payload, b""))
+    mock_proc.returncode = 0
+    mocker.patch("asyncio.create_subprocess_exec", return_value=mock_proc)
+
+    width, height = await _probe_video_size(sample_video)
+    assert (width, height) == (640, 360)
+
+
+@pytest.mark.asyncio
+async def test_probe_video_size_handles_rotation_and_errors(mocker: MockerFixture):
+    """Verify rotation swapping, non-zero exit code, empty streams, and timeouts."""
+    rotated_payload = json.dumps(
+        {
+            "streams": [
+                {
+                    "width": 1920,
+                    "height": 1080,
+                    "side_data_list": [{"rotation": -90}],
+                }
+            ]
+        }
+    ).encode("utf-8")
+    mock_proc = mocker.AsyncMock()
+    mock_proc.communicate = mocker.AsyncMock(return_value=(rotated_payload, b""))
+    mock_proc.returncode = 0
+    mocker.patch("asyncio.create_subprocess_exec", return_value=mock_proc)
+
+    assert await _probe_video_size("rotated.mp4") == (1080, 1920)
+
+    # Non-zero exit status
+    err_proc = mocker.AsyncMock()
+    err_proc.communicate = mocker.AsyncMock(return_value=(b"{}", b"invalid moov"))
+    err_proc.returncode = 1
+    mocker.patch("asyncio.create_subprocess_exec", return_value=err_proc)
+    with pytest.raises(RuntimeError, match="ffprobe failed"):
+        await _probe_video_size("bad.mp4")
+
+    # Empty streams
+    empty_proc = mocker.AsyncMock()
+    empty_proc.communicate = mocker.AsyncMock(return_value=(b'{"streams": []}', b""))
+    empty_proc.returncode = 0
+    mocker.patch("asyncio.create_subprocess_exec", return_value=empty_proc)
+    with pytest.raises(RuntimeError, match="no video streams"):
+        await _probe_video_size("empty.mp4")
+
+    # Timeout kills subprocess cleanly
+    slow_proc = mocker.MagicMock()
+    slow_proc.returncode = None
+    slow_proc.kill = mocker.MagicMock()
+    slow_proc.wait = mocker.AsyncMock(return_value=-9)
+
+    async def _hang():
+        await asyncio.sleep(5)
+        return b"", b""
+
+    slow_proc.communicate = _hang
+    mocker.patch("asyncio.create_subprocess_exec", return_value=slow_proc)
+    with pytest.raises(RuntimeError, match="timed out"):
+        await _probe_video_size("hang.mp4", timeout=0.01)
+    slow_proc.kill.assert_called_once()
+    slow_proc.wait.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_add_watermark_to_video_ffmpeg_error(mocker: MockerFixture, sample_video):
-    """Test that an error is raised if ffmpeg fails."""
+    """Test that an error is raised if ffmpeg fails (including non-UTF-8 stderr)."""
     mocker.patch(
         "telegram_auto_poster.media.storage.upload_file",
         new_callable=mocker.AsyncMock,
@@ -122,7 +266,9 @@ async def test_add_watermark_to_video_ffmpeg_error(mocker: MockerFixture, sample
     )
 
     mock_ffmpeg = mocker.AsyncMock()
-    mock_ffmpeg.communicate = mocker.AsyncMock(return_value=(b"", b"ffmpeg error"))
+    mock_ffmpeg.communicate = mocker.AsyncMock(
+        return_value=(b"", b"ffmpeg error \xff\xfe")
+    )
     mock_ffmpeg.returncode = 1
     mocker.patch(
         "asyncio.create_subprocess_exec",
@@ -135,7 +281,7 @@ async def test_add_watermark_to_video_ffmpeg_error(mocker: MockerFixture, sample
 
 @pytest.mark.asyncio
 async def test_add_watermark_to_video(mocker: MockerFixture, sample_video):
-    """Test that a watermark is added to a video and uploaded."""
+    """Test that a watermark is added with AAC audio + yuv420p and uploaded."""
     _ = mocker.patch(
         "telegram_auto_poster.media.storage.get_submission_metadata",
         new_callable=mocker.AsyncMock,
@@ -159,15 +305,18 @@ async def test_add_watermark_to_video(mocker: MockerFixture, sample_video):
     mock_ffmpeg = mocker.AsyncMock()
     mock_ffmpeg.communicate = mocker.AsyncMock(return_value=(b"", b""))
     mock_ffmpeg.returncode = 0
-    mocker.patch(
+    exec_mock = mocker.patch(
         "asyncio.create_subprocess_exec",
         return_value=mock_ffmpeg,
     )
 
     await add_watermark_to_video(sample_video, "output.mp4", media_hash="some_hash")
 
-    # Check that upload_file was called with the correct arguments
     from telegram_auto_poster.config import BUCKET_MAIN, VIDEOS_PATH
+
+    cmd = list(exec_mock.await_args.args)
+    assert "-c:a" in cmd and cmd[cmd.index("-c:a") + 1] == "aac"
+    assert "-pix_fmt" in cmd and cmd[cmd.index("-pix_fmt") + 1] == "yuv420p"
 
     mock_upload.assert_awaited_once()
     call_args = mock_upload.await_args.args
@@ -178,6 +327,41 @@ async def test_add_watermark_to_video(mocker: MockerFixture, sample_video):
     assert call_kwargs["chat_id"] == 456
     assert call_kwargs["message_id"] == 789
     assert call_kwargs["media_hash"] == "some_hash"
+
+
+@pytest.mark.asyncio
+async def test_add_watermark_to_tiny_video_avoids_mod_zero(
+    mocker: MockerFixture, sample_video
+):
+    """Ensure tiny video dimensions never emit mod(..., 2*0) in overlay filter."""
+    mocker.patch(
+        "telegram_auto_poster.media.storage.get_submission_metadata",
+        new_callable=mocker.AsyncMock,
+        return_value=None,
+    )
+    mocker.patch(
+        "telegram_auto_poster.media.storage.upload_file",
+        new_callable=mocker.AsyncMock,
+        return_value=True,
+    )
+    mocker.patch(
+        "telegram_auto_poster.media.video._probe_video_size",
+        return_value=(1, 1),
+    )
+    mock_ffmpeg = mocker.AsyncMock()
+    mock_ffmpeg.communicate = mocker.AsyncMock(return_value=(b"", b""))
+    mock_ffmpeg.returncode = 0
+    exec_mock = mocker.patch(
+        "asyncio.create_subprocess_exec",
+        return_value=mock_ffmpeg,
+    )
+
+    await add_watermark_to_video(sample_video, "tiny.mp4")
+
+    cmd = list(exec_mock.await_args.args)
+    filter_expr = cmd[cmd.index("-filter_complex") + 1]
+    assert "2*0" not in filter_expr
+    assert "overlay=x='0':y='0'" in filter_expr
 
 
 @pytest.mark.asyncio

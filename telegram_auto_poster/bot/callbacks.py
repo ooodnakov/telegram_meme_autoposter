@@ -1,11 +1,12 @@
 """Callback handlers and helpers for Telegram bot interactions."""
 
+import asyncio
 import datetime
 import os
+from collections.abc import Iterable
 from typing import Any
 
 from loguru import logger
-from miniopy_async.commonconfig import CopySource
 from telegram import (
     Bot,
     CallbackQuery,
@@ -14,6 +15,7 @@ from telegram import (
     Message,
     Update,
 )
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
 
 import telegram_auto_poster.utils.db as db
@@ -24,6 +26,7 @@ from telegram_auto_poster.bot.handlers import (
 from telegram_auto_poster.bot.permissions import check_callback_admin_rights
 from telegram_auto_poster.config import (
     BUCKET_MAIN,
+    CONFIG,
     PHOTOS_PATH,
     SCHEDULED_PATH,
     VIDEOS_PATH,
@@ -43,14 +46,20 @@ from telegram_auto_poster.utils.general import (
     send_group_media,
     send_media_to_telegram,
 )
-from telegram_auto_poster.utils.i18n import _ as i18n_
+from telegram_auto_poster.utils.i18n import (
+    _ as i18n_,
+)
+from telegram_auto_poster.utils.i18n import (
+    resolve_locale,
+    set_locale,
+)
 from telegram_auto_poster.utils.scheduler import find_next_available_slot
 from telegram_auto_poster.utils.stats import stats
 from telegram_auto_poster.utils.storage import storage
 from telegram_auto_poster.utils.timezone import (
-    DISPLAY_TZ,
     UTC,
     format_display,
+    get_display_tz,
     now_utc,
 )
 from telegram_auto_poster.utils.trash import (
@@ -70,15 +79,92 @@ from telegram_auto_poster.utils.ui import (
     trashed_keyboard,
 )
 
+_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
+_PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+_IN_FLIGHT_KEYS: set[str] = set()
+
 
 def _is_streaming_video(file_path: str) -> bool:
     """Check if a file is a video that supports streaming."""
-    return os.path.splitext(file_path)[1].lower() in [".mp4", ".avi", ".mov"]
+    return os.path.splitext(file_path)[1].lower() in _VIDEO_EXTENSIONS
+
+
+def _media_type_from_path(file_path: str) -> str:
+    """Infer ``'photo'`` or ``'video'`` from extension first, then prefix."""
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext in _VIDEO_EXTENSIONS:
+        return "video"
+    if ext in _PHOTO_EXTENSIONS:
+        return "photo"
+    return "photo" if file_path.startswith(f"{PHOTOS_PATH}/") else "video"
 
 
 def _translated_media_type(media_type: str) -> str:
     """Return a Russian label for ``media_type``."""
     return "фото" if media_type == "photo" else "видео"
+
+
+def _claim_moderation_keys(keys: Iterable[str]) -> list[str] | None:
+    """Atomically claim in-flight keys; return ``None`` if any key is already active."""
+    key_list = list(dict.fromkeys(k for k in keys if k))
+    if not key_list:
+        return []
+    if any(k in _IN_FLIGHT_KEYS for k in key_list):
+        return None
+    _IN_FLIGHT_KEYS.update(key_list)
+    return key_list
+
+
+def _release_moderation_keys(keys: Iterable[str]) -> None:
+    """Release previously claimed in-flight moderation keys."""
+    for key in keys:
+        _IN_FLIGHT_KEYS.discard(key)
+
+
+def _moderation_keys_for_query(query: CallbackQuery, paths: Iterable[str]) -> list[str]:
+    """Build lock keys identifying the callback message and target objects."""
+    keys: list[str] = []
+    message = getattr(query, "message", None)
+    chat_id = getattr(message, "chat_id", None)
+    message_id = getattr(message, "message_id", None)
+    if chat_id is not None and message_id is not None:
+        keys.append(f"msg:{chat_id}:{message_id}")
+    for path in paths:
+        if path:
+            keys.append(f"obj:{path}")
+    return keys
+
+
+async def _clear_reply_markup(query: CallbackQuery) -> None:
+    """Remove inline buttons immediately to prevent duplicate clicks."""
+    edit_markup = getattr(query, "edit_message_reply_markup", None)
+    if edit_markup is None:
+        return
+    try:
+        await edit_markup(reply_markup=None)
+    except BadRequest:
+        pass
+    except TelegramError as exc:
+        logger.debug(f"Could not clear reply markup: {exc}")
+
+
+def _resolve_indexed_target(
+    items: list[str],
+    idx: int,
+    message: object,
+) -> tuple[str | None, int | None]:
+    """Resolve an indexed item while preventing out-of-bounds and concurrent shift bugs."""
+    caption_path = (getattr(message, "caption", None) or "").strip()
+    if caption_path:
+        if 0 <= idx < len(items) and items[idx] == caption_path:
+            return items[idx], idx
+        if caption_path in items:
+            resolved_idx = items.index(caption_path)
+            return caption_path, resolved_idx
+        return None, None
+    if 0 <= idx < len(items):
+        return items[idx], idx
+    return None, None
 
 
 async def _notify_submitter(
@@ -126,25 +212,26 @@ async def _add_media_hash(
 ) -> str | None:
     """Ensure ``file_name`` is present in the deduplication corpus."""
     media_hash = None
+    object_path = f"{file_prefix}{file_name}" if file_prefix else file_name
     try:
-        meta = metadata or await storage.get_submission_metadata(file_name)
+        meta = metadata or await storage.get_submission_metadata(object_path)
         if meta and meta.get("hash"):
-            media_hash = meta.get("hash")
+            media_hash = str(meta.get("hash"))
         else:
             if temp_path is None:
-                temp_path, _ = await download_from_minio(
-                    file_prefix + file_name, BUCKET_MAIN
-                )
+                temp_path, _ = await download_from_minio(object_path, BUCKET_MAIN)
                 temp_created = True
             else:
                 temp_created = False
             try:
-                media_hash = _compute_media_hash(temp_path, media_type)
+                media_hash = await asyncio.to_thread(
+                    _compute_media_hash, temp_path, media_type
+                )
             finally:
                 if temp_created:
                     cleanup_temp_file(temp_path)
         if media_hash:
-            add_approved_hash(media_hash)
+            await asyncio.to_thread(add_approved_hash, media_hash)
     except MinioError as _e:
         logger.warning(
             f"MinIO error while adding approved hash for {file_name} in {context_name}: {_e}"
@@ -159,20 +246,52 @@ async def _add_media_hash(
 async def _edit_message(
     query: CallbackQuery, text: str, *, reply_markup: InlineKeyboardMarkup | None = None
 ) -> None:
-    """Edit ``query``'s message content while optionally updating the markup."""
+    """Edit ``query``'s message content (media caption or text) safely."""
+    message = query.message
+    has_media = bool(
+        getattr(message, "caption", None) is not None
+        or getattr(message, "photo", None)
+        or getattr(message, "video", None)
+        or getattr(message, "document", None)
+        or getattr(message, "animation", None)
+    )
+    try:
+        if has_media:
+            if reply_markup is not None:
+                await message.edit_caption(text, reply_markup=reply_markup)
+            else:
+                await message.edit_caption(text)
+        else:
+            if reply_markup is not None:
+                await message.edit_text(text, reply_markup=reply_markup)
+            else:
+                await message.edit_text(text)
+    except BadRequest as exc:
+        if "not modified" in str(exc).lower():
+            logger.debug(f"Ignoring unmodified message edit: {exc}")
+            return
+        raise
 
-    if query.message.caption:
-        await query.message.edit_caption(text, reply_markup=reply_markup)
-    else:
-        await query.message.edit_text(text, reply_markup=reply_markup)
+
+def _get_bot_data(context: ContextTypes.DEFAULT_TYPE) -> dict[str, Any]:
+    """Safely return bot_data from context or context.application."""
+    if hasattr(context, "bot_data") and isinstance(context.bot_data, dict):
+        return context.bot_data
+    app = getattr(context, "application", None)
+    if app is not None and isinstance(getattr(app, "bot_data", None), dict):
+        return app.bot_data
+    return {}
 
 
 async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle scheduling a post."""
-    logger.info(
-        f"Received {CALLBACK_SCHEDULE} callback from user {update.callback_query.from_user.id}"
-    )
+    set_locale(resolve_locale(update))
     query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_SCHEDULE} callback from user {getattr(query.from_user, 'id', None)}"
+    )
     if not await check_callback_admin_rights(update, context):
         return
     await query.answer()
@@ -181,10 +300,14 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     if not paths:
         return
 
+    claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
+    if claimed is None:
+        return
+
     try:
-        # Prepare common config
+        await _clear_reply_markup(query)
         now = now_utc()
-        bot_data = context.application.bot_data
+        bot_data = _get_bot_data(context)
         quiet_start = bot_data.get("quiet_hours_start", 22)
         quiet_end = bot_data.get("quiet_hours_end", 10)
 
@@ -192,22 +315,22 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
         for file_path in paths:
             file_name = os.path.basename(file_path)
+            media_type = _media_type_from_path(file_path)
             file_prefix = (
                 f"{PHOTOS_PATH}/"
                 if file_path.startswith(f"{PHOTOS_PATH}/")
                 else f"{VIDEOS_PATH}/"
             )
+            src_object_name = f"{file_prefix}{file_name}"
 
             # 1. Find next available slot (refresh scheduled posts each time)
-            scheduled_posts = db.get_scheduled_posts()
+            scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
             next_slot = find_next_available_slot(
                 now, scheduled_posts, quiet_start, quiet_end
             )
-            # Shift base time slightly for next computation
             now = next_slot
 
             # 2. Add to approved dedup corpus (use stored hash or compute)
-            media_type = "photo" if file_path.startswith(f"{PHOTOS_PATH}/") else "video"
             await _add_media_hash(
                 file_name,
                 media_type,
@@ -217,18 +340,22 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 "schedule_callback",
             )
 
-            # 3. Move file in MinIO
-            new_object_name = SCHEDULED_PATH + "/" + file_name
-            source = CopySource(BUCKET_MAIN, f"{file_prefix}{file_name}")
-            await storage.client.copy_object(
-                BUCKET_MAIN,
+            # 3. Move file in MinIO using cache-aware move_file
+            new_object_name = f"{SCHEDULED_PATH}/{file_name}"
+            moved = await storage.move_file(
+                src_object_name,
                 new_object_name,
-                source,
+                bucket_name=BUCKET_MAIN,
             )
-            await storage.delete_file(file_prefix + file_name, BUCKET_MAIN)
+            if not moved:
+                raise MinioError(
+                    f"Failed to move {src_object_name} to {new_object_name}"
+                )
 
             # 4. Add to database
-            db.add_scheduled_post(int(next_slot.timestamp()), new_object_name)
+            await asyncio.to_thread(
+                db.add_scheduled_post, int(next_slot.timestamp()), new_object_name
+            )
             await stats.record_scheduled(int(next_slot.timestamp()))
             scheduled_info.append((file_name, format_display(next_slot)))
 
@@ -243,16 +370,21 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await query.message.reply_text(
             i18n_("Sorry, an unexpected error occurred. Please try again later.")
         )
+    finally:
+        _release_moderation_keys(claimed)
 
 
 async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle approval: add post to batch."""
-    logger.info(
-        f"Received {CALLBACK_OK} callback from user {update.callback_query.from_user.id}"
-    )
-    logger.debug(f"Callback data: {update.callback_query.data}")
-
+    set_locale(resolve_locale(update))
     query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_OK} callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    logger.debug(f"Callback data: {query.data}")
+
     if not await check_callback_admin_rights(update, context):
         return
     await query.answer()
@@ -261,68 +393,85 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not paths:
         return
 
+    claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
+    if claimed is None:
+        return
+
     try:
+        await _clear_reply_markup(query)
         approved_counts = {"photo": 0, "video": 0}
         total_batch_count = None
 
         for file_path in paths:
             file_name = os.path.basename(file_path)
-            media_type = "photo" if file_path.startswith(f"{PHOTOS_PATH}/") else "video"
+            media_type = _media_type_from_path(file_path)
             file_prefix = (
                 f"{PHOTOS_PATH}/"
                 if file_path.startswith(f"{PHOTOS_PATH}/")
                 else f"{VIDEOS_PATH}/"
             )
+            src_path = f"{file_prefix}{file_name}"
 
             # Verify file existence
-            if not await storage.file_exists(file_prefix + file_name, BUCKET_MAIN):
-                raise MinioError(
-                    f"File not found: {file_prefix + file_name} in {BUCKET_MAIN}"
-                )
+            if not await storage.file_exists(src_path, BUCKET_MAIN):
+                raise MinioError(f"File not found: {src_path} in {BUCKET_MAIN}")
 
-            # Add to batch in MinIO for later sending
-            new_object_name = f"batch_{file_name}"
-            temp_path, _ = await download_from_minio(
-                file_prefix + file_name, BUCKET_MAIN
+            src_meta = await storage.get_submission_metadata(src_path)
+            media_hash = await _add_media_hash(
+                file_name,
+                media_type,
+                file_prefix,
+                None,
+                src_meta,
+                "ok_callback(batch)",
             )
-            try:
-                target_prefix = PHOTOS_PATH if media_type == "photo" else VIDEOS_PATH
-                src_meta = await storage.get_submission_metadata(file_name)
-                media_hash = await _add_media_hash(
-                    file_name,
-                    media_type,
-                    file_prefix,
-                    temp_path,
-                    src_meta,
-                    "ok_callback(batch)",
-                )
-                await storage.upload_file(
-                    temp_path,
-                    BUCKET_MAIN,
-                    f"{target_prefix}/{new_object_name}",
-                    user_id=src_meta.get("user_id") if src_meta else None,
-                    chat_id=src_meta.get("chat_id") if src_meta else None,
-                    message_id=src_meta.get("message_id") if src_meta else None,
-                    media_hash=media_hash,
-                    source=src_meta.get("source") if src_meta else None,
-                )
 
-                user_metadata = await storage.get_submission_metadata(new_object_name)
-                await storage.delete_file(file_prefix + file_name, BUCKET_MAIN)
+            target_prefix = PHOTOS_PATH if media_type == "photo" else VIDEOS_PATH
+            new_object_name = f"batch_{file_name}"
+            dest_path = f"{target_prefix}/{new_object_name}"
 
-                total_batch_count = await db.increment_batch_count()
-                approved_counts[media_type] += 1
-                await stats.record_added_to_batch(media_type)
+            moved = await storage.move_file(
+                src_path, dest_path, bucket_name=BUCKET_MAIN
+            )
+            if not moved:
+                raise MinioError(f"Failed to move {src_path} to {dest_path}")
 
-                await _notify_submitter(
-                    context,
-                    user_metadata,
-                    media_type,
-                    "Отличные новости! Ваша {translated_media_type} публикация была одобрена и скоро будет размещена. Спасибо за ваш вклад!",
-                    new_object_name,
+            meta_source = src_meta or {}
+            if meta_source or media_hash:
+                await storage.store_submission_metadata(
+                    dest_path,
+                    user_id=meta_source.get("user_id"),
+                    chat_id=meta_source.get("chat_id"),
+                    media_type=str(meta_source.get("media_type") or media_type),
+                    message_id=meta_source.get("message_id"),
+                    media_hash=media_hash or meta_source.get("hash"),
+                    group_id=meta_source.get("group_id"),
+                    caption=meta_source.get("caption"),
+                    source=meta_source.get("source"),
+                    ocr_text=meta_source.get("ocr_text"),
+                    ocr_status=meta_source.get("ocr_status"),
+                    ocr_error=meta_source.get("ocr_error"),
+                    ocr_checked_at=meta_source.get("ocr_checked_at"),
+                    ocr_duration_seconds=meta_source.get("ocr_duration_seconds"),
+                    ocr_languages=meta_source.get("ocr_languages"),
                 )
-            finally:
-                cleanup_temp_file(temp_path)
+                if meta_source.get("notified"):
+                    await storage.mark_notified(dest_path)
+            await storage.delete_submission_metadata(src_path)
+
+            user_metadata = await storage.get_submission_metadata(dest_path)
+
+            total_batch_count = await db.increment_batch_count()
+            approved_counts[media_type] += 1
+            await stats.record_added_to_batch(media_type)
+
+            await _notify_submitter(
+                context,
+                user_metadata,
+                media_type,
+                "Отличные новости! Ваша {translated_media_type} публикация была одобрена и скоро будет размещена. Спасибо за ваш вклад!",
+                dest_path,
+            )
 
         # Update the summary message
         summary = f"Added to batch: {approved_counts['photo']} photos, {approved_counts['video']} videos.\n"
@@ -341,59 +490,91 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await query.message.reply_text(
             i18n_("Sorry, an unexpected error occurred. Please try again later.")
         )
+    finally:
+        _release_moderation_keys(claimed)
 
 
 async def comment_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Toggle whether a suggestion attribution is added on publish."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    if query is None:
+        return
     logger.info(
         f"Received {CALLBACK_COMMENT} callback from user "
-        f"{update.callback_query.from_user.id}"
+        f"{getattr(query.from_user, 'id', None)}"
     )
-    query = update.callback_query
     if not await check_callback_admin_rights(update, context):
         return
     await query.answer()
 
     current_enabled = (query.data or "").rsplit(":", 1)[-1] == "1"
     comment_enabled = not current_enabled
-    await query.edit_message_reply_markup(
-        reply_markup=approval_keyboard(
-            context.bot_data.get("target_channel_ids"),
-            bool(context.bot_data.get("prompt_target_channel")),
-            comment_enabled=comment_enabled,
-            include_comment=True,
+    bot_data = _get_bot_data(context)
+    try:
+        await query.edit_message_reply_markup(
+            reply_markup=approval_keyboard(
+                bot_data.get("target_channel_ids"),
+                bool(bot_data.get("prompt_target_channel")),
+                comment_enabled=comment_enabled,
+                include_comment=True,
+            )
         )
-    )
+    except BadRequest as exc:
+        if "not modified" in str(exc).lower():
+            logger.debug(f"Ignoring unmodified markup in comment_callback: {exc}")
+            return
+        raise
 
 
 async def push_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle direct publish of approved media."""
-    logger.info(
-        f"Received {CALLBACK_PUSH} callback from user {update.callback_query.from_user.id}"
-    )
-    logger.debug(f"Callback data: {update.callback_query.data}")
-
+    set_locale(resolve_locale(update))
     query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_PUSH} callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    logger.debug(f"Callback data: {query.data}")
+
+    if not await check_callback_admin_rights(update, context):
+        return
     await query.answer()
 
-    target_channels = context.bot_data.get("target_channel_ids")
-    prompt = context.bot_data.get("prompt_target_channel")
+    bot_data = _get_bot_data(context)
+    target_channels = bot_data.get("target_channel_ids")
+    prompt = bot_data.get("prompt_target_channel")
     data = query.data
     if prompt and data and ":" in data:
         _, selected = data.split(":", 1)
         if selected != "all":
             target_channels = [selected]
 
+    if not target_channels:
+        await query.message.reply_text("Target channel ID not set!")
+        return
+
     paths = extract_paths_from_message(query.message)
     if not paths:
         return
 
+    claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
+    if claimed is None:
+        return
+
+    media_items: list[dict[str, Any]] = []
     try:
+        await _clear_reply_markup(query)
         comment_enabled = comment_enabled_from_message(query.message)
         media_items, caption_to_send = await prepare_group_items(
             paths,
             include_suggestion_caption=comment_enabled,
         )
+        if not media_items:
+            await query.message.reply_text("No media files could be prepared.")
+            return
+
         sent_counts = {"photo": 0, "video": 0}
 
         await send_group_media(
@@ -401,48 +582,41 @@ async def push_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
         await stats.record_post_published(len(target_channels))
 
-        # Post-send bookkeeping: dedup, delete, stats, notify
+        # Post-send bookkeeping: dedup, notify, stats, then delete
         for item in media_items:
             file_name = item["file_name"]
             media_type = item["media_type"]
             file_prefix = item["file_prefix"]
+            object_path = item.get("path") or f"{file_prefix}{file_name}"
             temp_path = item["temp_path"]
-            fh = item["file_obj"]
             user_metadata = item["meta"]
-            try:
-                await _add_media_hash(
-                    file_name,
-                    media_type,
-                    file_prefix,
-                    temp_path,
-                    user_metadata,
-                    "push_callback",
-                )
 
-                # Delete from MinIO
-                await storage.delete_file(file_prefix + file_name, BUCKET_MAIN)
+            await _add_media_hash(
+                file_name,
+                media_type,
+                file_prefix,
+                temp_path,
+                user_metadata,
+                "push_callback",
+            )
 
-                await stats.record_approved(
-                    media_type,
-                    filename=file_name,
-                    source=user_metadata.get("source") if user_metadata else None,
-                )
-                sent_counts[media_type] += 1
+            await _notify_submitter(
+                context,
+                user_metadata,
+                media_type,
+                "Отличные новости! Ваша {translated_media_type} публикация была одобрена и размещена в канале. Спасибо за ваш вклад!",
+                object_path,
+            )
 
-                await _notify_submitter(
-                    context,
-                    user_metadata,
-                    media_type,
-                    "Отличные новости! Ваша {translated_media_type} публикация была одобрена и размещена в канале. Спасибо за ваш вклад!",
-                    file_name,
-                )
-            finally:
-                try:
-                    fh.close()
-                finally:
-                    cleanup_temp_file(temp_path)
+            await storage.delete_file(object_path, BUCKET_MAIN)
 
-        # Update the summary message
+            await stats.record_approved(
+                media_type,
+                filename=file_name,
+                source=user_metadata.get("source") if user_metadata else None,
+            )
+            sent_counts[media_type] += 1
+
         summary = (
             f"Pushed: {sent_counts['photo']} photos, {sent_counts['video']} videos."
         )
@@ -460,30 +634,50 @@ async def push_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         logger.error(f"Error in push_callback: {e}")
         await stats.record_error("processing", f"Error in push_callback: {str(e)}")
         await query.message.reply_text(f"Error sending to channel: {str(e)}")
+    finally:
+        for item in media_items:
+            fh = item.get("file_obj")
+            if fh is not None:
+                try:
+                    fh.close()
+                except Exception:
+                    pass
+            cleanup_temp_file(item.get("temp_path"))
+        _release_moderation_keys(claimed)
 
 
 async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle rejection of media submissions."""
-    logger.info(
-        f"Received {CALLBACK_NOTOK} callback from user {update.callback_query.from_user.id}"
-    )
-    logger.debug(f"Callback data: {update.callback_query.data}")
-
+    set_locale(resolve_locale(update))
     query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_NOTOK} callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    logger.debug(f"Callback data: {query.data}")
+
+    if not await check_callback_admin_rights(update, context):
+        return
     await query.answer()
 
+    paths = extract_paths_from_message(query.message)
+    if not paths:
+        return
+
+    claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
+    if claimed is None:
+        return
+
     try:
+        await _clear_reply_markup(query)
         await purge_expired_trash()
-        paths = extract_paths_from_message(query.message)
-        if not paths:
-            return
 
         trashed_entries: list[tuple[str, str, datetime.datetime]] = []
         for file_path in paths:
             file_name = os.path.basename(file_path)
-            media_type = "photo" if file_path.startswith(f"{PHOTOS_PATH}/") else "video"
-            # Get user metadata
-            user_metadata = await storage.get_submission_metadata(file_name)
+            media_type = _media_type_from_path(file_path)
+            user_metadata = await storage.get_submission_metadata(file_path)
             trash_path, _trashed_at, expires_at = await move_to_trash(file_path)
             trashed_entries.append((file_name, trash_path, expires_at))
 
@@ -498,11 +692,10 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                 user_metadata,
                 media_type,
                 "Ваша {translated_media_type} публикация была рассмотрена, но не была опубликована. Вы можете попробовать еще раз в будущем!",
-                file_name,
+                file_path,
             )
 
         if trashed_entries:
-            # Use the most recent expiration timestamp (all share the same default)
             expires_display = format_display(trashed_entries[-1][2])
             text_lines = [
                 f"Post moved to trash until {expires_display}",
@@ -516,31 +709,43 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     except Exception as e:
         logger.error(f"Error in notok_callback: {e}")
         await query.message.reply_text(get_user_friendly_error_message(e))
+    finally:
+        _release_moderation_keys(claimed)
 
 
 async def restore_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Restore media from the trash back into the review queue."""
-
-    logger.info(
-        f"Received {CALLBACK_RESTORE} callback from user {update.callback_query.from_user.id}"
-    )
+    set_locale(resolve_locale(update))
     query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received {CALLBACK_RESTORE} callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    if not await check_callback_admin_rights(update, context):
+        return
     await query.answer()
 
+    paths = extract_paths_from_message(query.message)
+    if not paths:
+        return
+
+    claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
+    if claimed is None:
+        return
+
     try:
+        await _clear_reply_markup(query)
         await purge_expired_trash()
-        paths = extract_paths_from_message(query.message)
-        if not paths:
-            return
 
         restored_paths: list[str] = []
         for path in paths:
             restored_paths.append(await restore_from_trash(path))
 
-        bot_data = context.application.bot_data
+        bot_data = _get_bot_data(context)
         has_suggestion = False
         for path in restored_paths:
-            metadata = await storage.get_submission_metadata(path)
+            metadata = await storage.get_submission_metadata(os.path.basename(path))
             if metadata and metadata.get("user_id"):
                 has_suggestion = True
                 break
@@ -554,18 +759,26 @@ async def restore_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     except Exception as e:
         logger.error(f"Error in restore_callback: {e}")
         await query.message.reply_text(get_user_friendly_error_message(e))
+    finally:
+        _release_moderation_keys(claimed)
 
 
 async def unschedule_callback(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
     """Handle removal of scheduled posts from Redis and MinIO."""
-    logger.info(
-        f"Received /unschedule callback from user {update.callback_query.from_user.id}"
-    )
+    set_locale(resolve_locale(update))
     query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received /unschedule callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    if not await check_callback_admin_rights(update, context):
+        return
     await query.answer()
 
+    claimed: list[str] | None = None
     try:
         data = query.data or ""
         if not data.startswith("/unschedule:"):
@@ -577,39 +790,49 @@ async def unschedule_callback(
         except (ValueError, IndexError):
             await query.message.reply_text("Invalid request")
             return
-        scheduled_posts = db.get_scheduled_posts()
-        if not scheduled_posts or idx >= len(scheduled_posts):
-            await query.message.edit_text("No posts scheduled.")
+        scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+        if not scheduled_posts or idx < 0 or idx >= len(scheduled_posts):
+            await _edit_message(query, "No posts scheduled.")
             return
 
         file_path = scheduled_posts[idx][0]
+        claimed = _claim_moderation_keys(_moderation_keys_for_query(query, [file_path]))
+        if claimed is None:
+            return
+
         # Remove from DB first
-        db.remove_scheduled_post(file_path)
+        await asyncio.to_thread(db.remove_scheduled_post, file_path)
         await stats.record_unscheduled()
         # Attempt to remove object; ignore if already missing
         if await storage.file_exists(file_path, BUCKET_MAIN):
             await storage.delete_file(file_path, BUCKET_MAIN)
 
         # Refresh the list inline by rebuilding the keyboard
-        scheduled_posts = db.get_scheduled_posts()
+        scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
         if not scheduled_posts:
-            await query.message.edit_text("No posts scheduled.")
+            await _edit_message(query, "No posts scheduled.")
             return
 
+        display_tz = get_display_tz()
         buttons = []
         for i, (path, ts) in enumerate(scheduled_posts):
-            dt = datetime.datetime.fromtimestamp(int(ts), tz=UTC).astimezone(DISPLAY_TZ)
+            dt = datetime.datetime.fromtimestamp(int(ts), tz=UTC).astimezone(display_tz)
             label = f"{dt.strftime('%m-%d %H:%M')} • {path.split('/')[-1]}"
             buttons.append(
                 [InlineKeyboardButton(text=label, callback_data=f"/unschedule:{i}")]
             )
         markup = InlineKeyboardMarkup(buttons)
-        await query.message.edit_text(
-            "Choose a scheduled post to remove:", reply_markup=markup
+        await _edit_message(
+            query,
+            "Choose a scheduled post to remove:",
+            reply_markup=markup,
         )
     except Exception as e:
         logger.error(f"Error in unschedule_callback: {e}")
         await query.message.reply_text(f"Failed to remove scheduled post: {str(e)}")
+    finally:
+        if claimed:
+            _release_moderation_keys(claimed)
 
 
 async def send_schedule_preview(
@@ -670,25 +893,26 @@ async def _remove_post_and_show_next(
     query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, index: int, file_path: str
 ) -> None:
     """Remove a post then display the next available one."""
-    db.remove_scheduled_post(file_path)
+    await asyncio.to_thread(db.remove_scheduled_post, file_path)
     if await storage.file_exists(file_path, BUCKET_MAIN):
         await storage.delete_file(file_path, BUCKET_MAIN)
 
-    scheduled_posts = db.get_scheduled_posts()
+    scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
     if not scheduled_posts:
-        await query.message.edit_text("No posts scheduled.")
+        await _edit_message(query, "No posts scheduled.")
         return
 
     await query.message.delete()
     idx = min(index, len(scheduled_posts) - 1)
     next_path = scheduled_posts[idx][0]
+    bot_data = _get_bot_data(context)
     await send_schedule_preview(
         context.bot,
         query.message.chat_id,
         next_path,
         idx,
-        getattr(context, "bot_data", {}).get("target_channel_ids"),
-        bool(getattr(context, "bot_data", {}).get("prompt_target_channel")),
+        bot_data.get("target_channel_ids"),
+        bool(bot_data.get("prompt_target_channel")),
     )
 
 
@@ -696,17 +920,24 @@ async def schedule_browser_callback(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
     """Handle navigation and actions for scheduled posts."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    if query is None or query.message is None:
+        return
     logger.info(
-        f"Received schedule browser callback from user {update.callback_query.from_user.id}"
+        f"Received schedule browser callback from user {getattr(query.from_user, 'id', None)}"
     )
 
-    query = update.callback_query
+    if not await check_callback_admin_rights(update, context):
+        return
     await query.answer()
 
+    claimed: list[str] | None = None
     try:
         data = query.data or ""
         action_part, *payload_parts = data.split(":")
         action = action_part.split("_", 1)[1]
+        bot_data = _get_bot_data(context)
 
         if action in {"prev", "next"}:
             try:
@@ -714,9 +945,9 @@ async def schedule_browser_callback(
             except (ValueError, IndexError):
                 await query.message.reply_text("Invalid request")
                 return
-            scheduled_posts = db.get_scheduled_posts()
+            scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
             if not scheduled_posts:
-                await query.message.edit_text("No posts scheduled.")
+                await _edit_message(query, "No posts scheduled.")
                 return
 
             if action == "prev":
@@ -731,8 +962,8 @@ async def schedule_browser_callback(
                 query.message.chat_id,
                 file_path,
                 idx,
-                getattr(context, "bot_data", {}).get("target_channel_ids"),
-                bool(getattr(context, "bot_data", {}).get("prompt_target_channel")),
+                bot_data.get("target_channel_ids"),
+                bool(bot_data.get("prompt_target_channel")),
             )
             return
 
@@ -742,13 +973,23 @@ async def schedule_browser_callback(
             except (ValueError, IndexError):
                 await query.message.reply_text("Invalid request")
                 return
-            scheduled_posts = db.get_scheduled_posts()
-            if not scheduled_posts or idx >= len(scheduled_posts):
-                await query.message.edit_text("No posts scheduled.")
+            scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+            scheduled_paths = [p[0] for p in scheduled_posts]
+            file_path, resolved_idx = _resolve_indexed_target(
+                scheduled_paths, idx, query.message
+            )
+            if file_path is None or resolved_idx is None:
+                await _edit_message(query, "No posts scheduled.")
                 return
-            file_path = scheduled_posts[idx][0]
+
+            claimed = _claim_moderation_keys(
+                _moderation_keys_for_query(query, [file_path])
+            )
+            if claimed is None:
+                return
+            await _clear_reply_markup(query)
             await stats.record_unscheduled()
-            await _remove_post_and_show_next(query, context, idx, file_path)
+            await _remove_post_and_show_next(query, context, resolved_idx, file_path)
             return
 
         if action == "push":
@@ -758,49 +999,74 @@ async def schedule_browser_callback(
                 await query.message.reply_text("Invalid request")
                 return
             selected = payload_parts[1] if len(payload_parts) > 1 else None
-            scheduled_posts = db.get_scheduled_posts()
-            if not scheduled_posts or idx >= len(scheduled_posts):
-                await query.message.edit_text("No posts scheduled.")
+            scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+            scheduled_paths = [p[0] for p in scheduled_posts]
+            file_path, resolved_idx = _resolve_indexed_target(
+                scheduled_paths, idx, query.message
+            )
+            if file_path is None or resolved_idx is None:
+                await _edit_message(query, "No posts scheduled.")
                 return
-            file_path = scheduled_posts[idx][0]
-            scheduled_ts = db.get_scheduled_time(file_path)
+
+            target_channels = bot_data.get("target_channel_ids")
+            prompt = bot_data.get("prompt_target_channel")
+            if prompt and selected and selected != "all":
+                target_channels = [selected]
+            if not target_channels:
+                await query.message.reply_text("Target channel ID not set!")
+                return
+
+            claimed = _claim_moderation_keys(
+                _moderation_keys_for_query(query, [file_path])
+            )
+            if claimed is None:
+                return
+            await _clear_reply_markup(query)
+
+            scheduled_ts = await asyncio.to_thread(db.get_scheduled_time, file_path)
+            meta = await storage.get_submission_metadata(file_path)
+            caption = (
+                CONFIG.branding.suggestion_caption
+                if (meta and meta.get("user_id"))
+                else None
+            )
             temp_path = None
             try:
                 temp_path, _ = await download_from_minio(file_path, BUCKET_MAIN)
-                target_channels = getattr(context, "bot_data", {}).get(
-                    "target_channel_ids"
+                await send_media_to_telegram(
+                    context.bot,
+                    target_channels,
+                    temp_path,
+                    caption=caption,
+                    supports_streaming=_is_streaming_video(temp_path),
                 )
-                prompt = getattr(context, "bot_data", {}).get("prompt_target_channel")
-                if target_channels:
-                    if prompt and selected and selected != "all":
-                        target_channels = [selected]
-                    await send_media_to_telegram(
-                        context.bot,
-                        target_channels,
-                        temp_path,
-                        caption=None,
-                        supports_streaming=_is_streaming_video(temp_path),
-                    )
-                    file_name = os.path.basename(file_path)
-                    media_type = (
-                        "photo" if file_path.startswith(f"{PHOTOS_PATH}/") else "video"
-                    )
-                    meta = await storage.get_submission_metadata(file_name)
-                    await stats.record_post_published(
-                        len(target_channels),
-                        scheduled_for=scheduled_ts,
-                    )
-                    await stats.record_approved(
-                        media_type,
-                        filename=file_name,
-                        source=meta.get("source") if meta else None,
-                    )
+                file_name = os.path.basename(file_path)
+                media_type = _media_type_from_path(temp_path or file_path)
+                await stats.record_post_published(
+                    len(target_channels),
+                    scheduled_for=scheduled_ts,
+                )
+                await stats.record_approved(
+                    media_type,
+                    filename=file_name,
+                    source=meta.get("source") if meta else None,
+                )
+                await _notify_submitter(
+                    context,
+                    meta,
+                    media_type,
+                    "Отличные новости! Ваша {translated_media_type} публикация была одобрена и размещена в канале. Спасибо за ваш вклад!",
+                    file_path,
+                )
             finally:
                 cleanup_temp_file(temp_path)
-            await _remove_post_and_show_next(query, context, idx, file_path)
+            await _remove_post_and_show_next(query, context, resolved_idx, file_path)
     except Exception as e:
         logger.error(f"Error in schedule_browser_callback: {e}")
         await query.message.reply_text("Failed to process request")
+    finally:
+        if claimed:
+            _release_moderation_keys(claimed)
 
 
 async def list_batch_files() -> list[str]:
@@ -864,18 +1130,26 @@ async def batch_browser_callback(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
     """Handle navigation and actions for batch posts."""
-    logger.info(
-        f"Received batch browser callback from user {update.callback_query.from_user.id}"
-    )
+    set_locale(resolve_locale(update))
     query = update.callback_query
+    if query is None or query.message is None:
+        return
+    logger.info(
+        f"Received batch browser callback from user {getattr(query.from_user, 'id', None)}"
+    )
+    if not await check_callback_admin_rights(update, context):
+        return
     await query.answer()
+
+    claimed: list[str] | None = None
     try:
         data = query.data or ""
         action_part, *payload_parts = data.split(":")
         action = action_part.split("_", 1)[1]
+        bot_data = _get_bot_data(context)
         batch_files = await list_batch_files()
         if not batch_files:
-            await query.message.edit_text("No items in batch.")
+            await _edit_message(query, "No items in batch.")
             return
         if action in {"prev", "next"}:
             try:
@@ -894,8 +1168,8 @@ async def batch_browser_callback(
                 query.message.chat_id,
                 file_path,
                 idx,
-                getattr(context, "bot_data", {}).get("target_channel_ids"),
-                bool(getattr(context, "bot_data", {}).get("prompt_target_channel")),
+                bot_data.get("target_channel_ids"),
+                bool(bot_data.get("prompt_target_channel")),
             )
             return
         if action == "remove":
@@ -904,22 +1178,35 @@ async def batch_browser_callback(
             except (ValueError, IndexError):
                 await query.message.reply_text("Invalid request")
                 return
-            file_path = batch_files[idx]
+            file_path, resolved_idx = _resolve_indexed_target(
+                batch_files, idx, query.message
+            )
+            if file_path is None or resolved_idx is None:
+                await _edit_message(query, "No items in batch.")
+                return
+
+            claimed = _claim_moderation_keys(
+                _moderation_keys_for_query(query, [file_path])
+            )
+            if claimed is None:
+                return
+            await _clear_reply_markup(query)
+
             await storage.delete_file(file_path, BUCKET_MAIN)
             await db.decrement_batch_count(1)
             batch_files = await list_batch_files()
             if not batch_files:
-                await query.message.edit_text("No items in batch.")
+                await _edit_message(query, "No items in batch.")
                 return
             await query.message.delete()
-            next_idx = min(idx, len(batch_files) - 1)
+            next_idx = min(resolved_idx, len(batch_files) - 1)
             await send_batch_preview(
                 context.bot,
                 query.message.chat_id,
                 batch_files[next_idx],
                 next_idx,
-                getattr(context, "bot_data", {}).get("target_channel_ids"),
-                bool(getattr(context, "bot_data", {}).get("prompt_target_channel")),
+                bot_data.get("target_channel_ids"),
+                bool(bot_data.get("prompt_target_channel")),
             )
             return
         if action == "push":
@@ -929,42 +1216,80 @@ async def batch_browser_callback(
                 await query.message.reply_text("Invalid request")
                 return
             selected = payload_parts[1] if len(payload_parts) > 1 else None
-            file_path = batch_files[idx]
+            file_path, resolved_idx = _resolve_indexed_target(
+                batch_files, idx, query.message
+            )
+            if file_path is None or resolved_idx is None:
+                await _edit_message(query, "No items in batch.")
+                return
+
+            target_channels = bot_data.get("target_channel_ids")
+            prompt = bot_data.get("prompt_target_channel")
+            if prompt and selected and selected != "all":
+                target_channels = [selected]
+            if not target_channels:
+                await query.message.reply_text("Target channel ID not set!")
+                return
+
+            claimed = _claim_moderation_keys(
+                _moderation_keys_for_query(query, [file_path])
+            )
+            if claimed is None:
+                return
+            await _clear_reply_markup(query)
+
+            meta = await storage.get_submission_metadata(file_path)
+            caption = (
+                CONFIG.branding.suggestion_caption
+                if (meta and meta.get("user_id"))
+                else None
+            )
             temp_path = None
             try:
                 temp_path, _ = await download_from_minio(file_path, BUCKET_MAIN)
-                target_channels = getattr(context, "bot_data", {}).get(
-                    "target_channel_ids"
+                await send_media_to_telegram(
+                    context.bot,
+                    target_channels,
+                    temp_path,
+                    caption=caption,
+                    supports_streaming=_is_streaming_video(temp_path),
                 )
-                prompt = getattr(context, "bot_data", {}).get("prompt_target_channel")
-                if target_channels:
-                    if prompt and selected and selected != "all":
-                        target_channels = [selected]
-                    await send_media_to_telegram(
-                        context.bot,
-                        target_channels,
-                        temp_path,
-                        caption=None,
-                        supports_streaming=_is_streaming_video(temp_path),
-                    )
+                file_name = os.path.basename(file_path)
+                media_type = _media_type_from_path(temp_path or file_path)
+                await stats.record_post_published(len(target_channels))
+                await stats.record_approved(
+                    media_type,
+                    filename=file_name,
+                    source=meta.get("source") if meta else None,
+                )
+                await _notify_submitter(
+                    context,
+                    meta,
+                    media_type,
+                    "Отличные новости! Ваша {translated_media_type} публикация была одобрена и размещена в канале. Спасибо за ваш вклад!",
+                    file_path,
+                )
             finally:
                 cleanup_temp_file(temp_path)
             await storage.delete_file(file_path, BUCKET_MAIN)
             await db.decrement_batch_count(1)
             batch_files = await list_batch_files()
             if not batch_files:
-                await query.message.edit_text("No items in batch.")
+                await _edit_message(query, "No items in batch.")
                 return
             await query.message.delete()
-            next_idx = min(idx, len(batch_files) - 1)
+            next_idx = min(resolved_idx, len(batch_files) - 1)
             await send_batch_preview(
                 context.bot,
                 query.message.chat_id,
                 batch_files[next_idx],
                 next_idx,
-                getattr(context, "bot_data", {}).get("target_channel_ids"),
-                bool(getattr(context, "bot_data", {}).get("prompt_target_channel")),
+                bot_data.get("target_channel_ids"),
+                bool(bot_data.get("prompt_target_channel")),
             )
     except Exception as e:
         logger.error(f"Error in batch_browser_callback: {e}")
         await query.message.reply_text("Failed to process request")
+    finally:
+        if claimed:
+            _release_moderation_keys(claimed)

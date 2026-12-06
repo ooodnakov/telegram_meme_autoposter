@@ -50,7 +50,7 @@ from telegram_auto_poster.bot.commands import (
 # Import media handlers from handlers.py
 from telegram_auto_poster.bot.handlers import handle_media
 from telegram_auto_poster.config import Config
-from telegram_auto_poster.utils.timezone import now_utc
+from telegram_auto_poster.utils.timezone import get_display_tz
 from telegram_auto_poster.utils.ui import (
     CALLBACK_COMMENT,
     CALLBACK_NOTOK,
@@ -94,6 +94,7 @@ class TelegramMemeBot:
             raise RuntimeError("Failed to initialize bot application")
 
         # Store important information in bot_data
+        application.bot_data["config"] = self.config
         application.bot_data["chat_id"] = self.bot_chat_id
         application.bot_data["target_channel_ids"] = (
             self.config.telegram.target_channels
@@ -105,6 +106,7 @@ class TelegramMemeBot:
         application.bot_data["prompt_target_channel"] = (
             self.config.bot.prompt_target_channel
         )
+        application.bot_data["luba_chat"] = self.config.chats.luba_chat
 
         # Store admin IDs
         application.bot_data["admin_ids"] = self.config.bot.admin_ids
@@ -114,23 +116,58 @@ class TelegramMemeBot:
         me = await application.bot.get_me()
         logger.info(f"Bot connected successfully as: {me.first_name} (@{me.username})")
 
-        # Register command handlers
+        # Register command handlers (exclude edited messages)
         logger.info("Registering command handlers...")
-        application.add_handler(CommandHandler("start", start_command))
-        application.add_handler(CommandHandler("help", help_command))
-        application.add_handler(CommandHandler("get", get_chat_id_command))
-        application.add_handler(CommandHandler("ok", ok_command))
-        application.add_handler(CommandHandler("notok", notok_command))
-        application.add_handler(CommandHandler("untrash", untrash_command))
-        application.add_handler(CommandHandler("sendall", send_batch_command))
-        application.add_handler(CommandHandler("delete_batch", delete_batch_command))
-        application.add_handler(CommandHandler("luba", send_luba_command))
-        application.add_handler(CommandHandler("stats", stats_command))
-        application.add_handler(CommandHandler("reset_stats", reset_stats_command))
-        application.add_handler(CommandHandler("save_stats", save_stats_command))
-        application.add_handler(CommandHandler("schedule", schedule_command))
-        application.add_handler(CommandHandler("sch", sch_command))
-        application.add_handler(CommandHandler("batch", batch_command))
+        new_message_filter = filters.UpdateType.MESSAGE
+        application.add_handler(
+            CommandHandler("start", start_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("help", help_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("get", get_chat_id_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("ok", ok_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("notok", notok_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("untrash", untrash_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("sendall", send_batch_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler(
+                "delete_batch", delete_batch_command, filters=new_message_filter
+            )
+        )
+        application.add_handler(
+            CommandHandler("luba", send_luba_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("stats", stats_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler(
+                "reset_stats", reset_stats_command, filters=new_message_filter
+            )
+        )
+        application.add_handler(
+            CommandHandler("save_stats", save_stats_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("schedule", schedule_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("sch", sch_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("batch", batch_command, filters=new_message_filter)
+        )
 
         # Register callback handlers - fixed to use exact pattern matching with regex
         logger.info("Registering callback handlers...")
@@ -170,29 +207,28 @@ class TelegramMemeBot:
             )
         )
 
-        # Register media handler
+        # Register media handler (exclude edited messages)
         logger.info("Registering media handler...")
         application.add_handler(
-            MessageHandler(filters.PHOTO | filters.VIDEO, handle_media)
+            MessageHandler(
+                (filters.PHOTO | filters.VIDEO) & filters.UpdateType.MESSAGE,
+                handle_media,
+            )
         )
 
-        # Schedule daily statistics report at midnight
+        # Schedule daily statistics report at midnight in configured display timezone
         application.job_queue.run_daily(
             daily_stats_callback,
-            time=datetime.time(hour=0, minute=0),
+            time=datetime.time(hour=0, minute=0, tzinfo=get_display_tz()),
             name="daily_stats_report",
             chat_id=self.bot_chat_id,
         )
 
-        # Schedule the job to post scheduled media
-        now = now_utc()
-        next_hour = (now + datetime.timedelta(hours=1)).replace(
-            minute=0, second=0, microsecond=0
-        )
+        # Poll due scheduled media every minute starting shortly after boot
         application.job_queue.run_repeating(
             post_scheduled_media_job,
-            interval=60 * 60,
-            first=next_hour,
+            interval=60,
+            first=5,
             name="post_scheduled_media",
         )
 

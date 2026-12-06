@@ -52,6 +52,33 @@ HANDLE_MEDIA_ERROR_MESSAGE = (
 )
 MAX_RETRIES = 5
 RETRY_DELAY = 1
+TELEGRAM_CAPTION_LIMIT = 1024
+
+
+def _build_review_caption(
+    base_caption: str,
+    suggested_caption: str,
+    max_length: int = TELEGRAM_CAPTION_LIMIT,
+) -> str:
+    """Build a review caption capped at Telegram's limit while keeping object paths."""
+    if not suggested_caption:
+        return base_caption[:max_length]
+    prefix = f"{base_caption}\nSuggested caption:\n"
+    remaining = max_length - len(prefix)
+    if remaining <= 0:
+        return base_caption[:max_length]
+    if len(suggested_caption) <= remaining:
+        return f"{prefix}{suggested_caption}"
+    if remaining <= 3:
+        return f"{prefix}{suggested_caption[:remaining]}"
+    return f"{prefix}{suggested_caption[: remaining - 3]}..."
+
+
+def _get_message(update: Update) -> Any:
+    """Return the message or effective_message for an update, or None if unavailable."""
+    return getattr(update, "message", None) or getattr(
+        update, "effective_message", None
+    )
 
 
 class MediaProcessor(Protocol):
@@ -115,14 +142,25 @@ async def handle_media_type(
     if media_type == "video":
         logger.info(f"Video from chat {chat_id} has started downloading!")
 
-    file_id = config["get_file_id"](update.message)
+    message = _get_message(update)
+    user = getattr(update, "effective_user", None)
+    if message is None or user is None:
+        logger.warning(
+            f"Skipping {media_type} submission with missing message or user in chat {chat_id}"
+        )
+        return
+
+    file_id = config["get_file_id"](message)
     process_func = config["process_func"]
 
-    message_id = update.message.message_id
-    user_id = update.effective_user.id
+    message_id = message.message_id
+    user_id = user.id
     file_name = f"{media_type}_{chat_id}_{message_id}{file_extension}"
+    chat = getattr(update, "effective_chat", None)
     source_name = (
-        update.effective_user.username or update.effective_chat.username or str(user_id)
+        getattr(user, "username", None)
+        or getattr(chat, "username", None)
+        or str(user_id)
     )
 
     await stats.record_received(media_type)
@@ -141,15 +179,15 @@ async def handle_media_type(
             f"{media_type.capitalize()} from chat {chat_id} has downloaded in {download_time:.2f}s"
         )
 
-        media_hash = hash_function(temp_path)
-        if is_duplicate_hash(media_hash):
+        media_hash = await asyncio.to_thread(hash_function, temp_path)
+        if await asyncio.to_thread(is_duplicate_hash, media_hash):
             logger.info(
                 f"Duplicate {media_type} detected, hash: {media_hash}. Skipping."
             )
             await stats.record_rejected(
                 media_type, file_name, "duplicate", source=source_name
             )
-            await update.message.reply_text(
+            await message.reply_text(
                 _("Этот пост уже есть в канале."),
                 do_quote=True,
             )
@@ -164,7 +202,7 @@ async def handle_media_type(
             "source": source_name,
         }
 
-        await process_func(
+        processed_ok = await process_func(
             "New suggestion in bot",
             temp_path,
             file_name,
@@ -173,6 +211,18 @@ async def handle_media_type(
             user_metadata=user_metadata,
             media_hash=media_hash,
         )
+        if not processed_ok:
+            error_message = (
+                _(
+                    "Произошла ошибка при обработке вашего фото. Пожалуйста, попробуйте позже."
+                )
+                if media_type == "photo"
+                else _(
+                    "Произошла ошибка при обработке вашего видео. Пожалуйста, попробуйте позже."
+                )
+            )
+            await message.reply_text(error_message, do_quote=True)
+            return
 
         success_message = (
             _(
@@ -184,7 +234,7 @@ async def handle_media_type(
             )
         )
 
-        await update.message.reply_text(success_message, do_quote=True)
+        await message.reply_text(success_message, do_quote=True)
     except Exception as e:
         logger.error(f"Error handling {media_type}: {e}")
         await stats.record_error("processing", f"Error handling {media_type}: {str(e)}")
@@ -197,7 +247,7 @@ async def handle_media_type(
                 "Произошла ошибка при обработке вашего видео. Пожалуйста, попробуйте позже."
             )
         )
-        await update.message.reply_text(error_message, do_quote=True)
+        await message.reply_text(error_message, do_quote=True)
     finally:
         cleanup_temp_file(temp_path)
 
@@ -289,84 +339,88 @@ async def _send_to_review(
         ``True`` if the media was sent successfully.
 
     """
+    bot_data = getattr(application, "bot_data", None) or {}
     keyboard = approval_keyboard(
-        application.bot_data.get("target_channel_ids"),
-        application.bot_data.get("prompt_target_channel", False),
-        include_comment=bool(user_metadata),
+        bot_data.get("target_channel_ids"),
+        bot_data.get("prompt_target_channel", False),
+        include_comment=bool(user_metadata and user_metadata.get("user_id")),
     )
 
-    temp_path, _ = await download_from_minio(
-        f"{path_prefix}/{processed_name}", BUCKET_MAIN, extension
-    )
-
-    caption = ""
-    ocr_text = ""
-    ocr_status: str | None = None
-    ocr_error: str | None = None
-    ocr_checked_at: str | None = None
-    ocr_duration_seconds: float | None = None
-    ocr_languages: str | None = None
-
-    if media_type == "photo" and CONFIG.ocr.enabled:
-        ocr_result = await asyncio.to_thread(
-            extract_ocr_text, temp_path, CONFIG.ocr.languages
-        )
-        ocr_text = ocr_result.text
-        ocr_status = ocr_result.status
-        ocr_error = ocr_result.error
-        ocr_checked_at = now_utc().isoformat()
-        ocr_duration_seconds = ocr_result.duration_seconds
-        ocr_languages = CONFIG.ocr.languages
-        if CONFIG.caption.enabled and ocr_result.has_text:
-            caption = await asyncio.to_thread(
-                generate_caption_from_text,
-                ocr_result.text,
-                CONFIG.caption.target_lang,
-            )
-    elif CONFIG.caption.enabled:
-        caption = ""
-
-    if user_metadata:
-        await storage.store_submission_metadata(
-            processed_name,
-            user_metadata.get("user_id"),
-            user_metadata.get("chat_id"),
-            user_metadata.get("media_type"),
-            user_metadata.get("message_id"),
-            media_hash=media_hash,
-            group_id=user_metadata.get("group_id"),
-            caption=caption,
-            source=user_metadata.get("source"),
-            ocr_text=ocr_text,
-            ocr_status=ocr_status,
-            ocr_error=ocr_error,
-            ocr_checked_at=ocr_checked_at,
-            ocr_duration_seconds=ocr_duration_seconds,
-            ocr_languages=ocr_languages,
-        )
-    elif media_type == "photo":
-        await storage.update_submission_metadata(
-            processed_name,
-            caption=caption,
-            ocr_text=ocr_text,
-            ocr_status=ocr_status,
-            ocr_error=ocr_error,
-            ocr_checked_at=ocr_checked_at,
-            ocr_duration_seconds=ocr_duration_seconds,
-            ocr_languages=ocr_languages,
-        )
-
+    object_path = f"{path_prefix}/{processed_name}"
+    temp_path: str | None = None
     try:
-        with open(temp_path, "rb") as media_file:
-            msg = await send_func(media_file, caption, keyboard)
-        await storage.store_review_message(processed_name, msg.chat_id, msg.message_id)
-        logger.info(f"New {media_type} {processed_name} in channel!")
-    except Exception as e:
-        logger.error(f"Failed to send {media_type} to review channel: {e}")
-        await stats.record_error(
-            "telegram", f"Failed to send {media_type} to review: {str(e)}"
-        )
-        raise TelegramMediaError(f"Failed to send {media_type} to review: {str(e)}")
+        temp_path, _ = await download_from_minio(object_path, BUCKET_MAIN, extension)
+
+        caption = ""
+        ocr_text = ""
+        ocr_status: str | None = None
+        ocr_error: str | None = None
+        ocr_checked_at: str | None = None
+        ocr_duration_seconds: float | None = None
+        ocr_languages: str | None = None
+
+        if media_type == "photo" and CONFIG.ocr.enabled:
+            ocr_result = await asyncio.to_thread(
+                extract_ocr_text, temp_path, CONFIG.ocr.languages
+            )
+            ocr_text = ocr_result.text
+            ocr_status = ocr_result.status
+            ocr_error = ocr_result.error
+            ocr_checked_at = now_utc().isoformat()
+            ocr_duration_seconds = ocr_result.duration_seconds
+            ocr_languages = CONFIG.ocr.languages
+            if CONFIG.caption.enabled and ocr_result.has_text:
+                caption = await asyncio.to_thread(
+                    generate_caption_from_text,
+                    ocr_result.text,
+                    CONFIG.caption.target_lang,
+                )
+        elif CONFIG.caption.enabled:
+            caption = ""
+
+        if user_metadata:
+            await storage.store_submission_metadata(
+                object_path,
+                user_metadata.get("user_id"),
+                user_metadata.get("chat_id"),
+                user_metadata.get("media_type") or media_type,
+                user_metadata.get("message_id"),
+                media_hash=media_hash,
+                group_id=user_metadata.get("group_id"),
+                caption=caption,
+                source=user_metadata.get("source"),
+                ocr_text=ocr_text,
+                ocr_status=ocr_status,
+                ocr_error=ocr_error,
+                ocr_checked_at=ocr_checked_at,
+                ocr_duration_seconds=ocr_duration_seconds,
+                ocr_languages=ocr_languages,
+            )
+        elif media_type == "photo":
+            await storage.update_submission_metadata(
+                object_path,
+                caption=caption,
+                ocr_text=ocr_text,
+                ocr_status=ocr_status,
+                ocr_error=ocr_error,
+                ocr_checked_at=ocr_checked_at,
+                ocr_duration_seconds=ocr_duration_seconds,
+                ocr_languages=ocr_languages,
+            )
+
+        try:
+            with open(temp_path, "rb") as media_file:
+                msg = await send_func(media_file, caption, keyboard)
+            await storage.store_review_message(object_path, msg.chat_id, msg.message_id)
+            logger.info(f"New {media_type} {processed_name} in channel!")
+        except Exception as e:
+            logger.error(f"Failed to send {media_type} to review channel: {e}")
+            await stats.record_error(
+                "telegram", f"Failed to send {media_type} to review: {str(e)}"
+            )
+            raise TelegramMediaError(
+                f"Failed to send {media_type} to review: {str(e)}"
+            ) from e
     finally:
         cleanup_temp_file(temp_path)
     return True
@@ -423,13 +477,14 @@ async def process_photo(
         async def _send(
             media_file: IO[bytes], caption: str, keyboard: object
         ) -> Message:
+            full_caption = _build_review_caption(
+                f"{custom_text}\nNew post found\n{PHOTOS_PATH}/{processed_name}",
+                caption,
+            )
             return await application.bot.send_photo(
                 bot_chat_id,
                 media_file,
-                custom_text
-                + "\nNew post found\n"
-                + f"{PHOTOS_PATH}/{processed_name}"
-                + (f"\nSuggested caption:\n{caption}" if caption else ""),
+                full_caption,
                 reply_markup=keyboard,
                 read_timeout=60,
                 write_timeout=60,
@@ -512,13 +567,14 @@ async def process_video(
         async def _send(
             media_file: IO[bytes], caption: str, keyboard: object
         ) -> Message:
+            full_caption = _build_review_caption(
+                f"{custom_text}\nNew post found\n{VIDEOS_PATH}/{processed_name}",
+                caption,
+            )
             return await application.bot.send_video(
                 chat_id=bot_chat_id,
                 video=media_file,
-                caption=custom_text
-                + "\nNew post found\n"
-                + f"{VIDEOS_PATH}/{processed_name}"
-                + (f"\nSuggested caption:\n{caption}" if caption else ""),
+                caption=full_caption,
                 supports_streaming=True,
                 reply_markup=keyboard,
                 read_timeout=60,
@@ -568,11 +624,11 @@ async def process_media_group(
     bot_chat_id: str,
     application: Application,
     user_metadata: dict[str, Any] | None = None,
+    media_hashes: dict[str, str | None] | None = None,
 ) -> bool:
     """Process a list of media files and send as a media group."""
     processed: list[tuple[str, str]] = []
     group_id = uuid.uuid4().hex
-    temp_files: list[tuple[str, IO[bytes]]] = []
     media_config = {
         "photo": (add_watermark_to_image, PHOTOS_PATH, ".jpg", InputMediaPhoto),
         "video": (add_watermark_to_video, VIDEOS_PATH, ".mp4", InputMediaVideo),
@@ -583,70 +639,109 @@ async def process_media_group(
             processed_name = f"processed_{os.path.basename(original_name)}"
             watermark_func, _, _, _ = media_config[media_type]
             start_time = time.time()
+            item_hash = (media_hashes or {}).get(original_name) or (
+                media_hashes or {}
+            ).get(os.path.basename(original_name))
             await watermark_func(
                 input_path,
                 processed_name,
                 user_metadata=user_metadata,
+                media_hash=item_hash,
                 group_id=group_id,
             )
             processing_time = time.time() - start_time
             await stats.record_processed(media_type, processing_time)
             processed.append((processed_name, media_type))
-        # Download processed files and send as a single media group
-        # (chunked by 10 to respect Telegram limits)
-        input_media: list[tuple[str, str, object, IO[bytes]]] = []
-        # tuple: (processed_name, object_path, input_media_obj, file_handle)
-        for processed_name, media_type in processed:
-            _, path_prefix, extension, media_cls = media_config[media_type]
-            object_path = f"{path_prefix}/{processed_name}"
-            temp_path, _ = await download_from_minio(
-                object_path, BUCKET_MAIN, extension
-            )
-            fh = open(temp_path, "rb")
-            temp_files.append((temp_path, fh))
-            if media_type == "photo":
-                im = media_cls(fh)
-            else:
-                # InputMediaVideo supports supports_streaming
-                im = media_cls(fh, supports_streaming=True)
-            input_media.append((processed_name, object_path, im, fh))
 
         sent_paths: list[str] = []
-        if input_media:
-            # Chunk by 10
-            for i in range(0, len(input_media), 10):
-                chunk = input_media[i : i + 10]
-                media_group = [im for _, _, im, _ in chunk]
+        if processed:
+            # Download and send per chunk (max 10 items; single-item chunks use send_photo/send_video)
+            for i in range(0, len(processed), 10):
+                chunk_specs = processed[i : i + 10]
+                chunk_temp_files: list[tuple[str, IO[bytes]]] = []
+                chunk_items: list[tuple[str, str, str, object, IO[bytes]]] = []
                 try:
-                    msgs = await application.bot.send_media_group(
-                        chat_id=bot_chat_id,
-                        media=media_group,
-                        read_timeout=60,
-                        write_timeout=60,
-                        connect_timeout=60,
-                        pool_timeout=60,
-                    )
-                except Exception as e:
-                    logger.error(f"Failed to send media group to review channel: {e}")
-                    await stats.record_error(
-                        "telegram", f"Failed to send media group: {str(e)}"
-                    )
-                    raise
-                # Store mapping for each message
-                for (processed_name, object_path, _im, _fh), msg in zip(chunk, msgs):
-                    await storage.store_review_message(
-                        processed_name, msg.chat_id, msg.message_id
-                    )
-                    sent_paths.append(object_path)
+                    for processed_name, media_type in chunk_specs:
+                        _, path_prefix, extension, media_cls = media_config[media_type]
+                        object_path = f"{path_prefix}/{processed_name}"
+                        temp_path, _ = await download_from_minio(
+                            object_path, BUCKET_MAIN, extension
+                        )
+                        try:
+                            fh = open(temp_path, "rb")
+                        except Exception:
+                            cleanup_temp_file(temp_path)
+                            raise
+                        chunk_temp_files.append((temp_path, fh))
+                        if media_type == "photo":
+                            im = media_cls(fh)
+                        else:
+                            im = media_cls(fh, supports_streaming=True)
+                        chunk_items.append(
+                            (processed_name, object_path, media_type, im, fh)
+                        )
+
+                    try:
+                        if len(chunk_items) == 1:
+                            _, object_path, media_type, _im, fh = chunk_items[0]
+                            fh.seek(0)
+                            if media_type == "photo":
+                                await application.bot.send_photo(
+                                    chat_id=bot_chat_id,
+                                    photo=fh,
+                                    read_timeout=60,
+                                    write_timeout=60,
+                                    connect_timeout=60,
+                                    pool_timeout=60,
+                                )
+                            else:
+                                await application.bot.send_video(
+                                    chat_id=bot_chat_id,
+                                    video=fh,
+                                    supports_streaming=True,
+                                    read_timeout=60,
+                                    write_timeout=60,
+                                    connect_timeout=60,
+                                    pool_timeout=60,
+                                )
+                            sent_paths.append(object_path)
+                        else:
+                            media_group = [im for _, _, _, im, _ in chunk_items]
+                            await application.bot.send_media_group(
+                                chat_id=bot_chat_id,
+                                media=media_group,
+                                read_timeout=60,
+                                write_timeout=60,
+                                connect_timeout=60,
+                                pool_timeout=60,
+                            )
+                            sent_paths.extend(
+                                object_path for _, object_path, _, _, _ in chunk_items
+                            )
+                    except Exception as e:
+                        logger.error(
+                            f"Failed to send media group to review channel: {e}"
+                        )
+                        await stats.record_error(
+                            "telegram", f"Failed to send media group: {str(e)}"
+                        )
+                        raise
+                finally:
+                    for temp_path, handle in chunk_temp_files:
+                        try:
+                            handle.close()
+                        finally:
+                            cleanup_temp_file(temp_path)
 
             # Send the summary message with keyboard for approval actions
+            bot_data = getattr(application, "bot_data", None) or {}
             keyboard = approval_keyboard(
-                application.bot_data.get("target_channel_ids"),
-                application.bot_data.get("prompt_target_channel", False),
-                include_comment=bool(user_metadata),
+                bot_data.get("target_channel_ids"),
+                bot_data.get("prompt_target_channel", False),
+                include_comment=bool(user_metadata and user_metadata.get("user_id")),
             )
             summary_text = custom_text + "\nNew grouped post:\n" + "\n".join(sent_paths)
-            await application.bot.send_message(
+            summary_msg = await application.bot.send_message(
                 chat_id=bot_chat_id,
                 text=summary_text,
                 reply_markup=keyboard,
@@ -655,6 +750,13 @@ async def process_media_group(
                 connect_timeout=60,
                 pool_timeout=60,
             )
+            summary_chat_id = getattr(summary_msg, "chat_id", None)
+            summary_message_id = getattr(summary_msg, "message_id", None)
+            if summary_chat_id is not None and summary_message_id is not None:
+                for object_path in sent_paths:
+                    await storage.store_review_message(
+                        object_path, summary_chat_id, summary_message_id
+                    )
             logger.info(
                 "New media group in review chat (album): {}".format(
                     ", ".join(sent_paths)
@@ -664,23 +766,22 @@ async def process_media_group(
     except Exception as e:
         logger.error(f"Failed to process media group: {e}")
         await stats.record_error("processing", f"Media group error: {str(e)}")
-    finally:
-        for temp_path, handle in temp_files:
-            try:
-                handle.close()
-            finally:
-                cleanup_temp_file(temp_path)
     return False
 
 
 async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle media uploads from users."""
     set_locale(resolve_locale(update))
-    chat_id = update.effective_chat.id
+    message = _get_message(update)
+    chat = getattr(update, "effective_chat", None)
     try:
-        if update.message and update.message.photo:
+        if chat is None:
+            logger.warning("Ignoring media update without effective_chat")
+            return
+        chat_id = chat.id
+        if message and getattr(message, "photo", None):
             await handle_photo(update, context, chat_id)
-        elif update.message and update.message.video:
+        elif message and getattr(message, "video", None):
             await handle_video(update, context, chat_id)
         else:
             logger.warning(f"Unsupported media type from chat {chat_id}")
@@ -689,12 +790,10 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await stats.record_error("processing", f"Error handling media: {str(e)}")
         error_text = _(HANDLE_MEDIA_ERROR_MESSAGE)
 
-        if update.message is not None:
-            await update.message.reply_text(error_text, do_quote=True)
-        elif update.effective_chat is not None:
-            await context.bot.send_message(
-                chat_id=update.effective_chat.id, text=error_text
-            )
+        if message is not None:
+            await message.reply_text(error_text, do_quote=True)
+        elif chat is not None:
+            await context.bot.send_message(chat_id=chat.id, text=error_text)
         else:
             logger.warning(
                 "Cannot send error reply in handle_media: both update.message and "

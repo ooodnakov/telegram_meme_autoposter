@@ -1,5 +1,6 @@
 """Image processing helpers for watermarking and uploading photos."""
 
+import asyncio
 import os
 import tempfile
 from pathlib import Path
@@ -7,11 +8,77 @@ from random import randint
 
 import piexif
 from loguru import logger
-from PIL import Image
-from PIL.ImageFile import ImageFile
+from PIL import Image, ImageOps
 
 from telegram_auto_poster.config import BUCKET_MAIN, CONFIG, PHOTOS_PATH
 from telegram_auto_poster.media import upload_processed_media
+
+
+def _apply_watermark_sync(
+    input_path: str,
+    output_path: str,
+    overlay_source: Path,
+    size_ratio: float,
+    opacity: int,
+    attribution: str | None,
+) -> None:
+    """Apply watermark and EXIF metadata synchronously on a worker thread."""
+    with Image.open(input_path) as raw_base:
+        transposed = ImageOps.exif_transpose(raw_base)
+        base = transposed.convert("RGB")
+        if transposed is not raw_base:
+            transposed.close()
+
+    try:
+        with Image.open(overlay_source) as raw_overlay:
+            orig_w, orig_h = raw_overlay.size
+            target_side = max(1, int(min(base.width, base.height) * size_ratio))
+            if orig_w >= orig_h and orig_w > 0:
+                new_w = target_side
+                new_h = max(1, int(round(target_side * orig_h / orig_w)))
+            elif orig_h > 0:
+                new_h = target_side
+                new_w = max(1, int(round(target_side * orig_w / orig_h)))
+            else:
+                new_w = target_side
+                new_h = target_side
+
+            new_w = min(new_w, base.width)
+            new_h = min(new_h, base.height)
+
+            overlay = raw_overlay.convert("RGBA").resize(
+                (new_w, new_h),
+                Image.Resampling.LANCZOS,
+            )
+
+        try:
+            r_band, g_band, b_band, alpha_band = overlay.split()
+            scale = opacity / 255.0
+            scaled_alpha = alpha_band.point(lambda p: int(round(p * scale)))
+            blended_overlay = Image.merge(
+                "RGBA", (r_band, g_band, b_band, scaled_alpha)
+            )
+            try:
+                max_x = max(0, base.width - blended_overlay.width)
+                max_y = max(0, base.height - blended_overlay.height)
+                position = (randint(0, max_x), randint(0, max_y))
+                base.paste(blended_overlay, position, blended_overlay)
+            finally:
+                blended_overlay.close()
+        finally:
+            overlay.close()
+
+        exif_dict: dict[str, dict[int, bytes]] = {"0th": {}}
+        if attribution:
+            encoded_attribution = attribution.encode("utf-8")
+            exif_dict["0th"][piexif.ImageIFD.Artist] = encoded_attribution
+            exif_dict["0th"][piexif.ImageIFD.ImageDescription] = encoded_attribution
+            exif_dict["0th"][piexif.ImageIFD.Copyright] = encoded_attribution
+
+        exif_bytes = piexif.dump(exif_dict)
+        base.save(output_path, format="JPEG", exif=exif_bytes)
+    finally:
+        base.close()
 
 
 async def add_watermark_to_image(
@@ -34,43 +101,26 @@ async def add_watermark_to_image(
         None
 
     """
-    # Create temporary file for the output
     temp_output = None
 
     try:
-        # Create temporary output file
         temp_output = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
         temp_output.close()
         output_path = temp_output.name
 
-        # Process the image
-        base: ImageFile = Image.open(input_path)
         image_cfg = CONFIG.watermark_image
         overlay_source = Path(image_cfg.path).expanduser()
-        overlay = Image.open(overlay_source).resize(
-            [max(1, int(base.size[0] * image_cfg.size_ratio))] * 2,
-            Image.Resampling.NEAREST,
+        attribution = CONFIG.branding.attribution
+
+        await asyncio.to_thread(
+            _apply_watermark_sync,
+            input_path,
+            output_path,
+            overlay_source,
+            image_cfg.size_ratio,
+            image_cfg.opacity,
+            attribution,
         )
-        overlay.putalpha(image_cfg.opacity)
-
-        position = (
-            randint(0, base.width - overlay.width),
-            randint(0, base.height - overlay.height),
-        )
-
-        base.paste(overlay, position, overlay)
-
-        exif_dict: dict[str, dict[int, str]] = {}
-        exif_dict["0th"] = {}
-        if CONFIG.branding.attribution:
-            attribution = CONFIG.branding.attribution
-            exif_dict["0th"][piexif.ImageIFD.Artist] = attribution
-            exif_dict["0th"][piexif.ImageIFD.ImageDescription] = attribution
-            exif_dict["0th"][piexif.ImageIFD.Copyright] = attribution
-
-        # Convert the modified EXIF data to bytes
-        exif_bytes = piexif.dump(exif_dict)
-        base.save(output_path, exif=exif_bytes)
 
         output_object = os.path.basename(output_filename)
         await upload_processed_media(
@@ -84,14 +134,10 @@ async def add_watermark_to_image(
             media_label="image",
         )
 
-        # The original local file is a temporary file and will be cleaned up
-        # by the calling function (handle_photo or handle_video)
-
         logger.info(
             f"Processed image and saved to MinIO: {BUCKET_MAIN}/{PHOTOS_PATH}/{output_object}"
         )
 
     finally:
-        # Clean up temporary output file
         if temp_output and os.path.exists(temp_output.name):
             os.unlink(temp_output.name)

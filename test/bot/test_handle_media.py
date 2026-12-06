@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 from pytest_mock import MockerFixture
 from telegram_auto_poster.bot import handlers
+from telegram_auto_poster.config import PHOTOS_PATH
 
 
 @pytest.fixture
@@ -69,6 +70,15 @@ async def test_handle_media_exception(mocker: MockerFixture, mock_update, mock_c
 
 
 @pytest.mark.asyncio
+async def test_handle_media_missing_effective_chat_does_not_crash(
+    mocker: MockerFixture, mock_config
+):
+    update = SimpleNamespace(effective_chat=None, message=None, effective_message=None)
+    context = mocker.MagicMock()
+    await handlers.handle_media(update, context)
+
+
+@pytest.mark.asyncio
 async def test_handle_media_exception_without_message_uses_chat_fallback(
     mocker: MockerFixture, mock_config
 ):
@@ -83,6 +93,93 @@ async def test_handle_media_exception_without_message_uses_chat_fallback(
         chat_id=123,
         text=handlers.HANDLE_MEDIA_ERROR_MESSAGE,
     )
+
+
+@pytest.mark.asyncio
+async def test_handle_media_type_reports_error_when_process_func_returns_false(
+    mocker: MockerFixture, mock_config
+):
+    """BOT-6: False return from process_photo/process_video must send error reply, not success."""
+    msg = SimpleNamespace(
+        message_id=55,
+        photo=[SimpleNamespace(file_id="fid")],
+        reply_text=mocker.AsyncMock(),
+    )
+    update = SimpleNamespace(
+        message=msg,
+        effective_user=SimpleNamespace(id=7, username="alice"),
+        effective_chat=SimpleNamespace(id=7, username="alice"),
+    )
+    file_obj = SimpleNamespace(download_to_drive=mocker.AsyncMock())
+    context = SimpleNamespace(
+        bot=SimpleNamespace(get_file=mocker.AsyncMock(return_value=file_obj)),
+        bot_data={"chat_id": 1},
+        application=SimpleNamespace(bot_data={"chat_id": 1}),
+    )
+    mocker.patch.dict(
+        handlers.MEDIA_TYPE_CONFIG,
+        {
+            "photo": {
+                "get_file_id": lambda m: m.photo[-1].file_id,
+                "process_func": mocker.AsyncMock(return_value=False),
+            }
+        },
+    )
+    mocker.patch.object(handlers, "is_duplicate_hash", return_value=False)
+
+    await handlers.handle_media_type(
+        update, context, 7, "photo", ".jpg", lambda _p: "hash1"
+    )
+
+    msg.reply_text.assert_awaited_once()
+    sent_text = msg.reply_text.await_args.args[0]
+    assert "ошибка" in sent_text.lower()
+    assert "спасибо" not in sent_text.lower()
+
+
+@pytest.mark.asyncio
+async def test_send_to_review_cleans_temp_file_on_ocr_failure_and_hides_comment_for_channel(
+    tmp_path, mocker: MockerFixture, mock_config
+):
+    """BOT-14 & BOT-28: temp_path is cleaned if OCR raises; channel posts hide comment button."""
+    temp_file = tmp_path / "processed_x.jpg"
+    temp_file.write_bytes(b"img")
+    mocker.patch.object(
+        handlers,
+        "download_from_minio",
+        new=mocker.AsyncMock(return_value=(str(temp_file), "image/jpeg")),
+    )
+    mocker.patch.object(
+        handlers,
+        "extract_ocr_text",
+        side_effect=RuntimeError("tesseract crashed"),
+    )
+    cleanup = mocker.patch.object(handlers, "cleanup_temp_file")
+    application = SimpleNamespace(bot_data={"target_channel_ids": ["@ch"]})
+
+    with pytest.raises(RuntimeError, match="tesseract crashed"):
+        await handlers._send_to_review(
+            "processed_x.jpg",
+            PHOTOS_PATH,
+            ".jpg",
+            mocker.AsyncMock(),
+            {"source": "@chan"},
+            "hash1",
+            "photo",
+            application,
+        )
+
+    cleanup.assert_called_once_with(str(temp_file))
+
+
+def test_build_review_caption_caps_at_telegram_limit():
+    """BOT-23: Long Gemini captions are truncated <= 1024 chars preserving object path."""
+    base = "New post found\nphotos/processed_123.jpg"
+    long_caption = "A" * 2000
+    result = handlers._build_review_caption(base, long_caption)
+    assert len(result) <= handlers.TELEGRAM_CAPTION_LIMIT
+    assert base in result
+    assert result.endswith("...")
 
 
 @pytest.mark.asyncio

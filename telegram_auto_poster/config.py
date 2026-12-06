@@ -14,7 +14,7 @@ class TelegramConfig(BaseModel):
     """Telegram API credentials and target channel settings."""
 
     api_id: int
-    api_hash: str
+    api_hash: SecretStr
     username: str
     target_channels: list[str]
 
@@ -31,7 +31,7 @@ class BotConfig(BaseModel):
     @model_validator(mode="after")
     def default_admins(self) -> "BotConfig":
         """Populate ``admin_ids`` with ``bot_chat_id`` when not provided."""
-        if self.admin_ids is None:
+        if not self.admin_ids:
             self.admin_ids = [self.bot_chat_id]
         return self
 
@@ -40,6 +40,8 @@ class WebConfig(BaseModel):
     """Web dashboard settings."""
 
     session_secret: SecretStr
+    https_only: bool = False
+    enable_pydoc: bool = False
 
 
 class ChatsConfig(BaseModel):
@@ -52,8 +54,8 @@ class ChatsConfig(BaseModel):
 class ScheduleConfig(BaseModel):
     """Posting schedule configuration."""
 
-    quiet_hours_start: int = 22
-    quiet_hours_end: int = 10
+    quiet_hours_start: int = Field(default=22, ge=0, le=23)
+    quiet_hours_end: int = Field(default=10, ge=0, le=23)
 
 
 class AnalyticsConfig(BaseModel):
@@ -162,6 +164,8 @@ class WatermarkVideoConfig(BaseModel):
         """Ensure percent and speed ranges are valid."""
         if self.min_size_percent <= 0:
             raise ValueError("min_size_percent must be positive")
+        if self.max_size_percent >= 100:
+            raise ValueError("max_size_percent must be < 100")
         if self.max_size_percent < self.min_size_percent:
             raise ValueError("max_size_percent must be >= min_size_percent")
         if self.min_speed <= 0:
@@ -205,6 +209,8 @@ ENV_MAP: dict[str, tuple[str, str | None]] = {
     "BOT_ADMIN_IDS": ("bot", "admin_ids"),
     "BOT_PROMPT_TARGET_CHANNEL": ("bot", "prompt_target_channel"),
     "WEB_SESSION_SECRET": ("web", "session_secret"),
+    "WEB_HTTPS_ONLY": ("web", "https_only"),
+    "WEB_ENABLE_PYDOC": ("web", "enable_pydoc"),
     "CHATS_SELECTED_CHATS": ("chats", "selected_chats"),
     "CHATS_LUBA_CHAT": ("chats", "luba_chat"),
     "SCHEDULE_QUIET_HOURS_START": ("schedule", "quiet_hours_start"),
@@ -265,8 +271,8 @@ def _parse_i18n_users(value: str) -> dict[int, str]:
 
 def _load_ini(path: str) -> dict[str, Any]:
     """Parse an INI configuration file into a nested dictionary."""
-    parser = configparser.ConfigParser()
-    parser.read(path)
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read(path, encoding="utf-8")
 
     data: dict[str, Any] = {}
 
@@ -308,11 +314,12 @@ def _load_ini(path: str) -> dict[str, Any]:
         for k in BotConfig.model_fields:
             if parser.has_option("Bot", k):
                 if k == "admin_ids":
-                    bot_section[k] = [
+                    parsed_ids = [
                         int(x.strip())
                         for x in parser.get("Bot", k).split(",")
                         if x.strip()
                     ]
+                    bot_section[k] = parsed_ids or None
                 else:
                     bot_section[k] = parser.get("Bot", k)
         if bot_section:
@@ -332,18 +339,6 @@ def _load_ini(path: str) -> dict[str, Any]:
                     chats_section[k] = parser.get("Chats", k)
         if chats_section:
             data["chats"] = chats_section
-    if parser.has_section("Schedule"):
-        data["schedule"] = {
-            k: parser.get("Schedule", k)
-            for k in ScheduleConfig.model_fields
-            if parser.has_option("Schedule", k)
-        }
-    if parser.has_section("RateLimit"):
-        data["rate_limit"] = {
-            k: parser.get("RateLimit", k)
-            for k in RateLimitConfig.model_fields
-            if parser.has_option("RateLimit", k)
-        }
     if parser.has_section("I18n"):
         i18n_section: dict[str, Any] = {}
         if parser.has_option("I18n", "default"):
@@ -370,7 +365,8 @@ def _load_env() -> dict[str, Any]:
         if field in {"selected_chats", "target_channels"}:
             env_section[field] = [x.strip() for x in value.split(",") if x.strip()]
         elif field == "admin_ids":
-            env_section[field] = [int(x.strip()) for x in value.split(",") if x.strip()]
+            parsed_ids = [int(x.strip()) for x in value.split(",") if x.strip()]
+            env_section[field] = parsed_ids or None
         elif field == "users":
             env_section[field] = _parse_i18n_users(value)
         else:

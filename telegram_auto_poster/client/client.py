@@ -2,8 +2,10 @@
 
 import asyncio
 import os
+import tempfile
 import time
-from typing import TYPE_CHECKING
+import uuid
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from telethon import TelegramClient, events, types
@@ -29,7 +31,39 @@ from telegram_auto_poster.utils.channels import (
     ensure_selected_chats_cached,
     fetch_selected_chats,
 )
-from telegram_auto_poster.utils.general import RateLimiter, backoff_delay
+from telegram_auto_poster.utils.deduplication import (
+    calculate_image_hash,
+    calculate_video_hash,
+    is_duplicate_hash,
+)
+from telegram_auto_poster.utils.general import (
+    RateLimiter,
+    backoff_delay,
+    cleanup_temp_file,
+)
+
+_VIDEO_MIME_EXTS: dict[str, str] = {
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "video/quicktime": "mov",
+    "video/x-matroska": "mkv",
+    "video/x-msvideo": "avi",
+}
+
+_IMAGE_MIME_EXTS: dict[str, str] = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+}
+
+
+def _parse_channel_peer(channel: str) -> int | str:
+    """Convert numeric channel ID strings into ``int`` peers for Telethon."""
+    cleaned = channel.strip()
+    if cleaned.lstrip("-").isdigit():
+        return int(cleaned)
+    return cleaned
 
 
 class TelegramMemeClient:
@@ -56,12 +90,13 @@ class TelegramMemeClient:
         self.client = TelegramClient(
             config.telegram.username,
             config.telegram.api_id,
-            config.telegram.api_hash,
+            config.telegram.api_hash.get_secret_value(),
         )
         self.application = application
         self.target_channels = config.telegram.target_channels
         self.bot_chat_id = config.bot.bot_chat_id
-        self.selected_chats = ensure_selected_chats_cached(config.chats.selected_chats)
+        self._default_selected_chats = list(config.chats.selected_chats)
+        self.selected_chats = list(config.chats.selected_chats)
         self._selected_chat_ids: set[int] = set()
         self._selected_chat_usernames: set[str] = set()
         self._selected_chat_last_refresh = 0.0
@@ -152,6 +187,10 @@ class TelegramMemeClient:
 
         poll_interval_seconds = 5.0
         next_refresh_at = 0.0
+        failure_count = 0
+        max_interval_seconds = float(
+            max(60, self.analytics_config.refresh_interval_minutes * 60)
+        )
         while self._running:
             request_id = None
             force_refresh = False
@@ -159,7 +198,7 @@ class TelegramMemeClient:
                 request_id = await get_requested_channel_analytics_refresh()
                 force_refresh = request_id is not None
                 if force_refresh or time.monotonic() >= next_refresh_at:
-                    await refresh_channel_analytics_cache(
+                    result = await refresh_channel_analytics_cache(
                         self.client,
                         self.target_channels,
                         force=force_refresh,
@@ -168,16 +207,48 @@ class TelegramMemeClient:
                     )
                     if request_id is not None:
                         await mark_channel_analytics_refresh_completed(request_id)
-                    next_refresh_at = (
-                        time.monotonic()
-                        + self.analytics_config.refresh_interval_minutes * 60
+
+                    channels_result = (
+                        result.get("channels", []) if isinstance(result, dict) else []
                     )
+                    all_failed = bool(channels_result) and all(
+                        isinstance(item, dict) and bool(item.get("error"))
+                        for item in channels_result
+                    )
+                    if all_failed:
+                        failure_count += 1
+                        delay = backoff_delay(
+                            failure_count,
+                            base=30.0,
+                            cap=max_interval_seconds,
+                            jitter=0.0,
+                        )
+                        next_refresh_at = time.monotonic() + delay
+                    else:
+                        failure_count = 0
+                        next_refresh_at = time.monotonic() + max_interval_seconds
             except asyncio.CancelledError:  # pragma: no cover - task cancellation
                 raise
             except Exception as exc:  # pragma: no cover - network dependent
-                logger.warning(
-                    f"Failed to refresh Telegram channel analytics cache: {exc}"
+                failure_count += 1
+                delay = backoff_delay(
+                    failure_count,
+                    base=30.0,
+                    cap=max_interval_seconds,
+                    jitter=0.0,
                 )
+                next_refresh_at = time.monotonic() + delay
+                logger.warning(
+                    f"Failed to refresh Telegram channel analytics cache "
+                    f"(retrying in {delay:.1f}s): {exc}"
+                )
+                if request_id is not None:
+                    try:
+                        await mark_channel_analytics_refresh_completed(request_id)
+                    except Exception as clear_exc:
+                        logger.warning(
+                            f"Failed to clear analytics refresh request {request_id}: {clear_exc}"
+                        )
             await asyncio.sleep(poll_interval_seconds)
 
     async def _check_rate_limit(self, chat_id: int, log: "Logger") -> bool:
@@ -199,34 +270,129 @@ class TelegramMemeClient:
             return False
         return True
 
+    @staticmethod
+    def _classify_message_media(
+        message: types.Message,
+    ) -> tuple[str, Any, str] | None:
+        """Classify supported photo/video media from a Telethon message.
+
+        Returns ``(media_type, media_obj, download_ext)`` or ``None`` when the
+        message has no supported media (e.g. text-only, stickers, voice notes,
+        audio files, PDFs, or archives).
+        """
+        media = getattr(message, "media", None)
+        if isinstance(media, types.MessageMediaPhoto) and getattr(media, "photo", None):
+            return ("photo", media.photo, "jpg")
+
+        if isinstance(media, types.MessageMediaDocument) and getattr(
+            media, "document", None
+        ):
+            doc = media.document
+            attributes = getattr(doc, "attributes", None) or []
+            if any(
+                isinstance(
+                    attr,
+                    (types.DocumentAttributeSticker, types.DocumentAttributeAudio),
+                )
+                for attr in attributes
+            ):
+                return None
+
+            mime_type = (getattr(doc, "mime_type", None) or "").lower()
+            is_video = mime_type.startswith("video/") or any(
+                isinstance(attr, types.DocumentAttributeVideo) for attr in attributes
+            )
+            if is_video:
+                ext = _VIDEO_MIME_EXTS.get(mime_type, "mp4")
+                return ("video", doc, ext)
+
+            if mime_type in _IMAGE_MIME_EXTS:
+                return ("photo", doc, _IMAGE_MIME_EXTS[mime_type])
+
+        return None
+
     async def _download_media(
-        self, message: types.Message, log: "Logger"
+        self,
+        message: types.Message,
+        log: "Logger",
+        *,
+        chat_id: int | None = None,
     ) -> tuple["Logger", tuple[str, str, str] | None]:
-        """Download supported media from a message.
+        """Download supported media from a message into a managed temp file.
 
         Returns a tuple of ``(log, file_info)`` where ``file_info`` is
-        ``(path, basename, media_type)``. ``file_info`` is ``None`` if the
-        message doesn't contain photo or video media.
+        ``(temp_path, object_basename, media_type)``. ``file_info`` is ``None``
+        if the message doesn't contain supported photo or video media.
         """
-        media_info = None
-        if isinstance(message.media, types.MessageMediaPhoto):
-            media_info = ("photo", message.media.photo, "jpg")
-        elif (
-            isinstance(message.media, types.MessageMediaDocument)
-            and message.media.document
-        ):
-            media_info = ("video", message.media.document, "mp4")
-
+        media_info = self._classify_message_media(message)
         if not media_info:
             return log, None
 
-        media_type, media_obj, ext = media_info
+        media_type, media_obj, download_ext = media_info
         log = log.bind(media_type=media_type)
-        file_path = f"{media_type}_{message.id}.{ext}"
-        if stats_module.stats:
-            await stats_module.stats.record_received(media_type)
-        await self.client.download_media(media_obj, file=file_path)
-        return log, (file_path, os.path.basename(file_path), media_type)
+
+        resolved_chat_id = (
+            chat_id if chat_id is not None else getattr(message, "chat_id", None)
+        )
+        chat_part = (
+            str(abs(resolved_chat_id))
+            if isinstance(resolved_chat_id, int)
+            else "unknown"
+        )
+        msg_id = getattr(message, "id", "0")
+        output_ext = "jpg" if media_type == "photo" else "mp4"
+        object_basename = (
+            f"{media_type}_{chat_part}_{msg_id}_{uuid.uuid4().hex[:8]}.{output_ext}"
+        )
+
+        temp_file = tempfile.NamedTemporaryFile(
+            delete=False,
+            prefix=f"{media_type}_{chat_part}_{msg_id}_",
+            suffix=f".{download_ext}",
+        )
+        file_path = temp_file.name
+        temp_file.close()
+
+        try:
+            if stats_module.stats:
+                await stats_module.stats.record_received(media_type)
+            downloaded = await self.client.download_media(media_obj, file=file_path)
+            if (
+                isinstance(downloaded, str)
+                and downloaded != file_path
+                and os.path.exists(downloaded)
+            ):
+                cleanup_temp_file(file_path)
+                file_path = downloaded
+        except Exception:
+            cleanup_temp_file(file_path)
+            raise
+
+        return log, (file_path, object_basename, media_type)
+
+    async def _compute_and_check_duplicate(
+        self,
+        file_path: str,
+        basename: str,
+        media_type: str,
+        source_name: str,
+        log: "Logger",
+    ) -> tuple[bool, str | None]:
+        """Hash a downloaded file in a worker thread and check duplicate status."""
+        hash_func = (
+            calculate_image_hash if media_type == "photo" else calculate_video_hash
+        )
+        media_hash = await asyncio.to_thread(hash_func, file_path)
+        if media_hash and await asyncio.to_thread(is_duplicate_hash, media_hash):
+            log.info(
+                f"Duplicate {media_type} detected from channel, hash: {media_hash}. Skipping."
+            )
+            if stats_module.stats:
+                await stats_module.stats.record_rejected(
+                    media_type, basename, "duplicate", source=source_name
+                )
+            return True, media_hash
+        return False, media_hash
 
     async def _get_source_name(self, event: EventCommon) -> str:
         """Return a human-readable name for the originating chat."""
@@ -237,6 +403,112 @@ class TelegramMemeClient:
             or str(event.chat_id)
         )
 
+    async def _handle_album_event(self, event: EventCommon) -> None:
+        """Process an incoming Telethon album event."""
+        if not any(
+            self._classify_message_media(msg) for msg in getattr(event, "messages", [])
+        ):
+            return
+        if not await self._is_selected_chat(event):
+            return
+        log = logger.bind(chat_id=event.chat_id, grouped_id=event.grouped_id)
+        if not await self._check_rate_limit(event.chat_id, log):
+            return
+
+        files: list[tuple[str, str, str]] = []
+        media_hashes: dict[str, str | None] = {}
+        downloaded_paths: list[str] = []
+        downloaded_any = False
+        source_name = await self._get_source_name(event)
+        try:
+            for message in event.messages:
+                log, file_info = await self._download_media(
+                    message, log, chat_id=event.chat_id
+                )
+                if not file_info:
+                    continue
+                downloaded_any = True
+                path, basename, media_type = file_info
+                downloaded_paths.append(path)
+                is_dup, media_hash = await self._compute_and_check_duplicate(
+                    path, basename, media_type, source_name, log
+                )
+                if is_dup:
+                    cleanup_temp_file(path)
+                    continue
+                files.append(file_info)
+                media_hashes[basename] = media_hash
+                if stats_module.stats:
+                    await stats_module.stats.record_submission(source_name)
+            if files:
+                await process_media_group(
+                    "New post found with grouped media",
+                    files,
+                    self.bot_chat_id,
+                    self.application,
+                    user_metadata={"source": source_name},
+                    media_hashes=media_hashes,
+                )
+        except Exception:
+            log.exception("Failed to handle album")
+        finally:
+            for path in downloaded_paths:
+                cleanup_temp_file(path)
+            if not downloaded_any:
+                log.info("New non photo/video album in channel")
+
+    async def _handle_new_message_event(self, event: EventCommon) -> None:
+        """Process an incoming Telethon single message event."""
+        if getattr(event.message, "grouped_id", None):
+            return
+        if not self._classify_message_media(event.message):
+            return
+        if not await self._is_selected_chat(event):
+            return
+        log = logger.bind(chat_id=event.chat_id, message_id=event.id)
+        if not await self._check_rate_limit(event.chat_id, log):
+            return
+
+        path: str | None = None
+        try:
+            source_name = await self._get_source_name(event)
+            log, file_info = await self._download_media(
+                event.message, log, chat_id=event.chat_id
+            )
+            if file_info:
+                path, basename, media_type = file_info
+                is_dup, media_hash = await self._compute_and_check_duplicate(
+                    path, basename, media_type, source_name, log
+                )
+                if is_dup:
+                    return
+                if stats_module.stats:
+                    await stats_module.stats.record_submission(source_name)
+                if media_type == "photo":
+                    await process_photo(
+                        "New post found with image",
+                        path,
+                        basename,
+                        self.bot_chat_id,
+                        self.application,
+                        user_metadata={"source": source_name},
+                        media_hash=media_hash,
+                    )
+                elif media_type == "video":
+                    await process_video(
+                        "New post found with video",
+                        path,
+                        basename,
+                        self.bot_chat_id,
+                        self.application,
+                        user_metadata={"source": source_name},
+                        media_hash=media_hash,
+                    )
+        except Exception:
+            log.exception("Failed to handle message")
+        finally:
+            cleanup_temp_file(path)
+
     async def start(self) -> None:
         """Start the client and maintain the connection with retries."""
         self._running = True
@@ -245,100 +517,33 @@ class TelegramMemeClient:
         async def handle_album(
             event: EventCommon,
         ) -> None:  # pragma: no cover - telemetry
-            if not await self._is_selected_chat(event):
-                return
-            log = logger.bind(chat_id=event.chat_id, grouped_id=event.grouped_id)
-            if not await self._check_rate_limit(event.chat_id, log):
-                return
-
-            files: list[tuple[str, str, str]] = []
-            source_name = await self._get_source_name(event)
-            try:
-                for message in event.messages:
-                    log, file_info = await self._download_media(message, log)
-                    if file_info:
-                        files.append(file_info)
-                        if stats_module.stats:
-                            await stats_module.stats.record_submission(source_name)
-                if files:
-                    await process_media_group(
-                        "New post found with grouped media",
-                        files,
-                        self.bot_chat_id,
-                        self.application,
-                        user_metadata={"source": source_name},
-                    )
-            except Exception:
-                log.exception("Failed to handle album")
-            finally:
-                for path, _, _ in files:
-                    if path and os.path.exists(path):
-                        os.remove(path)
-                if not files:
-                    log.info("New non photo/video album in channel")
+            await self._handle_album_event(event)
 
         @self.client.on(events.NewMessage())
         async def handle_new_message(
             event: EventCommon,
         ) -> None:  # pragma: no cover - telemetry
-            if not await self._is_selected_chat(event):
-                return
-            log = logger.bind(chat_id=event.chat_id, message_id=event.id)
-            if not await self._check_rate_limit(event.chat_id, log):
-                return
-
-            if getattr(event.message, "grouped_id", None):
-                return
-
-            path = None
-            try:
-                source_name = await self._get_source_name(event)
-                log, file_info = await self._download_media(event.message, log)
-                if file_info:
-                    path, basename, media_type = file_info
-                    if stats_module.stats:
-                        await stats_module.stats.record_submission(source_name)
-                    if media_type == "photo":
-                        await process_photo(
-                            "New post found with image",
-                            path,
-                            basename,
-                            self.bot_chat_id,
-                            self.application,
-                            user_metadata={"source": source_name},
-                        )
-                    elif media_type == "video":
-                        await process_video(
-                            "New post found with video",
-                            path,
-                            basename,
-                            self.bot_chat_id,
-                            self.application,
-                            user_metadata={"source": source_name},
-                        )
-            except Exception:
-                log.exception("Failed to handle message")
-            finally:
-                if path and os.path.exists(path):
-                    os.remove(path)
-                else:
-                    log.info("New non photo/video in channel")
+            await self._handle_new_message_event(event)
 
         retry = 0
         while self._running:
+            analytics_task: asyncio.Task[None] | None = None
             try:
                 await self.client.start()
+                cached_channels = await asyncio.to_thread(
+                    ensure_selected_chats_cached, self._default_selected_chats
+                )
+                self._update_selected_chat_lookup(cached_channels)
                 await self._refresh_selected_chats(force=True)
                 logger.info("TelegramClient started successfully")
-                analytics_task = (
-                    asyncio.create_task(self._channel_analytics_refresh_loop())
-                    if self.analytics_config.enabled
-                    else None
-                )
+                if self.analytics_config.enabled:
+                    analytics_task = asyncio.create_task(
+                        self._channel_analytics_refresh_loop()
+                    )
                 # Resolve and log monitored channels after connecting
                 for ch in self.selected_chats:
                     try:
-                        channel = await self.client.get_entity(ch)
+                        channel = await self.client.get_entity(_parse_channel_peer(ch))
                         title = (
                             getattr(channel, "title", None)
                             or getattr(channel, "username", None)
@@ -348,12 +553,7 @@ class TelegramMemeClient:
                     except Exception as e:  # pragma: no cover - network resolution
                         logger.warning(f"Failed to resolve channel {ch}: {e}")
                 retry = 0
-                try:
-                    await self.client.run_until_disconnected()
-                finally:
-                    if analytics_task is not None:
-                        analytics_task.cancel()
-                        await asyncio.gather(analytics_task, return_exceptions=True)
+                await self.client.run_until_disconnected()
             except asyncio.CancelledError:  # pragma: no cover - task cancellation
                 break
             except Exception as e:
@@ -365,6 +565,10 @@ class TelegramMemeClient:
                 if stats_module.stats:
                     await stats_module.stats.record_client_reconnect()
                 await asyncio.sleep(delay)
+            finally:
+                if analytics_task is not None:
+                    analytics_task.cancel()
+                    await asyncio.gather(analytics_task, return_exceptions=True)
 
     async def stop(self) -> None:
         """Disconnect the Telethon client."""

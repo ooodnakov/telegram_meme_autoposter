@@ -1,9 +1,14 @@
+import datetime
 from types import SimpleNamespace
 
 import pytest
 from pytest_mock import MockerFixture
-import datetime
-from telegram_auto_poster.config import SCHEDULED_PATH
+from telegram_auto_poster.config import (
+    BUCKET_MAIN,
+    DOWNLOADS_PATH,
+    PHOTOS_PATH,
+    SCHEDULED_PATH,
+)
 
 
 @pytest.fixture
@@ -16,6 +21,7 @@ def commands():
 @pytest.fixture
 def mock_bot_and_context(mocker: MockerFixture, commands):
     update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=1),
         message=SimpleNamespace(reply_text=mocker.AsyncMock()),
         effective_message=SimpleNamespace(message_id=1),
     )
@@ -40,28 +46,32 @@ async def test_send_batch_photo_closes_file_and_cleans(
     tmp_path, mocker: MockerFixture, mock_bot_and_context, commands
 ):
     temp_file = tmp_path / "photo.jpg"
+    temp_file.write_bytes(b"data")
     mocker.patch.object(
         commands,
         "list_batch_files",
-        new=mocker.AsyncMock(return_value=["photo.jpg"]),
+        new=mocker.AsyncMock(return_value=["photos/batch_photo.jpg"]),
     )
     mocker.patch(
         "telegram_auto_poster.bot.commands.download_from_minio",
-        return_value=(str(temp_file), "ext"),
+        new=mocker.AsyncMock(return_value=(str(temp_file), "image/jpeg")),
     )
-    mock_file = mocker.mock_open(read_data=b"data")
-    mocker.patch("builtins.open", mock_file)
+    send_single = mocker.patch(
+        "telegram_auto_poster.bot.commands.send_media_to_telegram",
+        new=mocker.AsyncMock(),
+    )
     mock_storage = mocker.patch("telegram_auto_poster.bot.commands.storage")
     mock_storage.get_submission_metadata = mocker.AsyncMock(return_value=None)
     mock_storage.delete_file = mocker.AsyncMock()
     mock_storage.mark_notified = mocker.AsyncMock()
-    mock_stats = mocker.patch("telegram_auto_poster.utils.stats.stats")
+    mock_stats = mocker.patch.object(commands, "stats")
     mock_stats.record_approved = mocker.AsyncMock()
     mock_stats.record_batch_sent = mocker.AsyncMock()
+    mock_stats.record_post_published = mocker.AsyncMock()
+    mock_stats.record_error = mocker.AsyncMock()
     mock_cleanup = mocker.patch("telegram_auto_poster.bot.commands.cleanup_temp_file")
-    _ = mocker.patch(
-        "telegram_auto_poster.bot.commands.notify_user",
-        new=mocker.AsyncMock(),
+    mocker.patch(
+        "telegram_auto_poster.bot.commands.notify_user", new=mocker.AsyncMock()
     )
     mocker.patch.object(commands.db, "decrement_batch_count", new=mocker.AsyncMock())
 
@@ -69,12 +79,15 @@ async def test_send_batch_photo_closes_file_and_cleans(
 
     await commands.send_batch_command(update, context)
 
-    context.bot.send_media_group.assert_awaited_once()
-    sent_args = context.bot.send_media_group.call_args.kwargs
-    assert sent_args["chat_id"] == 123
-    media = sent_args["media"]
-    assert len(media) == 1
-    mock_file().close.assert_called_once()
+    # Single-item batch falls back to send_media_to_telegram (not send_media_group)
+    context.bot.send_media_group.assert_not_awaited()
+    send_single.assert_awaited_once_with(
+        context.bot,
+        [123],
+        str(temp_file),
+        caption=None,
+        supports_streaming=False,
+    )
     mock_cleanup.assert_called_once_with(str(temp_file))
 
 
@@ -116,14 +129,23 @@ async def test_help_command(mocker: MockerFixture, commands, user_id, has_admin)
 
 @pytest.mark.asyncio
 async def test_get_chat_id_command(mocker: MockerFixture, commands):
-    """Test the get_chat_id command."""
-    update = SimpleNamespace(
+    """Test the get_chat_id command under default ru and explicit en locales."""
+    update_ru = SimpleNamespace(
         effective_chat=SimpleNamespace(id=789),
+        effective_user=SimpleNamespace(id=1),
         message=SimpleNamespace(reply_text=mocker.AsyncMock()),
     )
     context = mocker.MagicMock()
-    await commands.get_chat_id_command(update, context)
-    update.message.reply_text.assert_awaited_once_with("This chat ID is: 789")
+    await commands.get_chat_id_command(update_ru, context)
+    update_ru.message.reply_text.assert_awaited_once_with("ID этого чата: 789")
+
+    update_en = SimpleNamespace(
+        effective_chat=SimpleNamespace(id=789),
+        effective_user=SimpleNamespace(id=2, language_code="en"),
+        message=SimpleNamespace(reply_text=mocker.AsyncMock()),
+    )
+    await commands.get_chat_id_command(update_en, context)
+    update_en.message.reply_text.assert_awaited_once_with("This chat ID is: 789")
 
 
 @pytest.mark.asyncio
@@ -131,28 +153,32 @@ async def test_send_batch_video_closes_file_and_cleans(
     tmp_path, mocker: MockerFixture, mock_bot_and_context, commands
 ):
     temp_file = tmp_path / "video.mp4"
+    temp_file.write_bytes(b"data")
     mocker.patch.object(
         commands,
         "list_batch_files",
-        new=mocker.AsyncMock(return_value=["video.mp4"]),
+        new=mocker.AsyncMock(return_value=["videos/batch_video.mp4"]),
     )
     mocker.patch(
         "telegram_auto_poster.bot.commands.download_from_minio",
-        return_value=(str(temp_file), "ext"),
+        new=mocker.AsyncMock(return_value=(str(temp_file), "video/mp4")),
     )
-    mock_file = mocker.mock_open(read_data=b"data")
-    mocker.patch("builtins.open", mock_file)
+    send_single = mocker.patch(
+        "telegram_auto_poster.bot.commands.send_media_to_telegram",
+        new=mocker.AsyncMock(),
+    )
     mock_storage = mocker.patch("telegram_auto_poster.bot.commands.storage")
     mock_storage.get_submission_metadata = mocker.AsyncMock(return_value=None)
     mock_storage.delete_file = mocker.AsyncMock()
     mock_storage.mark_notified = mocker.AsyncMock()
-    mock_stats = mocker.patch("telegram_auto_poster.utils.stats.stats")
+    mock_stats = mocker.patch.object(commands, "stats")
     mock_stats.record_approved = mocker.AsyncMock()
     mock_stats.record_batch_sent = mocker.AsyncMock()
+    mock_stats.record_post_published = mocker.AsyncMock()
+    mock_stats.record_error = mocker.AsyncMock()
     mock_cleanup = mocker.patch("telegram_auto_poster.bot.commands.cleanup_temp_file")
-    _ = mocker.patch(
-        "telegram_auto_poster.bot.commands.notify_user",
-        new=mocker.AsyncMock(),
+    mocker.patch(
+        "telegram_auto_poster.bot.commands.notify_user", new=mocker.AsyncMock()
     )
     mocker.patch.object(commands.db, "decrement_batch_count", new=mocker.AsyncMock())
 
@@ -160,12 +186,14 @@ async def test_send_batch_video_closes_file_and_cleans(
 
     await commands.send_batch_command(update, context)
 
-    context.bot.send_media_group.assert_awaited_once()
-    sent_args = context.bot.send_media_group.call_args.kwargs
-    assert sent_args["chat_id"] == 123
-    media = sent_args["media"]
-    assert len(media) == 1
-    mock_file().close.assert_called_once()
+    context.bot.send_media_group.assert_not_awaited()
+    send_single.assert_awaited_once_with(
+        context.bot,
+        [123],
+        str(temp_file),
+        caption=None,
+        supports_streaming=True,
+    )
     mock_cleanup.assert_called_once_with(str(temp_file))
 
 
@@ -199,15 +227,14 @@ async def test_send_batch_chunks_ten_items_into_one_media_group(
     )
     mock_storage.delete_file = mocker.AsyncMock()
     mock_storage.mark_notified = mocker.AsyncMock()
-    mock_stats = mocker.patch("telegram_auto_poster.utils.stats.stats")
+    mock_stats = mocker.patch.object(commands, "stats")
     mock_stats.record_approved = mocker.AsyncMock()
     mock_stats.record_batch_sent = mocker.AsyncMock()
     mock_stats.record_post_published = mocker.AsyncMock()
     mock_stats.record_error = mocker.AsyncMock()
     mock_cleanup = mocker.patch("telegram_auto_poster.bot.commands.cleanup_temp_file")
-    _ = mocker.patch(
-        "telegram_auto_poster.bot.commands.notify_user",
-        new=mocker.AsyncMock(),
+    mocker.patch(
+        "telegram_auto_poster.bot.commands.notify_user", new=mocker.AsyncMock()
     )
     mocker.patch.object(commands.db, "decrement_batch_count", new=mocker.AsyncMock())
 
@@ -223,11 +250,82 @@ async def test_send_batch_chunks_ten_items_into_one_media_group(
 
 
 @pytest.mark.asyncio
+async def test_send_batch_separates_documents_and_11th_item_fallback(
+    tmp_path, mocker: MockerFixture, mock_bot_and_context, commands
+):
+    """Ensure 11 photos + 1 document never mix docs or send 1-item media groups."""
+    paths = []
+    download_results = []
+    for idx in range(11):
+        f = tmp_path / f"p_{idx}.jpg"
+        f.write_bytes(b"img")
+        paths.append(f"photos/batch_p_{idx}.jpg")
+        download_results.append((str(f), "image/jpeg"))
+    doc = tmp_path / "memo.pdf"
+    doc.write_bytes(b"%PDF")
+    paths.append("photos/batch_memo.pdf")
+    download_results.append((str(doc), "application/pdf"))
+
+    mocker.patch.object(
+        commands, "list_batch_files", new=mocker.AsyncMock(return_value=paths)
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.commands.download_from_minio",
+        side_effect=download_results,
+    )
+    send_single = mocker.patch(
+        "telegram_auto_poster.bot.commands.send_media_to_telegram",
+        new=mocker.AsyncMock(),
+    )
+    mock_storage = mocker.patch("telegram_auto_poster.bot.commands.storage")
+    mock_storage.get_submission_metadata = mocker.AsyncMock(return_value=None)
+    mock_storage.delete_file = mocker.AsyncMock()
+    mock_stats = mocker.patch.object(commands, "stats")
+    mock_stats.record_approved = mocker.AsyncMock()
+    mock_stats.record_batch_sent = mocker.AsyncMock()
+    mock_stats.record_post_published = mocker.AsyncMock()
+    mock_stats.record_error = mocker.AsyncMock()
+    mocker.patch.object(commands.db, "decrement_batch_count", new=mocker.AsyncMock())
+
+    update, context = mock_bot_and_context
+    await commands.send_batch_command(update, context)
+
+    # First 10 photos via send_media_group; 11th photo + 1 PDF document via send_media_to_telegram
+    context.bot.send_media_group.assert_awaited_once()
+    assert len(context.bot.send_media_group.await_args.kwargs["media"]) == 10
+    assert send_single.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_prepare_batch_media_items_cleans_up_on_mid_failure(
+    tmp_path, mocker: MockerFixture, commands
+):
+    first = tmp_path / "first.jpg"
+    first.write_bytes(b"img")
+    mocker.patch(
+        "telegram_auto_poster.bot.commands.download_from_minio",
+        side_effect=[(str(first), "image/jpeg"), RuntimeError("minio boom")],
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.commands.storage.get_submission_metadata",
+        new=mocker.AsyncMock(return_value=None),
+    )
+
+    with pytest.raises(RuntimeError, match="minio boom"):
+        await commands._prepare_batch_media_items(
+            ["photos/first.jpg", "photos/second.jpg"]
+        )
+
+    # First downloaded file must be closed and removed so no FD/temp file leaks
+    assert not first.exists()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "report, expected",
     [
         ("report", "report"),
-        ("", "No statistics available."),
+        ("", "Статистика недоступна."),
     ],
 )
 async def test_stats_command(mocker: MockerFixture, commands, report, expected):
@@ -252,7 +350,7 @@ async def test_stats_command(mocker: MockerFixture, commands, report, expected):
     "response, expected",
     [
         ("reset", "reset"),
-        ("", "Daily statistics have been reset."),
+        ("", "Ежедневная статистика сброшена."),
     ],
 )
 async def test_reset_stats_command(mocker: MockerFixture, commands, response, expected):
@@ -287,7 +385,7 @@ async def test_save_stats_command(mocker: MockerFixture, commands):
     await commands.save_stats_command(update, context)
 
     mock_stats.force_save.assert_awaited_once()
-    update.message.reply_text.assert_awaited_once_with("Stats saved!")
+    update.message.reply_text.assert_awaited_once_with("Статистика сохранена!")
 
 
 @pytest.mark.asyncio
@@ -304,7 +402,7 @@ async def test_stats_command_handles_exception(mocker: MockerFixture, commands):
     await commands.stats_command(update, context)
 
     update.message.reply_text.assert_awaited_once_with(
-        "Sorry, there was an error generating the statistics report."
+        "Извините, произошла ошибка при формировании отчёта статистики."
     )
 
 
@@ -322,7 +420,7 @@ async def test_reset_stats_command_handles_exception(mocker: MockerFixture, comm
     await commands.reset_stats_command(update, context)
 
     update.message.reply_text.assert_awaited_once_with(
-        "Sorry, there was an error resetting the statistics."
+        "Извините, произошла ошибка при сбросе статистики."
     )
 
 
@@ -340,25 +438,180 @@ async def test_save_stats_command_handles_exception(mocker: MockerFixture, comma
     await commands.save_stats_command(update, context)
 
     update.message.reply_text.assert_awaited_once_with(
-        "Sorry, there was an error saving the statistics."
+        "Извините, произошла ошибка при сохранении статистики."
     )
+
+
+@pytest.mark.asyncio
+async def test_ok_command_extracts_reply_path_and_publishes_after_validation(
+    tmp_path, mocker: MockerFixture, commands
+):
+    temp_file = tmp_path / "processed_photo_1.jpg"
+    temp_file.write_bytes(b"jpg")
+    reply_msg = SimpleNamespace(
+        caption=f"New suggestion in bot\nNew post found\n{PHOTOS_PATH}/processed_photo_1.jpg",
+        text=None,
+    )
+    msg = SimpleNamespace(
+        message_id=999,
+        reply_to_message=reply_msg,
+        reply_text=mocker.AsyncMock(),
+    )
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=msg)
+    context = SimpleNamespace(
+        bot=SimpleNamespace(),
+        bot_data={"target_channel_ids": ["@chan"], "prompt_target_channel": False},
+        args=[],
+    )
+    mocker.patch.object(commands, "check_admin_rights", return_value=True)
+    download = mocker.patch.object(
+        commands,
+        "download_from_minio",
+        new=mocker.AsyncMock(return_value=(str(temp_file), "image/jpeg")),
+    )
+    send_media = mocker.patch.object(
+        commands, "send_media_to_telegram", new=mocker.AsyncMock()
+    )
+    mocker.patch.object(commands, "_add_media_hash", new=mocker.AsyncMock())
+    delete = mocker.patch.object(
+        commands.storage, "delete_file", new=mocker.AsyncMock(return_value=True)
+    )
+    mocker.patch.object(
+        commands.storage,
+        "get_submission_metadata",
+        new=mocker.AsyncMock(return_value={"source": "@src"}),
+    )
+    record_approved = mocker.patch.object(
+        commands.stats, "record_approved", new=mocker.AsyncMock()
+    )
+    mocker.patch.object(commands.stats, "record_post_published", new=mocker.AsyncMock())
+
+    await commands.ok_command(update, context)
+
+    download.assert_awaited_once_with(
+        f"{PHOTOS_PATH}/processed_photo_1.jpg", BUCKET_MAIN
+    )
+    send_media.assert_awaited_once_with(
+        context.bot,
+        ["@chan"],
+        str(temp_file),
+        caption=None,
+        supports_streaming=False,
+    )
+    delete.assert_awaited_once_with(f"{PHOTOS_PATH}/processed_photo_1.jpg", BUCKET_MAIN)
+    record_approved.assert_awaited_once_with(
+        "photo", filename="processed_photo_1.jpg", source="@src"
+    )
+    msg.reply_text.assert_awaited_once_with("Post approved!")
+
+    # Empty paths reply uses i18n without UnboundLocalError
+    empty_msg = SimpleNamespace(
+        message_id=1000,
+        reply_to_message=SimpleNamespace(caption="no path here", text=None),
+        reply_text=mocker.AsyncMock(),
+    )
+    await commands.ok_command(
+        SimpleNamespace(effective_user=SimpleNamespace(id=1), message=empty_msg),
+        context,
+    )
+    empty_msg.reply_text.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_send_luba_command_guards_config_and_uses_bucket_main(
+    tmp_path, mocker: MockerFixture, commands
+):
+    msg = SimpleNamespace(reply_text=mocker.AsyncMock())
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=msg)
+    mocker.patch.object(commands, "check_admin_rights", return_value=True)
+
+    # Missing luba_chat
+    await commands.send_luba_command(
+        update, SimpleNamespace(bot=SimpleNamespace(), bot_data={})
+    )
+    msg.reply_text.assert_awaited_once_with("Luba chat is not configured.")
+
+    # Configured luba_chat with video and None mime_type
+    msg.reply_text.reset_mock()
+    video_file = tmp_path / "clip.mp4"
+    video_file.write_bytes(b"mp4")
+    mocker.patch.object(
+        commands.storage,
+        "list_files",
+        new=mocker.AsyncMock(return_value=[f"{DOWNLOADS_PATH}/clip.mp4"]),
+    )
+    download = mocker.patch.object(
+        commands,
+        "download_from_minio",
+        new=mocker.AsyncMock(return_value=(str(video_file), None)),
+    )
+    send_media = mocker.patch.object(
+        commands, "send_media_to_telegram", new=mocker.AsyncMock()
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.commands.asyncio.sleep", new=mocker.AsyncMock()
+    )
+
+    ctx = SimpleNamespace(bot=SimpleNamespace(), bot_data={"luba_chat": "@luba"})
+    await commands.send_luba_command(update, ctx)
+
+    download.assert_awaited_once_with(f"{DOWNLOADS_PATH}/clip.mp4", BUCKET_MAIN)
+    send_media.assert_awaited_once_with(
+        ctx.bot, "@luba", str(video_file), caption=None, supports_streaming=True
+    )
+    msg.reply_text.assert_awaited_once_with("Sent 1 files to Luba.")
+
+
+@pytest.mark.asyncio
+async def test_delete_batch_command_replies_to_effective_message_when_empty(
+    mocker: MockerFixture, commands
+):
+    msg = SimpleNamespace(reply_text=mocker.AsyncMock())
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=msg)
+    bot = SimpleNamespace(send_message=mocker.AsyncMock())
+    context = SimpleNamespace(bot=bot, bot_data={"chat_id": 999})
+    mocker.patch.object(commands, "check_admin_rights", return_value=True)
+    mocker.patch.object(
+        commands.storage, "list_files", new=mocker.AsyncMock(return_value=[])
+    )
+
+    await commands.delete_batch_command(update, context)
+
+    msg.reply_text.assert_awaited_once_with("No files in batch to delete!")
+    bot.send_message.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_post_scheduled_media_job_uses_correct_path(
     mocker: MockerFixture, commands
 ):
-    """Ensure scheduled media job uses full stored paths without re-prefixing."""
+    """Ensure scheduled media job uses full stored paths, notifies submitter, and removes idempotently."""
     scheduled_path = f"{SCHEDULED_PATH}/foo.jpg"
-    mocker.patch.object(
-        commands, "get_due_posts", return_value=[(scheduled_path, 0)]
-    )
+    mocker.patch.object(commands, "get_due_posts", return_value=[(scheduled_path, 0)])
     mocker.patch.object(
         commands,
         "download_from_minio",
         new=mocker.AsyncMock(return_value=("/tmp/foo.jpg", None)),
     )
-    mocker.patch.object(commands, "send_media_to_telegram", new=mocker.AsyncMock())
+    mocker.patch.object(
+        commands.storage,
+        "get_submission_metadata",
+        new=mocker.AsyncMock(
+            return_value={
+                "user_id": 77,
+                "message_id": 12,
+                "notified": False,
+                "source": "@u",
+            }
+        ),
+    )
+    send_media = mocker.patch.object(
+        commands, "send_media_to_telegram", new=mocker.AsyncMock()
+    )
+    notify = mocker.patch.object(commands, "notify_user", new=mocker.AsyncMock())
+    mark_notified = mocker.patch.object(
+        commands.storage, "mark_notified", new=mocker.AsyncMock()
+    )
     mocker.patch.object(commands.storage, "delete_file", new=mocker.AsyncMock())
     mocker.patch.object(commands.db, "remove_scheduled_post")
 
@@ -371,6 +624,12 @@ async def test_post_scheduled_media_job_uses_correct_path(
     commands.download_from_minio.assert_awaited_once_with(
         scheduled_path, commands.BUCKET_MAIN
     )
+    assert (
+        send_media.await_args.kwargs["caption"]
+        == commands.CONFIG.branding.suggestion_caption
+    )
+    notify.assert_awaited_once()
+    mark_notified.assert_awaited_once_with(scheduled_path)
     commands.storage.delete_file.assert_awaited_once_with(
         scheduled_path, commands.BUCKET_MAIN
     )
@@ -378,8 +637,53 @@ async def test_post_scheduled_media_job_uses_correct_path(
 
 
 @pytest.mark.asyncio
-async def test_schedule_command_converts_timezone(mocker: MockerFixture, commands):
-    reply = SimpleNamespace(caption=f"{SCHEDULED_PATH}/foo.jpg")
+async def test_post_scheduled_media_job_removes_even_if_delete_fails(
+    mocker: MockerFixture, commands
+):
+    """Prevent infinite reposting when MinIO deletion fails after delivery."""
+    scheduled_path = f"{SCHEDULED_PATH}/bar.jpg"
+    mocker.patch.object(commands, "get_due_posts", return_value=[(scheduled_path, 0)])
+    mocker.patch.object(
+        commands,
+        "download_from_minio",
+        new=mocker.AsyncMock(return_value=("/tmp/bar.jpg", None)),
+    )
+    mocker.patch.object(
+        commands.storage,
+        "get_submission_metadata",
+        new=mocker.AsyncMock(return_value=None),
+    )
+    mocker.patch.object(commands, "send_media_to_telegram", new=mocker.AsyncMock())
+    mocker.patch.object(
+        commands.storage,
+        "delete_file",
+        new=mocker.AsyncMock(side_effect=RuntimeError("minio down")),
+    )
+    remove = mocker.patch.object(commands.db, "remove_scheduled_post")
+
+    context = SimpleNamespace(
+        bot=SimpleNamespace(), bot_data={"target_channel_ids": ["@ch"]}
+    )
+    await commands.post_scheduled_media_job(context)
+
+    remove.assert_called_once_with(scheduled_path)
+
+
+@pytest.mark.asyncio
+async def test_schedule_command_converts_timezone_and_uses_move_file(
+    mocker: MockerFixture, commands
+):
+    mocker.patch.object(commands.CONFIG, "timezone", "Europe/Moscow", create=True)
+    # Also ensure timezone module sees Europe/Moscow via get_config
+    import telegram_auto_poster.config as config_mod
+
+    cfg = config_mod.get_config()
+    mocker.patch.object(cfg, "timezone", "Europe/Moscow")
+
+    reply = SimpleNamespace(
+        caption=f"New suggestion in bot\nNew post found\n{PHOTOS_PATH}/foo.jpg",
+        text=None,
+    )
     message = SimpleNamespace(
         text="/schedule 2024-01-02 03:04",
         reply_to_message=reply,
@@ -388,13 +692,34 @@ async def test_schedule_command_converts_timezone(mocker: MockerFixture, command
     update = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=message)
     context = SimpleNamespace(args=["2024-01-02", "03:04"])
     mocker.patch.object(commands, "check_admin_rights", return_value=True)
+    add_hash = mocker.patch.object(commands, "_add_media_hash", new=mocker.AsyncMock())
+    move_file = mocker.patch.object(
+        commands.storage, "move_file", new=mocker.AsyncMock(return_value=True)
+    )
     add_post = mocker.patch.object(commands.db, "add_scheduled_post")
 
     await commands.schedule_command(update, context)
 
-    expected_ts = int(datetime.datetime(2024, 1, 2, 0, 4, tzinfo=commands.UTC).timestamp())
+    expected_ts = int(
+        datetime.datetime(2024, 1, 2, 0, 4, tzinfo=commands.UTC).timestamp()
+    )
+    add_hash.assert_awaited_once()
+    move_file.assert_awaited_once_with(
+        f"{PHOTOS_PATH}/foo.jpg", f"{SCHEDULED_PATH}/foo.jpg", bucket_name=BUCKET_MAIN
+    )
     add_post.assert_called_once_with(expected_ts, f"{SCHEDULED_PATH}/foo.jpg")
     message.reply_text.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_schedule_command_handles_none_message(mocker: MockerFixture, commands):
+    update = SimpleNamespace(
+        effective_user=SimpleNamespace(id=1),
+        message=None,
+        effective_message=None,
+    )
+    context = SimpleNamespace(args=["2024-01-02", "03:04"])
+    await commands.schedule_command(update, context)
 
 
 @pytest.mark.asyncio

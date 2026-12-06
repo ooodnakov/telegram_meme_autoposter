@@ -34,8 +34,8 @@ async def test_schedule_browser_navigation_wraps(
         answer=mocker.AsyncMock(),
         from_user=SimpleNamespace(id=1),
     )
-    update = SimpleNamespace(callback_query=query)
-    context = SimpleNamespace(bot=SimpleNamespace())
+    update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1))
+    context = SimpleNamespace(bot=SimpleNamespace(), bot_data={"admin_ids": [1]})
 
     await schedule_browser_callback(update, context)
 
@@ -74,8 +74,8 @@ async def test_schedule_browser_unschedule_removes_and_shows_next(
         answer=mocker.AsyncMock(),
         from_user=SimpleNamespace(id=1),
     )
-    update = SimpleNamespace(callback_query=query)
-    context = SimpleNamespace(bot=SimpleNamespace())
+    update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1))
+    context = SimpleNamespace(bot=SimpleNamespace(), bot_data={"admin_ids": [1]})
 
     await schedule_browser_callback(update, context)
 
@@ -119,8 +119,10 @@ async def test_schedule_browser_push_sends_and_shows_next(mocker: MockerFixture)
         answer=mocker.AsyncMock(),
         from_user=SimpleNamespace(id=1),
     )
-    update = SimpleNamespace(callback_query=query)
-    context = SimpleNamespace(bot=SimpleNamespace(), bot_data={"target_channel_ids": [99]})
+    update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1))
+    context = SimpleNamespace(
+        bot=SimpleNamespace(), bot_data={"admin_ids": [1], "target_channel_ids": [99]}
+    )
 
     await schedule_browser_callback(update, context)
 
@@ -129,6 +131,163 @@ async def test_schedule_browser_push_sends_and_shows_next(mocker: MockerFixture)
         context.bot, [99], "/tmp/t.mp4", caption=None, supports_streaming=True
     )
     preview.assert_awaited_once_with(context.bot, 1, "p1.mp4", 0, [99], False)
+
+
+@pytest.mark.asyncio
+async def test_schedule_browser_push_classifies_scheduled_photo_as_photo(
+    mocker: MockerFixture,
+):
+    """BOT-19: scheduled/pic.jpg must be recorded in stats as 'photo', not 'video'."""
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.db.get_scheduled_posts",
+        side_effect=[[("scheduled/pic.jpg", 100)], []],
+    )
+    mocker.patch("telegram_auto_poster.bot.callbacks.db.remove_scheduled_post")
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.db.get_scheduled_time", return_value=100
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.storage.file_exists",
+        new=mocker.AsyncMock(return_value=False),
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.storage.get_submission_metadata",
+        new=mocker.AsyncMock(return_value=None),
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.download_from_minio",
+        new=mocker.AsyncMock(return_value=("/tmp/pic.jpg", None)),
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.send_media_to_telegram",
+        new=mocker.AsyncMock(),
+    )
+    mocker.patch("telegram_auto_poster.bot.callbacks.cleanup_temp_file")
+    record_approved = mocker.patch(
+        "telegram_auto_poster.bot.callbacks.stats.record_approved",
+        new=mocker.AsyncMock(),
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.stats.record_post_published",
+        new=mocker.AsyncMock(),
+    )
+
+    message = SimpleNamespace(
+        chat_id=1,
+        photo=[object()],
+        caption="scheduled/pic.jpg",
+        delete=mocker.AsyncMock(),
+        edit_caption=mocker.AsyncMock(),
+        edit_text=mocker.AsyncMock(),
+    )
+    query = SimpleNamespace(
+        data="/sch_push:0",
+        message=message,
+        answer=mocker.AsyncMock(),
+        from_user=SimpleNamespace(id=1),
+    )
+    update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1))
+    context = SimpleNamespace(
+        bot=SimpleNamespace(), bot_data={"admin_ids": [1], "target_channel_ids": [99]}
+    )
+
+    await schedule_browser_callback(update, context)
+
+    record_approved.assert_awaited_once_with("photo", filename="pic.jpg", source=None)
+    # BOT-4: Media preview edits caption, never edit_text
+    message.edit_caption.assert_awaited_once_with("No posts scheduled.")
+    message.edit_text.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_schedule_browser_push_empty_target_channels_preserves_post(
+    mocker: MockerFixture,
+):
+    """BOT-5: Missing target_channel_ids must NOT delete or unschedule the post."""
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.db.get_scheduled_posts",
+        return_value=[("scheduled/a.jpg", 0)],
+    )
+    remove = mocker.patch("telegram_auto_poster.bot.callbacks.db.remove_scheduled_post")
+    delete = mocker.patch(
+        "telegram_auto_poster.bot.callbacks.storage.delete_file",
+        new=mocker.AsyncMock(),
+    )
+    message = SimpleNamespace(
+        chat_id=1,
+        caption="scheduled/a.jpg",
+        reply_text=mocker.AsyncMock(),
+        edit_caption=mocker.AsyncMock(),
+    )
+    query = SimpleNamespace(
+        data="/sch_push:0",
+        message=message,
+        answer=mocker.AsyncMock(),
+        from_user=SimpleNamespace(id=1),
+    )
+    update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1))
+    context = SimpleNamespace(
+        bot=SimpleNamespace(), bot_data={"admin_ids": [1], "target_channel_ids": []}
+    )
+
+    await schedule_browser_callback(update, context)
+
+    message.reply_text.assert_awaited_once_with("Target channel ID not set!")
+    remove.assert_not_called()
+    delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_schedule_browser_guards_negative_index_and_concurrent_shift(
+    mocker: MockerFixture,
+):
+    """BOT-20: Negative index and concurrent caption mismatch never target the wrong post."""
+    # Negative index rejected
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.db.get_scheduled_posts",
+        return_value=[("scheduled/a.jpg", 0)],
+    )
+    remove = mocker.patch("telegram_auto_poster.bot.callbacks.db.remove_scheduled_post")
+    message = SimpleNamespace(
+        chat_id=1,
+        photo=[object()],
+        caption=None,
+        edit_caption=mocker.AsyncMock(),
+        reply_text=mocker.AsyncMock(),
+    )
+    query = SimpleNamespace(
+        data="/sch_unschedule:-1",
+        message=message,
+        answer=mocker.AsyncMock(),
+        from_user=SimpleNamespace(id=1),
+    )
+    update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1))
+    context = SimpleNamespace(bot=SimpleNamespace(), bot_data={"admin_ids": [1]})
+
+    await schedule_browser_callback(update, context)
+    remove.assert_not_called()
+    message.edit_caption.assert_awaited_once_with("No posts scheduled.")
+
+    # Concurrent removal of displayed caption item must not remove another item at idx=0
+    message2 = SimpleNamespace(
+        chat_id=1,
+        photo=[object()],
+        caption="scheduled/already_removed.jpg",
+        edit_caption=mocker.AsyncMock(),
+        reply_text=mocker.AsyncMock(),
+    )
+    query2 = SimpleNamespace(
+        data="/sch_unschedule:0",
+        message=message2,
+        answer=mocker.AsyncMock(),
+        from_user=SimpleNamespace(id=1),
+    )
+    await schedule_browser_callback(
+        SimpleNamespace(callback_query=query2, effective_user=SimpleNamespace(id=1)),
+        context,
+    )
+    remove.assert_not_called()
+    message2.edit_caption.assert_awaited_once_with("No posts scheduled.")
 
 
 @pytest.mark.asyncio
@@ -159,8 +318,8 @@ async def test_schedule_browser_unschedule_last_shows_none(mocker: MockerFixture
         answer=mocker.AsyncMock(),
         from_user=SimpleNamespace(id=1),
     )
-    update = SimpleNamespace(callback_query=query)
-    context = SimpleNamespace(bot=SimpleNamespace())
+    update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1))
+    context = SimpleNamespace(bot=SimpleNamespace(), bot_data={"admin_ids": [1]})
 
     await schedule_browser_callback(update, context)
 
@@ -185,8 +344,8 @@ async def test_schedule_browser_invalid_index(mocker: MockerFixture, data):
         answer=mocker.AsyncMock(),
         from_user=SimpleNamespace(id=1),
     )
-    update = SimpleNamespace(callback_query=query)
-    context = SimpleNamespace(bot=SimpleNamespace(), bot_data={})
+    update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=1))
+    context = SimpleNamespace(bot=SimpleNamespace(), bot_data={"admin_ids": [1]})
 
     await schedule_browser_callback(update, context)
 
