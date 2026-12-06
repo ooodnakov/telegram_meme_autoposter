@@ -1072,3 +1072,167 @@ def test_pwa_assets_are_public_and_return_404_when_missing(
             assert resp.status_code == 200
             assert resp.headers["content-type"].startswith(mime)
             assert resp.content == content
+
+
+def test_gzip_compresses_large_json_and_bypasses_sse_stream(
+    mocker, auth_client: TestClient
+):
+    large_events = [
+        {
+            "timestamp": f"2026-12-06T10:{i:02d}:00+00:00",
+            "action": "push_post",
+            "origin": "web",
+            "actor": "admin",
+            "items": [
+                {
+                    "path": f"{PHOTOS_PATH}/processed_{i}.jpg",
+                    "name": f"processed_{i}.jpg",
+                    "media_type": "photo",
+                    "submitter": {"source": "@memes"},
+                }
+            ],
+            "extra": {"note": f"Repeated event payload entry {i} " * 4},
+        }
+        for i in range(15)
+    ]
+    mocker.patch(
+        "telegram_auto_poster.web.app._get_events_payload",
+        new=mocker.AsyncMock(
+            return_value={
+                "items": large_events,
+                "page": 1,
+                "per_page": 50,
+                "total_pages": 1,
+                "total_items": len(large_events),
+                "origins": ["web"],
+            }
+        ),
+    )
+
+    resp_json = auth_client.get("/api/events", headers={"Accept-Encoding": "gzip"})
+    assert resp_json.status_code == 200
+    assert resp_json.headers.get("content-encoding") == "gzip"
+    assert len(resp_json.json()["items"]) == 15
+
+    mocker.patch(
+        "telegram_auto_poster.web.app._get_stream_snapshot",
+        new=mocker.AsyncMock(
+            return_value={
+                "suggestions_count": 1,
+                "posts_count": 2,
+                "batch_count": 0,
+                "scheduled_count": 0,
+                "trash_count": 0,
+                "latest_event_ts": None,
+            }
+        ),
+    )
+    resp_sse = auth_client.get(
+        "/api/stream?once=1", headers={"Accept-Encoding": "gzip"}
+    )
+    assert resp_sse.status_code == 200
+    assert resp_sse.headers["content-type"].startswith("text/event-stream")
+    assert "content-encoding" not in resp_sse.headers
+
+
+def test_immutable_assets_and_nocache_spa_shell(monkeypatch, tmp_path):
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text(
+        "<!doctype html><html><head></head><body>ok</body></html>", encoding="utf-8"
+    )
+    (assets_dir / "index-abc123.js").write_text(
+        "console.log('cached asset');", encoding="utf-8"
+    )
+
+    monkeypatch.setattr(web_app_module, "FRONTEND_DIST_DIR", dist_dir)
+    monkeypatch.setattr(web_app_module, "FRONTEND_INDEX", dist_dir / "index.html")
+    web_app_module._FRONTEND_INDEX_CACHE.clear()
+
+    asset_route = next(
+        route
+        for route in app.routes
+        if getattr(route, "name", None) == "frontend_assets"
+    )
+    monkeypatch.setattr(asset_route.app, "directory", str(assets_dir))
+    monkeypatch.setattr(asset_route.app, "all_directories", [str(assets_dir)])
+
+    with TestClient(app) as client:
+        html_resp = client.get("/login")
+        assert html_resp.status_code == 200
+        assert html_resp.headers.get("cache-control") == "no-cache"
+
+        asset_resp = client.get("/assets/index-abc123.js")
+        assert asset_resp.status_code == 200
+        assert (
+            asset_resp.headers.get("cache-control")
+            == "public, max-age=31536000, immutable"
+        )
+
+
+@pytest.mark.asyncio
+async def test_posts_counts_cache_and_single_flight_coalescing(mocker):
+    class _MemCache:
+        def __init__(self) -> None:
+            self.store: dict[str, str] = {}
+            self.get_calls: list[str] = []
+
+        async def get(self, key: str) -> str | None:
+            self.get_calls.append(key)
+            return self.store.get(key)
+
+        async def setex(self, key: str, _ttl: int, value: str) -> None:
+            self.store[key] = value
+
+        async def delete(self, *keys: str) -> None:
+            for key in keys:
+                self.store.pop(key, None)
+
+    mem_cache = _MemCache()
+    mocker.patch(
+        "telegram_auto_poster.web.app.get_async_redis_client",
+        return_value=mem_cache,
+    )
+
+    list_calls = 0
+
+    async def slow_list_media(_prefix: str, **_kwargs):
+        nonlocal list_calls
+        list_calls += 1
+        await asyncio.sleep(0.02)
+        return [f"{PHOTOS_PATH}/processed_1.jpg", f"{PHOTOS_PATH}/processed_2.jpg"]
+
+    mocker.patch(
+        "telegram_auto_poster.web.app._list_media", side_effect=slow_list_media
+    )
+    mocker.patch(
+        "telegram_auto_poster.web.app._get_metas_for_paths",
+        new=mocker.AsyncMock(
+            return_value=[
+                (f"{PHOTOS_PATH}/processed_1.jpg", {"user_id": 77}),
+                (f"{PHOTOS_PATH}/processed_2.jpg", {"source": "@memes"}),
+            ]
+        ),
+    )
+
+    # Concurrent cold misses coalesce into a single rebuild
+    res_a, res_b = await asyncio.gather(
+        web_app_module._collect_all_post_summary_groups(),
+        web_app_module._collect_all_post_summary_groups(),
+    )
+    assert list_calls == 1
+    assert len(res_a) == 2 and len(res_b) == 2
+
+    # Lightweight counts read hits ONLY the counts key, not the full summary blob
+    mem_cache.get_calls.clear()
+    (
+        posts_count,
+        suggestions_count,
+    ) = await web_app_module._get_post_and_suggestion_counts()
+    assert (posts_count, suggestions_count) == (1, 1)
+    assert mem_cache.get_calls == [web_app_module._posts_counts_cache_key()]
+
+    # Invalidation clears both keys
+    await web_app_module._invalidate_posts_summary_cache()
+    assert mem_cache.store == {}

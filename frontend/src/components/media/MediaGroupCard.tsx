@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type Ref } from "react";
+import { memo, useState, type ReactNode, type Ref } from "react";
 import {
   Check,
   CheckCheck,
@@ -52,7 +52,7 @@ export interface MediaGroupCardProps {
   onLightboxOpenChange?: (open: boolean) => void;
 }
 
-export function MediaGroupCard({
+export const MediaGroupCard = memo(function MediaGroupCard({
   group,
   actions,
   actionsColumns = 2,
@@ -253,6 +253,7 @@ export function MediaGroupCard({
                   src={tile.url}
                   alt={tile.caption || caption || tile.name}
                   loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-cover transition-transform duration-150 group-hover/tile:scale-[1.015] motion-reduce:transition-none"
                 />
               ) : (
@@ -355,6 +356,7 @@ export function MediaGroupCard({
                     src={activeItem.url}
                     alt={caption || activeItem.name}
                     loading="lazy"
+                    decoding="async"
                     className={
                       isGrid || isHorizontal
                         ? "h-full w-full object-cover"
@@ -506,6 +508,7 @@ export function MediaGroupCard({
                       src={item.url}
                       alt=""
                       loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -613,7 +616,7 @@ export function MediaGroupCard({
       data-view-mode={isChat ? "chat" : "grid"}
       data-focused={focused ? "true" : undefined}
       data-selected={selected ? "true" : undefined}
-      className={cn("group/card flex flex-col", className)}
+      className={cn("tg-feed-card group/card flex flex-col", className)}
     >
       {isChat ? (
         <>
@@ -657,14 +660,16 @@ export function MediaGroupCard({
         </>
       )}
 
-      <MediaLightbox
-        items={items}
-        initialIndex={safeIndex}
-        open={lightboxOpen}
-        onOpenChange={setLightboxOpen}
-        groupCaption={group.caption}
-        groupSource={group.source}
-      />
+      {lightboxOpen ? (
+        <MediaLightbox
+          items={items}
+          initialIndex={safeIndex}
+          open={lightboxOpen}
+          onOpenChange={setLightboxOpen}
+          groupCaption={group.caption}
+          groupSource={group.source}
+        />
+      ) : null}
     </article>
   );
-}
+});

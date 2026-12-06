@@ -4,6 +4,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Navigate,
   Outlet,
   type RouterHistory,
@@ -14,18 +15,24 @@ import { ApiError } from "@/lib/api";
 import { useSession } from "@/providers/SessionProvider";
 
 const LoginPage = lazy(() => import("@/pages/LoginPage"));
-const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
-const SwipeReviewPage = lazy(() => import("@/pages/SwipeReviewPage"));
-const SuggestionsPage = lazy(() => import("@/pages/SuggestionsPage"));
-const PostsPage = lazy(() => import("@/pages/PostsPage"));
-const BatchPage = lazy(() => import("@/pages/BatchPage"));
-const QueuePage = lazy(() => import("@/pages/QueuePage"));
-const TrashPage = lazy(() => import("@/pages/TrashPage"));
-const StatsPage = lazy(() => import("@/pages/StatsPage"));
-const LeaderboardPage = lazy(() => import("@/pages/LeaderboardPage"));
-const JobsPage = lazy(() => import("@/pages/JobsPage"));
-const EventsPage = lazy(() => import("@/pages/EventsPage"));
-const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
+const DashboardPage = lazyRouteComponent(() => import("@/pages/DashboardPage"));
+const SwipeReviewPage = lazyRouteComponent(
+  () => import("@/pages/SwipeReviewPage"),
+);
+const SuggestionsPage = lazyRouteComponent(
+  () => import("@/pages/SuggestionsPage"),
+);
+const PostsPage = lazyRouteComponent(() => import("@/pages/PostsPage"));
+const BatchPage = lazyRouteComponent(() => import("@/pages/BatchPage"));
+const QueuePage = lazyRouteComponent(() => import("@/pages/QueuePage"));
+const TrashPage = lazyRouteComponent(() => import("@/pages/TrashPage"));
+const StatsPage = lazyRouteComponent(() => import("@/pages/StatsPage"));
+const LeaderboardPage = lazyRouteComponent(
+  () => import("@/pages/LeaderboardPage"),
+);
+const JobsPage = lazyRouteComponent(() => import("@/pages/JobsPage"));
+const EventsPage = lazyRouteComponent(() => import("@/pages/EventsPage"));
+const SettingsPage = lazyRouteComponent(() => import("@/pages/SettingsPage"));
 const NotFoundPage = lazy(() => import("@/pages/NotFoundPage"));
 
 export interface PaginatedSearch {

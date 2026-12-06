@@ -35,9 +35,6 @@ export default defineConfig({
           if (id.includes("node_modules/echarts") || id.includes("node_modules/zrender")) {
             return "vendor-echarts";
           }
-          if (id.includes("node_modules/motion")) {
-            return "vendor-motion";
-          }
           if (id.includes("node_modules/@tanstack")) {
             return "vendor-tanstack";
           }

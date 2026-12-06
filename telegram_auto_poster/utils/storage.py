@@ -3,6 +3,7 @@
 import asyncio
 import os
 import time
+from collections.abc import Sequence
 from datetime import timedelta
 from inspect import iscoroutinefunction
 from typing import Any, Mapping
@@ -480,6 +481,74 @@ class MinioStorage:
                 return meta
         return None
 
+    async def get_submission_metadata_bulk(
+        self,
+        object_names: Sequence[str],
+        *,
+        chunk_size: int = 500,
+    ) -> list[dict[str, object] | None]:
+        """Return metadata for multiple stored objects using pipelined Valkey reads."""
+
+        if not object_names:
+            return []
+
+        names = list(object_names)
+        results: list[dict[str, object] | None] = [None] * len(names)
+        candidate_lists = [_metadata_candidates(name) for name in names]
+
+        try:
+            r = get_async_redis_client()
+            pipeline_fn = getattr(r, "pipeline", None)
+            if callable(pipeline_fn):
+                step = max(1, chunk_size)
+                for start in range(0, len(names), step):
+                    chunk_candidates = candidate_lists[start : start + step]
+                    try:
+                        pipe = pipeline_fn(transaction=False)
+                    except TypeError:
+                        pipe = pipeline_fn()
+                    hgetall_fn = getattr(pipe, "hgetall", None)
+                    execute_fn = getattr(pipe, "execute", None)
+                    if not callable(hgetall_fn) or not callable(execute_fn):
+                        raise AttributeError("pipeline does not support hgetall")
+                    for candidates in chunk_candidates:
+                        for candidate in candidates:
+                            hgetall_fn(_redis_key("submissions", candidate))
+                    raw_responses = await execute_fn()
+                    cursor = 0
+                    for offset, candidates in enumerate(chunk_candidates):
+                        slice_end = cursor + len(candidates)
+                        candidate_rows = raw_responses[cursor:slice_end]
+                        cursor = slice_end
+                        found_meta: dict[str, object] | None = None
+                        for candidate, data in zip(candidates, candidate_rows):
+                            if data:
+                                meta = _deserialize_submission_metadata(data)
+                                self.submission_metadata[candidate] = meta
+                                found_meta = meta
+                                break
+                        if found_meta is None:
+                            for candidate in candidates:
+                                self.submission_metadata.pop(candidate, None)
+                        results[start + offset] = found_meta
+                return results
+        except AttributeError:
+            pass
+        except Exception as e:
+            logger.error(f"Failed to bulk-get submission metadata from Redis: {e}")
+            for idx, candidates in enumerate(candidate_lists):
+                for candidate in candidates:
+                    meta = self.submission_metadata.get(candidate)
+                    if meta:
+                        results[idx] = meta
+                        break
+            return results
+
+        fetched = await asyncio.gather(
+            *[self.get_submission_metadata(name) for name in names]
+        )
+        return list(fetched)
+
     async def resolve_submission_metadata_key(self, object_name: str) -> str:
         """Return the best metadata key for ``object_name``."""
 
@@ -487,7 +556,7 @@ class MinioStorage:
         try:
             r = get_async_redis_client()
             for name in candidates:
-                if await r.hgetall(_redis_key("submissions", name)):
+                if await r.exists(_redis_key("submissions", name)):
                     return name
             return object_name
         except Exception as e:

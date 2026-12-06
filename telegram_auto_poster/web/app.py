@@ -23,6 +23,7 @@ from typing import (
     TypedDict,
 )
 from urllib.parse import urlparse
+from weakref import WeakKeyDictionary
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
@@ -38,7 +39,9 @@ from loguru import logger
 from miniopy_async.error import MinioException, S3Error
 from pydantic import BaseModel, Field
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 from telegram import Bot
 from telegram.error import TelegramError
 from valkey.exceptions import ValkeyError
@@ -199,11 +202,15 @@ ALLOWED_PYDOC_MODULES = frozenset(
 METADATA_LOOKUP_BATCH_SIZE = 50
 POSTS_SUMMARY_CACHE_TTL_SECONDS = 30
 POSTS_SUMMARY_CACHE_KEY = "web:posts:summary:v1"
+POSTS_SUMMARY_COUNTS_CACHE_KEY = "web:posts:summary:counts:v1"
 MAX_BULK_ACTION_GROUPS = 100
 MAX_CAPTION_LENGTH = 1024
 SSE_POLL_INTERVAL_SECONDS = 5.0
 SSE_HEARTBEAT_INTERVAL_SECONDS = 20.0
 _FRONTEND_INDEX_CACHE: dict[Path, tuple[int, str]] = {}
+_POSTS_SUMMARY_INFLIGHT: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Task[list[dict[str, object]]]
+] = WeakKeyDictionary()
 
 
 class ActionRequest(BaseModel):
@@ -602,6 +609,32 @@ def _get_shutdown_event(request: Request) -> asyncio.Event:
     return asyncio.Event()
 
 
+class _SSEAwareGZipMiddleware:
+    """Compress HTTP responses with GZip while bypassing SSE streams."""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 500) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope.get("path") == "/api/stream":
+            await self.app(scope, receive, send)
+            return
+        await self.gzip(scope, receive, send)
+
+
+class _ImmutableStaticFiles(StaticFiles):
+    """Serve content-hashed Vite bundles with long-lived immutable caching."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers.setdefault(
+                "Cache-Control", "public, max-age=31536000, immutable"
+            )
+        return response
+
+
 app = FastAPI(title="Telegram Autoposter Admin", lifespan=lifespan)
 app.add_middleware(AuthMiddleware)
 app.add_middleware(
@@ -610,10 +643,11 @@ app.add_middleware(
     https_only=_is_https_only(),
     same_site="lax",
 )
+app.add_middleware(_SSEAwareGZipMiddleware, minimum_size=500)
 
 app.mount(
     "/assets",
-    StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets"), check_dir=False),
+    _ImmutableStaticFiles(directory=str(FRONTEND_DIST_DIR / "assets"), check_dir=False),
     name="frontend_assets",
 )
 
@@ -1100,6 +1134,32 @@ def _posts_cache_key() -> str:
     return f"{prefix}:{POSTS_SUMMARY_CACHE_KEY}" if prefix else POSTS_SUMMARY_CACHE_KEY
 
 
+def _posts_counts_cache_key() -> str:
+    """Return the Valkey key storing lightweight post/suggestion counts."""
+
+    prefix = CONFIG.valkey.prefix.strip(":")
+    return (
+        f"{prefix}:{POSTS_SUMMARY_COUNTS_CACHE_KEY}"
+        if prefix
+        else POSTS_SUMMARY_COUNTS_CACHE_KEY
+    )
+
+
+def _count_post_and_suggestion_groups(
+    groups: Sequence[Mapping[str, object]],
+) -> tuple[int, int]:
+    """Return ``(posts_count, suggestions_count)`` for grouped summaries."""
+
+    suggestions_count = sum(
+        1
+        for group in groups
+        for submitter in [group.get("submitter")]
+        if isinstance(submitter, dict) and submitter.get("is_suggestion")
+    )
+    posts_count = len(groups) - suggestions_count
+    return posts_count, suggestions_count
+
+
 async def _get_cached_posts_summary_groups() -> list[dict[str, object]] | None:
     """Return cached summary groups when available."""
 
@@ -1116,28 +1176,69 @@ async def _get_cached_posts_summary_groups() -> list[dict[str, object]] | None:
     return None
 
 
-async def _store_cached_posts_summary_groups(
-    groups: Sequence[dict[str, object]],
-) -> None:
-    """Persist summary groups for reuse across requests."""
+async def _get_cached_post_and_suggestion_counts() -> tuple[int, int] | None:
+    """Return cached ``(posts_count, suggestions_count)`` without parsing full groups."""
 
     try:
         cache = get_async_redis_client()
-        await cache.setex(
-            _posts_cache_key(),
-            POSTS_SUMMARY_CACHE_TTL_SECONDS,
-            json.dumps(groups),
+        payload = await cache.get(_posts_counts_cache_key())
+        if not payload:
+            return None
+        parsed = json.loads(payload)
+        if isinstance(parsed, dict):
+            posts_count = parsed.get("posts_count")
+            suggestions_count = parsed.get("suggestions_count")
+            if isinstance(posts_count, int) and isinstance(suggestions_count, int):
+                return posts_count, suggestions_count
+    except Exception:
+        logger.exception("Failed to read cached posts summary counts")
+    return None
+
+
+async def _store_cached_posts_summary_groups(
+    groups: Sequence[dict[str, object]],
+) -> None:
+    """Persist summary groups and lightweight counts for reuse across requests."""
+
+    posts_count, suggestions_count = _count_post_and_suggestion_groups(groups)
+    counts_payload = json.dumps(
+        {"posts_count": posts_count, "suggestions_count": suggestions_count},
+        separators=(",", ":"),
+    )
+    try:
+        cache = get_async_redis_client()
+        await asyncio.gather(
+            cache.setex(
+                _posts_cache_key(),
+                POSTS_SUMMARY_CACHE_TTL_SECONDS,
+                json.dumps(groups, separators=(",", ":")),
+            ),
+            cache.setex(
+                _posts_counts_cache_key(),
+                POSTS_SUMMARY_CACHE_TTL_SECONDS,
+                counts_payload,
+            ),
         )
     except Exception:
         logger.exception("Failed to cache posts summary groups")
 
 
 async def _invalidate_posts_summary_cache() -> None:
-    """Clear cached summary groups after queue mutations."""
+    """Clear cached summary groups and counts after queue mutations."""
 
     try:
+        _POSTS_SUMMARY_INFLIGHT.pop(asyncio.get_running_loop(), None)
+    except RuntimeError:
+        pass
+    try:
         cache = get_async_redis_client()
-        await cache.delete(_posts_cache_key())
+        try:
+            await cache.delete(_posts_cache_key(), _posts_counts_cache_key())
+        except TypeError:
+            await asyncio.gather(
+                cache.delete(_posts_cache_key()),
+                cache.delete(_posts_counts_cache_key()),
+            )
     except Exception:
         logger.exception("Failed to invalidate cached posts summary groups")
 
@@ -1154,12 +1255,8 @@ class _TrashSummaryGroupBucket(TypedDict):
     expires_at: str | None
 
 
-async def _collect_all_post_summary_groups() -> list[dict[str, object]]:
-    """Collect all processed post groups, using Valkey cache when available."""
-
-    cached = await _get_cached_posts_summary_groups()
-    if cached is not None:
-        return cached
+async def _rebuild_all_post_summary_groups() -> list[dict[str, object]]:
+    """Rebuild processed post summary groups from storage and cache them."""
 
     objects = await _list_media("processed")
     meta_items = await _get_metas_for_paths(objects)
@@ -1187,6 +1284,37 @@ async def _collect_all_post_summary_groups() -> list[dict[str, object]]:
     return posts
 
 
+async def _collect_all_post_summary_groups() -> list[dict[str, object]]:
+    """Collect all processed post groups with Valkey caching and single-flight coalescing."""
+
+    cached = await _get_cached_posts_summary_groups()
+    if cached is not None:
+        return cached
+
+    loop = asyncio.get_running_loop()
+    inflight = _POSTS_SUMMARY_INFLIGHT.get(loop)
+    if inflight is not None and not inflight.done():
+        return await asyncio.shield(inflight)
+
+    task = loop.create_task(_rebuild_all_post_summary_groups())
+    _POSTS_SUMMARY_INFLIGHT[loop] = task
+    try:
+        return await asyncio.shield(task)
+    finally:
+        if _POSTS_SUMMARY_INFLIGHT.get(loop) is task:
+            _POSTS_SUMMARY_INFLIGHT.pop(loop, None)
+
+
+async def _get_post_and_suggestion_counts() -> tuple[int, int]:
+    """Return ``(posts_count, suggestions_count)``, preferring the tiny Valkey counts key."""
+
+    cached_counts = await _get_cached_post_and_suggestion_counts()
+    if cached_counts is not None:
+        return cached_counts
+    groups = await _collect_all_post_summary_groups()
+    return _count_post_and_suggestion_groups(groups)
+
+
 async def _collect_post_summary_groups(
     only_suggestions: bool,
 ) -> list[dict[str, object]]:
@@ -1210,9 +1338,10 @@ async def _collect_post_summary_groups(
 async def _hydrate_post_groups(
     groups: Sequence[dict[str, object]],
 ) -> list[dict[str, object]]:
-    """Attach presigned URLs to the selected groups only."""
+    """Attach presigned URLs to all selected groups in one concurrent pass."""
 
-    hydrated_groups: list[dict[str, object]] = []
+    group_valid_items: list[list[dict[str, object]]] = []
+    flat_paths: list[str] = []
     for group in groups:
         raw_items = group.get("items")
         group_items = raw_items if isinstance(raw_items, list) else []
@@ -1221,9 +1350,20 @@ async def _hydrate_post_groups(
             for item in group_items
             if isinstance(item, dict) and isinstance(item.get("path"), str)
         ]
-        urls = await asyncio.gather(
-            *[storage.get_presigned_url(str(item["path"])) for item in valid_items]
-        )
+        group_valid_items.append(valid_items)
+        flat_paths.extend(str(item["path"]) for item in valid_items)
+
+    flat_urls = (
+        await asyncio.gather(*[storage.get_presigned_url(path) for path in flat_paths])
+        if flat_paths
+        else []
+    )
+
+    hydrated_groups: list[dict[str, object]] = []
+    url_cursor = 0
+    for group, valid_items in zip(groups, group_valid_items):
+        urls = flat_urls[url_cursor : url_cursor + len(valid_items)]
+        url_cursor += len(valid_items)
 
         hydrated_items: list[dict[str, object]] = []
         for item, url in zip(valid_items, urls):
@@ -1268,10 +1408,16 @@ async def _hydrate_post_groups(
 async def _get_metas_for_paths(
     paths: Sequence[str],
 ) -> list[tuple[str, dict[str, object] | None]]:
-    """Fetch submission metadata for ``paths`` in bounded batches."""
+    """Fetch submission metadata for ``paths`` via pipelined bulk Valkey reads."""
 
     if not paths:
         return []
+    bulk_fn = getattr(storage, "get_submission_metadata_bulk", None)
+    if callable(bulk_fn) and "get_submission_metadata" not in vars(storage):
+        basenames = [os.path.basename(path) for path in paths]
+        bulk_results = await bulk_fn(basenames)
+        return list(zip(paths, bulk_results))
+
     results: list[tuple[str, dict[str, object] | None]] = []
     for start in range(0, len(paths), METADATA_LOOKUP_BATCH_SIZE):
         batch = paths[start : start + METADATA_LOOKUP_BATCH_SIZE]
@@ -1327,6 +1473,13 @@ async def _list_media(
 ) -> list[str]:
     """Return a combined list of photo and video object paths."""
 
+    if offset == 0 and limit is None:
+        photos, videos = await asyncio.gather(
+            storage.list_files(BUCKET_MAIN, prefix=f"{PHOTOS_PATH}/{prefix_type}_"),
+            storage.list_files(BUCKET_MAIN, prefix=f"{VIDEOS_PATH}/{prefix_type}_"),
+        )
+        return [*photos, *videos]
+
     photos_count = await storage.count_files(
         BUCKET_MAIN, prefix=f"{PHOTOS_PATH}/{prefix_type}_"
     )
@@ -1356,6 +1509,13 @@ async def _list_media(
 
 async def _list_trash_media(*, offset: int = 0, limit: int | None = None) -> list[str]:
     """Return trashed media paths for photos and videos."""
+
+    if offset == 0 and limit is None:
+        photos, videos = await asyncio.gather(
+            storage.list_files(BUCKET_MAIN, prefix=f"{TRASH_PATH}/{PHOTOS_PATH}/"),
+            storage.list_files(BUCKET_MAIN, prefix=f"{TRASH_PATH}/{VIDEOS_PATH}/"),
+        )
+        return [*photos, *videos]
 
     photos_count = await storage.count_files(
         BUCKET_MAIN, prefix=f"{TRASH_PATH}/{PHOTOS_PATH}/"
@@ -1638,12 +1798,19 @@ async def _get_queue_payload(
     raw_posts = await run_in_threadpool(
         get_scheduled_posts, offset=offset, limit=per_page
     )
+    paths = [path for path, _ in raw_posts]
+    urls, meta_pairs = (
+        await asyncio.gather(
+            asyncio.gather(*[storage.get_presigned_url(path) for path in paths]),
+            _get_metas_for_paths(paths),
+        )
+        if paths
+        else ([], [])
+    )
     items: list[dict[str, object]] = []
-    for path, ts in raw_posts:
-        url = await storage.get_presigned_url(path)
+    for (path, ts), url, (_, meta) in zip(raw_posts, urls, meta_pairs):
         if not url:
             continue
-        meta = await storage.get_submission_metadata(os.path.basename(path))
         dt = datetime.datetime.fromtimestamp(ts, tz=UTC)
         items.append(
             {
@@ -1769,29 +1936,24 @@ async def _get_dashboard_payload() -> dict[str, object]:
     """Return dashboard summary counts and recent activity."""
 
     (
-        all_post_groups,
+        (posts_count, suggestions_count),
         batch_groups,
         trash_groups,
-        scheduled_count,
+        (scheduled_count, next_items),
         daily,
-        events_payload,
+        raw_recent_events,
     ) = await asyncio.gather(
-        _collect_all_post_summary_groups(),
+        _get_post_and_suggestion_counts(),
         _collect_batch_summary_groups(),
         _collect_trash_summary_groups(purge=True),
-        run_in_threadpool(get_scheduled_posts_count),
+        asyncio.gather(
+            run_in_threadpool(get_scheduled_posts_count),
+            run_in_threadpool(get_scheduled_posts, offset=0, limit=1),
+        ),
         stats.get_daily_stats(reset_if_new_day=False),
-        _get_events_payload(page=1, per_page=5),
+        get_event_history(offset=0, limit=5),
     )
-    suggestions_count = sum(
-        1
-        for group in all_post_groups
-        for submitter in [group.get("submitter")]
-        if isinstance(submitter, dict) and submitter.get("is_suggestion")
-    )
-    posts_count = len(all_post_groups) - suggestions_count
     next_scheduled: str | None = None
-    next_items = await run_in_threadpool(get_scheduled_posts, offset=0, limit=1)
     if next_items:
         next_scheduled = datetime.datetime.fromtimestamp(
             next_items[0][1], tz=UTC
@@ -1804,7 +1966,7 @@ async def _get_dashboard_payload() -> dict[str, object]:
         "scheduled_count": scheduled_count,
         "next_scheduled_at": next_scheduled,
         "daily": daily,
-        "recent_events": events_payload["items"],
+        "recent_events": [_normalize_event_entry(entry) for entry in raw_recent_events],
     }
 
 
@@ -2206,25 +2368,18 @@ async def _get_stream_snapshot() -> dict[str, object]:
     """Build a lightweight counts snapshot for SSE live updates."""
 
     (
-        all_post_groups,
+        (posts_count, suggestions_count),
         batch_count,
         trash_count,
         scheduled_count,
         latest_events,
     ) = await asyncio.gather(
-        _collect_all_post_summary_groups(),
+        _get_post_and_suggestion_counts(),
         get_batch_count(),
         get_trashed_posts_count(),
         run_in_threadpool(get_scheduled_posts_count),
         get_event_history(offset=0, limit=1),
     )
-    suggestions_count = sum(
-        1
-        for group in all_post_groups
-        for submitter in [group.get("submitter")]
-        if isinstance(submitter, dict) and submitter.get("is_suggestion")
-    )
-    posts_count = len(all_post_groups) - suggestions_count
     latest_event_ts = (
         _parse_iso_timestamp(latest_events[0].get("timestamp"))
         if latest_events
@@ -2986,7 +3141,10 @@ def _render_spa_shell() -> HTMLResponse:
     )
     html = _load_frontend_index()
     if html is not None:
-        return HTMLResponse(html.replace("</head>", f"{public_config}</head>", 1))
+        return HTMLResponse(
+            html.replace("</head>", f"{public_config}</head>", 1),
+            headers={"Cache-Control": "no-cache"},
+        )
 
     return HTMLResponse(
         f"""

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { MediaAsset } from "@/lib/api";
 import { useSession } from "@/providers/SessionProvider";
@@ -24,7 +23,6 @@ export function MediaLightbox({
   groupSource,
 }: MediaLightboxProps) {
   const { t } = useSession();
-  const reduceMotion = useReducedMotion();
   const [index, setIndex] = useState(initialIndex);
 
   useEffect(() => {
@@ -60,7 +58,7 @@ export function MediaLightbox({
     };
   }, [open, items.length, onOpenChange]);
 
-  if (typeof document === "undefined" || items.length === 0) {
+  if (!open || typeof document === "undefined" || items.length === 0) {
     return null;
   }
 
@@ -69,19 +67,13 @@ export function MediaLightbox({
   const source = activeItem.source || groupSource;
 
   return createPortal(
-    <AnimatePresence>
-      {open ? (
-        <motion.div
-          role="dialog"
-          aria-modal="true"
-          aria-label={t("fullscreenPreviewDescription")}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-          className="fixed inset-0 z-50 flex flex-col bg-black/90 text-white"
-          onClick={() => onOpenChange(false)}
-        >
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("fullscreenPreviewDescription")}
+      className="tg-lightbox-backdrop fixed inset-0 z-50 flex flex-col bg-black/90 text-white"
+      onClick={() => onOpenChange(false)}
+    >
           {/* Top toolbar */}
           <div
             className="flex items-center justify-between gap-4 px-4 py-3 sm:px-6"
@@ -125,13 +117,9 @@ export function MediaLightbox({
               </button>
             ) : null}
 
-            <motion.div
+            <div
               key={activeItem.path}
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
-              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-              className="flex max-h-full max-w-full items-center justify-center"
+              className="tg-lightbox-content flex max-h-full max-w-full items-center justify-center"
               onClick={(event) => event.stopPropagation()}
             >
               {activeItem.kind === "image" ? (
@@ -139,6 +127,7 @@ export function MediaLightbox({
                   <img
                     src={activeItem.url}
                     alt={caption}
+                    decoding="async"
                     className="max-h-[76dvh] max-w-[90vw] rounded-[12px] object-contain select-none"
                   />
                 ) : null
@@ -151,7 +140,7 @@ export function MediaLightbox({
                   className="max-h-[76dvh] max-w-[90vw] rounded-[12px] bg-black object-contain"
                 />
               )}
-            </motion.div>
+            </div>
 
             {items.length > 1 ? (
               <button
@@ -201,6 +190,8 @@ export function MediaLightbox({
                           <img
                             src={item.url}
                             alt=""
+                            loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-cover"
                           />
                         ) : null
@@ -218,9 +209,7 @@ export function MediaLightbox({
               </div>
             ) : null}
           </div>
-        </motion.div>
-      ) : null}
-    </AnimatePresence>,
+    </div>,
     document.body,
   );
 }

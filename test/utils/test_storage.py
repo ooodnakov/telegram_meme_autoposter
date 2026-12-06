@@ -761,3 +761,55 @@ async def test_count_files_uses_cache(storage, mock_minio_client, mock_redis_cli
     assert await storage.count_files(BUCKET_MAIN) == 2
     assert await storage.count_files(BUCKET_MAIN, prefix="a") == 1
     mock_minio_client.list_objects.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_submission_metadata_bulk_pipelines_single_roundtrip(
+    storage, mock_redis_client, mocker: MockerFixture
+):
+    """Bulk metadata lookup should issue one pipelined execute() per chunk."""
+    mock_redis_client.hash_store[_redis_key("submissions", "a.jpg")] = {
+        "user_id": "101",
+        "caption": "Alpha",
+    }
+    mock_redis_client.hash_store[_redis_key("submissions", "b.jpg")] = {
+        "source": "@memes",
+        "include_attribution": "0",
+    }
+    storage.submission_metadata["stale.jpg"] = {"caption": "stale"}
+
+    pipeline_executes = 0
+    original_pipeline = mock_redis_client.pipeline
+
+    def pipeline_with_hgetall(*, transaction: bool = True):
+        base = original_pipeline()
+        queued: list[tuple[str, str]] = []
+
+        def hgetall(key: str):
+            queued.append(("hgetall", key))
+            return base
+
+        async def execute():
+            nonlocal pipeline_executes
+            pipeline_executes += 1
+            return [
+                dict(mock_redis_client.hash_store.get(key, {})) for _, key in queued
+            ]
+
+        base.hgetall = hgetall
+        base.execute = execute
+        return base
+
+    mock_redis_client.pipeline = pipeline_with_hgetall
+    direct_hgetall = mocker.spy(mock_redis_client, "hgetall")
+
+    results = await storage.get_submission_metadata_bulk(
+        ["a.jpg", f"{PHOTOS_PATH}/b.jpg", "stale.jpg"]
+    )
+    assert pipeline_executes == 1
+    assert direct_hgetall.call_count == 0
+    assert results[0] is not None and results[0]["caption"] == "Alpha"
+    assert results[1] is not None and results[1]["source"] == "@memes"
+    assert results[1]["include_attribution"] is False
+    assert results[2] is None
+    assert "stale.jpg" not in storage.submission_metadata

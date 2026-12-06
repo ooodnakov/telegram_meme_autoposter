@@ -662,6 +662,8 @@ export function SwipeDeck({
                       src={activeItem.url}
                       alt={caption || activeItem.name}
                       draggable={false}
+                      decoding="async"
+                      fetchPriority="high"
                       className="h-full w-full object-contain select-none"
                     />
                   </button>

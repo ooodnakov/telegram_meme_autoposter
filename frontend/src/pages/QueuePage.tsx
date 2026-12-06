@@ -312,6 +312,7 @@ function QueueRow({
                         src={item.url}
                         alt={caption || item.name}
                         loading="lazy"
+                        decoding="async"
                         className="block h-auto max-h-[540px] w-full object-contain"
                       />
                       <span className="pointer-events-none absolute top-2 left-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100">

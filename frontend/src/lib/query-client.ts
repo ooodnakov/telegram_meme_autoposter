@@ -26,6 +26,8 @@ export function createAppQueryClient(): QueryClient {
       queries: {
         retry: false,
         refetchOnWindowFocus: false,
+        staleTime: 15_000,
+        gcTime: 5 * 60_000,
       },
     },
   });
