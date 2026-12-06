@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Clock3, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { CheckSquare, Clock3, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import {
   MediaGroupCard,
   TelegramInlineButton,
 } from "@/components/media/MediaGroupCard";
+import { SelectionActionBar } from "@/components/media/SelectionActionBar";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,11 +19,12 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/AlertDialog";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
 import { telegramInlineButtonClasses } from "@/components/ui/telegram-inline-styles";
+import { useMultiSelect } from "@/hooks/useMultiSelect";
 import { api, type MediaGroup } from "@/lib/api";
 import { formatDisplayDate } from "@/lib/datetime";
 import { formatItemCount } from "@/lib/i18n";
@@ -31,13 +33,14 @@ import {
   getVisibleMediaGroups,
   runOptimisticGroupRemoval,
   useOptimisticModeration,
+  type DashboardCountDeltas,
 } from "@/lib/optimistic-moderation";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { trashRoute } from "@/router";
 
-function getGroupKey(paths: string[]): string {
-  return paths.join("|");
+function getTrashGroupKey(group: MediaGroup): string {
+  return group.group_id || group.items.map((item) => item.path).join("|");
 }
 
 function stripTrashTimestamps(group: MediaGroup): MediaGroup {
@@ -76,6 +79,8 @@ export function TrashPage() {
     () => getVisibleMediaGroups(query.data, optimistic, "trash"),
     [query.data, optimistic],
   );
+
+  const multiSelect = useMultiSelect(visible.items, getTrashGroupKey);
 
   const settledHiddenCount = optimistic.settledHiddenByScope.trash.size;
 
@@ -159,7 +164,72 @@ export function TrashPage() {
     });
   };
 
+  const handleBulkRestore = useCallback(() => {
+    const selectedGroups = multiSelect.selectedItems;
+    if (selectedGroups.length === 0) {
+      return;
+    }
+    const allPaths = selectedGroups.flatMap((group) =>
+      group.items.map((item) => item.path),
+    );
+    const count = selectedGroups.length;
+    const suggestionsRestored = selectedGroups.filter(
+      (g) => g.submitter?.is_suggestion,
+    ).length;
+    const postsRestored = count - suggestionsRestored;
+    const dashboardDeltas: DashboardCountDeltas = {
+      trash_count: -count,
+      ...(suggestionsRestored > 0
+        ? { suggestions_count: suggestionsRestored }
+        : {}),
+      ...(postsRestored > 0 ? { posts_count: postsRestored } : {}),
+    };
+
+    multiSelect.clearSelection();
+
+    void runOptimisticGroupRemoval({
+      queryClient,
+      scope: "trash",
+      paths: allPaths,
+      dashboardDeltas,
+      request: () => api.restoreTrash(allPaths),
+      successToast: {
+        title: t("toastRestored"),
+        description: formatItemCount(count, language),
+        intent: "restore",
+      },
+      errorToastTitle: t("toastRestoreFailed"),
+    });
+  }, [language, multiSelect, queryClient, t]);
+
+  const handleBulkDeleteForever = useCallback(() => {
+    const selectedGroups = multiSelect.selectedItems;
+    if (selectedGroups.length === 0) {
+      return;
+    }
+    const allPaths = selectedGroups.flatMap((group) =>
+      group.items.map((item) => item.path),
+    );
+    const count = selectedGroups.length;
+    multiSelect.clearSelection();
+
+    void runOptimisticGroupRemoval({
+      queryClient,
+      scope: "trash",
+      paths: allPaths,
+      dashboardDeltas: { trash_count: -count },
+      request: () => api.deleteTrash(allPaths),
+      successToast: {
+        title: t("toastDeletedForever"),
+        description: formatItemCount(count, language),
+        intent: "delete",
+      },
+      errorToastTitle: t("toastDeleteFailed"),
+    });
+  }, [language, multiSelect, queryClient, t]);
+
   const handlePageChange = (nextPage: number) => {
+    multiSelect.clearSelection();
     void navigate({
       to: "/trash",
       search: { page: nextPage },
@@ -215,22 +285,93 @@ export function TrashPage() {
         count={visible.totalItems}
         description={headerDescription}
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            <RefreshCw
-              className={cn(
-                "h-4 w-4",
-                query.isFetching && "animate-spin motion-reduce:animate-none",
-              )}
-            />
-            <span>{t("refresh")}</span>
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant={multiSelect.selectionMode ? "primary" : "outline"}
+              size="sm"
+              disabled={visible.items.length === 0 && !multiSelect.selectionMode}
+              onClick={multiSelect.toggleSelectionMode}
+              aria-pressed={multiSelect.selectionMode}
+            >
+              <CheckSquare className="h-4 w-4" aria-hidden="true" />
+              <span>{t("select")}</span>
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  query.isFetching && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+              <span>{t("refresh")}</span>
+            </Button>
+          </>
         }
       />
+
+      {multiSelect.selectedCount > 0 ? (
+        <SelectionActionBar
+          selectedCount={multiSelect.selectedCount}
+          allSelected={multiSelect.allSelected}
+          onClear={multiSelect.clearSelection}
+          onToggleSelectAll={multiSelect.toggleSelectAll}
+          maxWidthClassName="max-w-[680px]"
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleBulkRestore}
+                className="text-tg-link hover:bg-accent-soft hover:text-tg-link"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("restore")}</span>
+              </Button>
+
+              <AlertDialog>
+                <AlertDialogTrigger
+                  className={cn(
+                    buttonClasses({ variant: "outline", size: "sm" }),
+                    "text-danger-ink hover:bg-danger-soft hover:text-danger-ink",
+                  )}
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("deleteForever")}</span>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      {t("bulkDeleteForeverTitle", {
+                        count: multiSelect.selectedCount,
+                      })}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {t("bulkDeleteForeverDescription")}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+                    <AlertDialogAction
+                      variant="danger"
+                      onClick={handleBulkDeleteForever}
+                    >
+                      {t("deleteForever")}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </>
+          }
+        />
+      ) : null}
 
       <div className="mx-auto w-full max-w-[680px] space-y-4 pt-4 sm:pt-5">
         {isWaitingForRefill ? (
@@ -247,8 +388,7 @@ export function TrashPage() {
         ) : (
           <div className="flex flex-col gap-3.5">
             {visible.items.map((group) => {
-              const paths = group.items.map((item) => item.path);
-              const groupKey = getGroupKey(paths);
+              const groupKey = getTrashGroupKey(group);
               const trashedAt = group.trashed_at ?? group.items[0]?.trashed_at ?? null;
               const expiresAt = group.expires_at ?? group.items[0]?.expires_at ?? null;
 
@@ -256,6 +396,12 @@ export function TrashPage() {
                 <MediaGroupCard
                   key={groupKey}
                   group={stripTrashTimestamps(group)}
+                  selectable
+                  selected={multiSelect.isSelected(groupKey)}
+                  selectionMode={multiSelect.selectionMode}
+                  onToggleSelect={(shiftKey) =>
+                    multiSelect.toggleSelect(groupKey, shiftKey)
+                  }
                   scheduleInput={
                     trashedAt || expiresAt ? (
                       <div className="flex flex-wrap items-center gap-1.5">

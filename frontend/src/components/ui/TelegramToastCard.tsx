@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import {
   AlertCircle,
   CalendarClock,
@@ -46,6 +47,11 @@ const INTENT_STYLES: Record<TelegramToastIntent, IntentStyle> = {
   error: { color: "red", icon: AlertCircle, isError: true },
 };
 
+export interface TelegramToastAction {
+  label: string;
+  onClick: () => void | Promise<void>;
+}
+
 export interface TelegramToastCardProps {
   title: string;
   description?: string;
@@ -54,6 +60,7 @@ export interface TelegramToastCardProps {
   timestamp: string;
   dismissLabel?: string;
   onDismiss?: () => void;
+  action?: TelegramToastAction;
 }
 
 function getDefaultDismissLabel(): string {
@@ -71,12 +78,25 @@ export function TelegramToastCard({
   timestamp,
   dismissLabel,
   onDismiss,
+  action,
 }: TelegramToastCardProps) {
+  const actionClickedRef = useRef(false);
+  const [actionPending, setActionPending] = useState(false);
   const style = INTENT_STYLES[intent] ?? INTENT_STYLES.success;
   const isError = Boolean(style.isError);
   const trimmedSource = source?.trim() || undefined;
   const trimmedDescription = description?.trim() || undefined;
   const resolvedDismissLabel = dismissLabel ?? getDefaultDismissLabel();
+
+  const handleActionClick = () => {
+    if (!action || actionClickedRef.current) {
+      return;
+    }
+    actionClickedRef.current = true;
+    setActionPending(true);
+    onDismiss?.();
+    void Promise.resolve(action.onClick()).catch(() => undefined);
+  };
 
   return (
     <div
@@ -84,7 +104,7 @@ export function TelegramToastCard({
       aria-live={isError ? "assertive" : "polite"}
       data-testid="tg-toast"
       data-intent={intent}
-      className="group relative flex w-[min(calc(100vw-2rem),356px)] items-center gap-3 rounded-[14px] border border-border bg-surface px-3 py-2.5 text-text shadow-[var(--shadow-popover)]"
+      className="group relative flex w-[min(calc(100vw-2rem),376px)] items-center gap-3 rounded-[14px] border border-border bg-surface px-3 py-2.5 text-text shadow-[var(--shadow-popover)]"
     >
       <TelegramAvatar
         color={style.color}
@@ -126,6 +146,18 @@ export function TelegramToastCard({
           </p>
         ) : null}
       </div>
+
+      {action ? (
+        <button
+          type="button"
+          disabled={actionPending}
+          onClick={handleActionClick}
+          data-testid="tg-toast-action"
+          className="tap-pressable shrink-0 cursor-pointer rounded-full px-2.5 py-1 text-[12.5px] leading-4 font-semibold text-tg-link transition-colors duration-150 hover:bg-accent-soft disabled:pointer-events-none disabled:opacity-50"
+        >
+          {action.label}
+        </button>
+      ) : null}
 
       {onDismiss ? (
         <button

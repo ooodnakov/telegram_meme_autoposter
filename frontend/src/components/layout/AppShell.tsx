@@ -29,6 +29,7 @@ import { Switch } from "@/components/ui/Switch";
 import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
 import { SimpleTooltip } from "@/components/ui/Tooltip";
 import { api, type DashboardSummary } from "@/lib/api";
+import { useLiveStream } from "@/hooks/useLiveStream";
 import { parseDateTimeValue } from "@/lib/datetime";
 import type { TranslationKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -132,6 +133,8 @@ export function AppShell({ children }: AppShellProps) {
     staleTime: 30_000,
     retry: false,
   });
+
+  useLiveStream(Boolean(session), { isOnPostsPage: pathname === "/posts" });
 
   const counts = dashboardQuery.data ?? null;
   const nextLanguage = language === "ru" ? "en" : "ru";

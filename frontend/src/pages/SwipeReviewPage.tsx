@@ -23,6 +23,7 @@ import { useSession } from "@/providers/SessionProvider";
 type SwipeSourceTab = "posts" | "suggestions";
 
 const PREFETCH_REMAINING_THRESHOLD = 5;
+const SWIPE_IMAGE_PRELOAD_COUNT = 3;
 
 function getGroupKey(group: MediaGroup): string {
   return group.group_id || group.items.map((item) => item.path).join("|");
@@ -34,6 +35,7 @@ export function SwipeReviewPage() {
   const optimistic = useOptimisticModeration();
   const [sourceTab, setSourceTab] = useState<SwipeSourceTab>("posts");
   const lastRefillKeyRef = useRef<string>("");
+  const preloadedUrlsRef = useRef<Set<string>>(new Set());
 
   const postsQuery = useQuery({
     queryKey: ["swipe-review", "posts", 1],
@@ -158,6 +160,31 @@ export function SwipeReviewPage() {
     visibleGroups.length,
   ]);
 
+  // Preload the next 3 upcoming image URLs so rapid swiping has zero decode flicker.
+  useEffect(() => {
+    if (typeof Image === "undefined" || visibleGroups.length <= 1) {
+      return;
+    }
+    const urlsToPreload: string[] = [];
+    for (let i = 1; i < visibleGroups.length && urlsToPreload.length < SWIPE_IMAGE_PRELOAD_COUNT; i += 1) {
+      const candidate = visibleGroups[i]?.items.find(
+        (item) => item.kind === "image" && item.url?.trim(),
+      );
+      if (candidate?.url && !urlsToPreload.includes(candidate.url)) {
+        urlsToPreload.push(candidate.url);
+      }
+    }
+    for (const url of urlsToPreload) {
+      if (preloadedUrlsRef.current.has(url)) {
+        continue;
+      }
+      preloadedUrlsRef.current.add(url);
+      const img = new Image();
+      img.decoding = "async";
+      img.src = url;
+    }
+  }, [visibleGroups]);
+
   const handleAction = useCallback(
     (group: MediaGroup, action: SwipeAction) => {
       const paths = group.items.map((item) => item.path);
@@ -183,6 +210,17 @@ export function SwipeReviewPage() {
           source: toastPayload.source,
           intent: getModerationActionToastIntent(action),
         },
+        undo:
+          action === "ok" || action === "schedule" || action === "notok"
+            ? {
+                action,
+                label: t("undo"),
+                successTitle: t("toastUndone"),
+                errorTitle: t("toastUndoFailed"),
+                description: toastPayload.description,
+                source: toastPayload.source,
+              }
+            : undefined,
         errorToastTitle: t("toastActionFailed"),
       });
     },

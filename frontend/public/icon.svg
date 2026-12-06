@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="tg-grad" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#37AEE2" />
+      <stop offset="100%" stop-color="#1E96C8" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tg-grad)" />
+  <path
+    d="M112.4 251.5L378.8 148.8C391.2 144.3 402.0 151.8 398.0 170.5L352.7 384.1C349.3 399.3 340.3 403.0 327.7 395.8L258.8 345.0L225.5 377.1C221.8 380.8 218.7 383.9 211.6 383.9L216.5 313.8L344.2 198.4C349.8 193.5 343.0 190.7 335.6 195.6L177.8 295.0L109.8 273.8C95.0 269.1 94.7 259.0 112.4 251.5Z"
+    fill="#FFFFFF"
+  />
+</svg>

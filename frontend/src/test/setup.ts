@@ -9,7 +9,9 @@ afterEach(async () => {
   const { resetOptimisticModerationStore } = await import(
     "@/lib/optimistic-moderation"
   );
+  const { resetLiveStreamStore } = await import("@/hooks/useLiveStream");
   resetOptimisticModerationStore();
+  resetLiveStreamStore();
 });
 
 function createMemoryStorage(): Storage {

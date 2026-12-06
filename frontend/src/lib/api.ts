@@ -34,6 +34,7 @@ export interface MediaAsset {
   mime_type?: string | null;
   kind: "image" | "video";
   caption?: string | null;
+  include_attribution?: boolean | null;
   source?: string | null;
   group_id?: string | null;
   trashed_at?: string | null;
@@ -45,6 +46,7 @@ export interface MediaGroup {
   count: number;
   is_group: boolean;
   caption?: string | null;
+  include_attribution?: boolean | null;
   source?: string | null;
   submitter?: SubmitterInfo | null;
   group_id?: string | null;
@@ -94,9 +96,49 @@ export interface QueueItem {
   mime_type?: string | null;
   kind: "image" | "video";
   caption?: string | null;
+  include_attribution?: boolean | null;
   source?: string | null;
   scheduled_at: string;
   scheduled_ts: number;
+}
+
+export interface StreamSnapshot {
+  suggestions_count: number;
+  posts_count: number;
+  batch_count: number;
+  scheduled_count: number;
+  trash_count: number;
+  latest_event_ts?: number | string | null;
+}
+
+export type BulkModerationAction = "ok" | "schedule" | "notok" | "push";
+
+export interface PostActionResponse {
+  status: string;
+  result_paths?: string[];
+}
+
+export interface BulkActionResponse {
+  status: string;
+  processed: number;
+  failed: number;
+  result_groups: string[][];
+}
+
+export interface UndoBatchResponse {
+  status: string;
+  restored_paths: string[];
+}
+
+export interface UpdateCaptionResponse {
+  status: string;
+  caption: string | null;
+  include_attribution?: boolean | null;
+}
+
+export interface GenerateCaptionResponse {
+  status: string;
+  caption: string;
 }
 
 export interface EventEntry {
@@ -474,9 +516,37 @@ export const api = {
     path?: string;
     paths?: string[];
   }) =>
-    apiRequest<{ status: string }>("/api/actions", {
+    apiRequest<PostActionResponse>("/api/actions", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  bulkAction: (payload: {
+    action: BulkModerationAction;
+    origin: string;
+    groups: string[][];
+  }) =>
+    apiRequest<BulkActionResponse>("/api/actions/bulk", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  undoBatch: (paths: string[]) =>
+    apiRequest<UndoBatchResponse>("/api/batch/undo", {
+      method: "POST",
+      body: JSON.stringify({ paths }),
+    }),
+  updateCaption: (payload: {
+    paths: string[];
+    caption?: string | null;
+    include_attribution?: boolean;
+  }) =>
+    apiRequest<UpdateCaptionResponse>("/api/media/caption", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  generateCaption: (path: string) =>
+    apiRequest<GenerateCaptionResponse>("/api/media/generate-caption", {
+      method: "POST",
+      body: JSON.stringify({ path }),
     }),
   sendBatch: () =>
     apiRequest<{ status: string; processed_groups: number }>("/api/batch/send", {

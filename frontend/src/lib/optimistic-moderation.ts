@@ -1,13 +1,18 @@
 import { useSyncExternalStore } from "react";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import type {
-  DashboardSummary,
-  MediaGroup,
-  PaginatedResponse,
-  QueueItem,
+import {
+  api,
+  type DashboardSummary,
+  type MediaGroup,
+  type PaginatedResponse,
+  type QueueItem,
 } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
-import { tgToast, type TelegramToastIntent } from "@/lib/telegram-toast";
+import {
+  tgToast,
+  type TelegramToastAction,
+  type TelegramToastIntent,
+} from "@/lib/telegram-toast";
 
 export type OptimisticScope =
   | "posts"
@@ -46,6 +51,31 @@ export const ALL_MODERATION_INVALIDATION_KEYS = [
   "events",
   "leaderboard",
 ] as const;
+
+export const UNDO_INVALIDATION_KEYS = [
+  "posts",
+  "suggestions",
+  "swipe-review",
+  "batch",
+  "queue",
+  "trash",
+  "dashboard",
+  "stats",
+  "events",
+] as const;
+
+export const UNDO_TOAST_DURATION_MS = 6000;
+
+export type UndoableModerationAction = "ok" | "schedule" | "notok";
+
+export interface ModerationUndoConfig {
+  action: UndoableModerationAction;
+  label: string;
+  successTitle: string;
+  errorTitle: string;
+  description?: string;
+  source?: string;
+}
 
 const ALL_SCOPES: readonly OptimisticScope[] = [
   "posts",
@@ -416,6 +446,24 @@ export function getModerationDashboardDeltas(
   }
 }
 
+export function scaleDashboardDeltas(
+  deltas: DashboardCountDeltas,
+  factor: number,
+): DashboardCountDeltas {
+  const safeFactor = Math.max(0, Math.trunc(factor));
+  if (safeFactor === 1) {
+    return deltas;
+  }
+  const scaled: DashboardCountDeltas = {};
+  for (const key of Object.keys(deltas) as DashboardCountKey[]) {
+    const value = deltas[key];
+    if (typeof value === "number" && value !== 0) {
+      scaled[key] = value * safeFactor;
+    }
+  }
+  return scaled;
+}
+
 export function isPathHiddenInScope(
   snapshot: OptimisticModerationSnapshot,
   scope: OptimisticScope,
@@ -663,7 +711,7 @@ function removeMatchingGroupsFromCaches(
   const records: QueryRemovalRecord<MediaGroup>[] = [];
   const siblingCountAdjustments: QueryCountAdjustment[] = [];
   const touchedSwipeKeys = new Set<string>();
-  let removedFromSwipeDeck = false;
+  let removedSwipeGroupCount = 0;
 
   for (const prefix of SCOPE_QUERY_PREFIXES[scope]) {
     const isSwipePrefix = prefix[0] === "swipe-review";
@@ -693,7 +741,7 @@ function removeMatchingGroupsFromCaches(
 
       records.push({ queryKey, entries: removedEntries });
       if (isSwipePrefix) {
-        removedFromSwipeDeck = true;
+        removedSwipeGroupCount += removedEntries.length;
         touchedSwipeKeys.add(JSON.stringify(queryKey));
       }
 
@@ -713,7 +761,7 @@ function removeMatchingGroupsFromCaches(
   // Keep total_items synchronized across sibling swipe-review pages (e.g., removing a Page 2 card
   // decrements Page 1's total_items so the deck counter ticks down accurately to 0).
   if (
-    removedFromSwipeDeck &&
+    removedSwipeGroupCount > 0 &&
     (scope === "posts" || scope === "suggestions")
   ) {
     const swipeQueries = queryClient.getQueriesData<
@@ -725,7 +773,7 @@ function removeMatchingGroupsFromCaches(
       if (!data || touchedSwipeKeys.has(JSON.stringify(queryKey))) {
         continue;
       }
-      const nextTotalItems = Math.max(0, data.total_items - 1);
+      const nextTotalItems = Math.max(0, data.total_items - removedSwipeGroupCount);
       const actualDelta = nextTotalItems - data.total_items;
       if (actualDelta === 0) {
         continue;
@@ -819,9 +867,81 @@ export interface OptimisticGroupRemovalOptions {
   dashboardDeltas?: DashboardCountDeltas;
   request: () => Promise<unknown>;
   successToast: OptimisticToastConfig;
+  resolveSuccessToast?: (result: unknown) => Partial<OptimisticToastConfig> | void;
+  undo?: ModerationUndoConfig;
   errorToastTitle: string;
   onRollback?: () => void;
   invalidationKeys?: ReadonlyArray<string>;
+}
+
+function extractResultPaths(result: unknown): string[] {
+  if (!result || typeof result !== "object") {
+    return [];
+  }
+  const record = result as {
+    result_paths?: unknown;
+    result_groups?: unknown;
+  };
+  if (Array.isArray(record.result_paths)) {
+    return record.result_paths.filter(
+      (item): item is string => typeof item === "string" && item.trim().length > 0,
+    );
+  }
+  if (Array.isArray(record.result_groups)) {
+    const flattened: string[] = [];
+    for (const group of record.result_groups) {
+      if (Array.isArray(group)) {
+        for (const item of group) {
+          if (typeof item === "string" && item.trim().length > 0) {
+            flattened.push(item);
+          }
+        }
+      }
+    }
+    return flattened;
+  }
+  return [];
+}
+
+function buildUndoToastAction(
+  queryClient: QueryClient,
+  undo: ModerationUndoConfig,
+  resultPaths: string[],
+  fallbackToast: OptimisticToastConfig,
+): TelegramToastAction {
+  let triggered = false;
+  return {
+    label: undo.label,
+    onClick: async () => {
+      if (triggered) {
+        return;
+      }
+      triggered = true;
+      try {
+        if (undo.action === "ok") {
+          await api.undoBatch(resultPaths);
+        } else if (undo.action === "schedule") {
+          await Promise.all(resultPaths.map((itemPath) => api.unscheduleQueue(itemPath)));
+        } else if (undo.action === "notok") {
+          await api.restoreTrash(resultPaths);
+        }
+        await Promise.all(
+          UNDO_INVALIDATION_KEYS.map((key) =>
+            queryClient.invalidateQueries({ queryKey: [key] }),
+          ),
+        );
+        tgToast.action(undo.successTitle, {
+          description: undo.description ?? fallbackToast.description,
+          source: undo.source ?? fallbackToast.source,
+          intent: "restore",
+        });
+      } catch (error) {
+        tgToast.error(undo.errorTitle, {
+          description: formatErrorMessage(error),
+        });
+      }
+    },
+  };
 }
 
 /**
@@ -840,6 +960,8 @@ export function runOptimisticGroupRemoval(
     dashboardDeltas,
     request,
     successToast,
+    resolveSuccessToast,
+    undo,
     errorToastTitle,
     onRollback,
     invalidationKeys,
@@ -873,7 +995,7 @@ export function runOptimisticGroupRemoval(
   notifyListeners();
 
   return invokeSafely(request)
-    .then(() => {
+    .then((result) => {
       if (epoch !== storeEpoch) {
         return false;
       }
@@ -886,11 +1008,27 @@ export function runOptimisticGroupRemoval(
       scopeCounts[scope] = Math.max(0, scopeCounts[scope] - 1);
       notifyListeners();
 
-      tgToast.action(successToast.title, {
-        description: successToast.description,
-        source: successToast.source,
-        intent: successToast.intent ?? "success",
-      });
+      const resolvedOverride = resolveSuccessToast?.(result);
+      const resolvedToast: OptimisticToastConfig = resolvedOverride
+        ? { ...successToast, ...resolvedOverride }
+        : successToast;
+
+      const resultPaths = undo ? extractResultPaths(result) : [];
+      if (undo && resultPaths.length > 0) {
+        tgToast.action(resolvedToast.title, {
+          description: resolvedToast.description,
+          source: resolvedToast.source,
+          intent: resolvedToast.intent ?? "success",
+          duration: UNDO_TOAST_DURATION_MS,
+          action: buildUndoToastAction(queryClient, undo, resultPaths, resolvedToast),
+        });
+      } else {
+        tgToast.action(resolvedToast.title, {
+          description: resolvedToast.description,
+          source: resolvedToast.source,
+          intent: resolvedToast.intent ?? "success",
+        });
+      }
 
       if (inFlightCount === 0) {
         void flushPostSettleInvalidation(queryClient, epoch, invalidationKeys);
@@ -1324,4 +1462,188 @@ export function runOptimisticQueueReschedule(
 
       return false;
     });
+}
+
+export interface OptimisticCaptionUpdateOptions {
+  queryClient: QueryClient;
+  paths: string[];
+  caption: string | null;
+  includeAttribution?: boolean;
+  successToastTitle: string;
+  errorToastTitle: string;
+}
+
+const CAPTION_MEDIA_GROUP_PREFIXES: ReadonlyArray<readonly unknown[]> = [
+  ["posts"],
+  ["suggestions"],
+  ["swipe-review"],
+  ["batch"],
+];
+
+function patchCaptionInCaches(
+  queryClient: QueryClient,
+  pathSet: ReadonlySet<string>,
+  caption: string | null,
+  includeAttribution: boolean | undefined,
+): {
+  groupSnapshots: Array<{ queryKey: QueryKey; data: PaginatedResponse<MediaGroup> }>;
+  queueSnapshots: Array<{ queryKey: QueryKey; data: PaginatedResponse<QueueItem> }>;
+} {
+  const groupSnapshots: Array<{
+    queryKey: QueryKey;
+    data: PaginatedResponse<MediaGroup>;
+  }> = [];
+  const queueSnapshots: Array<{
+    queryKey: QueryKey;
+    data: PaginatedResponse<QueueItem>;
+  }> = [];
+
+  for (const prefix of CAPTION_MEDIA_GROUP_PREFIXES) {
+    const matched = queryClient.getQueriesData<PaginatedResponse<MediaGroup>>({
+      queryKey: prefix,
+    });
+    for (const [queryKey, data] of matched) {
+      if (!data || !Array.isArray(data.items)) {
+        continue;
+      }
+      let changed = false;
+      const nextItems = data.items.map((group) => {
+        if (!groupMatchesPathSet(group, pathSet)) {
+          return group;
+        }
+        changed = true;
+        return {
+          ...group,
+          caption,
+          ...(includeAttribution !== undefined
+            ? { include_attribution: includeAttribution }
+            : {}),
+          items: group.items.map((item) =>
+            pathSet.has(item.path)
+              ? {
+                  ...item,
+                  caption,
+                  ...(includeAttribution !== undefined
+                    ? { include_attribution: includeAttribution }
+                    : {}),
+                }
+              : item,
+          ),
+        };
+      });
+      if (changed) {
+        groupSnapshots.push({ queryKey, data });
+        queryClient.setQueryData<PaginatedResponse<MediaGroup>>(queryKey, {
+          ...data,
+          items: nextItems,
+        });
+      }
+    }
+  }
+
+  const queueMatched = queryClient.getQueriesData<PaginatedResponse<QueueItem>>({
+    queryKey: ["queue"],
+  });
+  for (const [queryKey, data] of queueMatched) {
+    if (!data || !Array.isArray(data.items)) {
+      continue;
+    }
+    let changed = false;
+    const nextItems = data.items.map((item) => {
+      if (!pathSet.has(item.path)) {
+        return item;
+      }
+      changed = true;
+      return {
+        ...item,
+        caption,
+        ...(includeAttribution !== undefined
+          ? { include_attribution: includeAttribution }
+          : {}),
+      };
+    });
+    if (changed) {
+      queueSnapshots.push({ queryKey, data });
+      queryClient.setQueryData<PaginatedResponse<QueueItem>>(queryKey, {
+        ...data,
+        items: nextItems,
+      });
+    }
+  }
+
+  return { groupSnapshots, queueSnapshots };
+}
+
+export async function runOptimisticCaptionUpdate(
+  options: OptimisticCaptionUpdateOptions,
+): Promise<boolean> {
+  const {
+    queryClient,
+    paths,
+    caption,
+    includeAttribution,
+    successToastTitle,
+    errorToastTitle,
+  } = options;
+
+  const uniquePaths = Array.from(new Set(paths.filter(Boolean)));
+  if (uniquePaths.length === 0) {
+    return false;
+  }
+
+  const normalizedCaption = caption?.trim() ? caption.trim() : null;
+  const pathSet = new Set(uniquePaths);
+  const snapshots = patchCaptionInCaches(
+    queryClient,
+    pathSet,
+    normalizedCaption,
+    includeAttribution,
+  );
+
+  try {
+    const response = await api.updateCaption({
+      paths: uniquePaths,
+      caption: normalizedCaption,
+      ...(includeAttribution !== undefined
+        ? { include_attribution: includeAttribution }
+        : {}),
+    });
+    const confirmedCaption =
+      response && "caption" in response ? response.caption : normalizedCaption;
+    const confirmedAttribution =
+      response && typeof response.include_attribution === "boolean"
+        ? response.include_attribution
+        : includeAttribution;
+    patchCaptionInCaches(
+      queryClient,
+      pathSet,
+      confirmedCaption,
+      confirmedAttribution,
+    );
+    tgToast.success(successToastTitle, {
+      description: confirmedCaption
+        ? truncateToastText(confirmedCaption, 60)
+        : undefined,
+      intent: "success",
+    });
+    void Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["posts"] }),
+      queryClient.invalidateQueries({ queryKey: ["suggestions"] }),
+      queryClient.invalidateQueries({ queryKey: ["swipe-review"] }),
+      queryClient.invalidateQueries({ queryKey: ["batch"] }),
+      queryClient.invalidateQueries({ queryKey: ["queue"] }),
+    ]);
+    return true;
+  } catch (error) {
+    for (const snap of snapshots.groupSnapshots) {
+      queryClient.setQueryData(snap.queryKey, snap.data);
+    }
+    for (const snap of snapshots.queueSnapshots) {
+      queryClient.setQueryData(snap.queryKey, snap.data);
+    }
+    tgToast.error(errorToastTitle, {
+      description: formatErrorMessage(error),
+    });
+    return false;
+  }
 }

@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   keepPreviousData,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import {
+  CheckSquare,
   Clock,
   FileText,
+  HelpCircle,
   Layers,
   LayoutGrid,
   MessageSquare,
@@ -14,28 +16,45 @@ import {
   RotateCcw,
   Search,
   Send,
+  Trash2,
   X,
 } from "lucide-react";
+import type { CaptionSavePayload } from "@/components/media/CaptionEditor";
 import {
   MediaGroupCard,
   TelegramInlineButton,
   TelegramInlineRow,
 } from "@/components/media/MediaGroupCard";
+import { SelectionActionBar } from "@/components/media/SelectionActionBar";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover";
 import { Select, type SelectOption } from "@/components/ui/Select";
-import { api, type MediaGroup, type PostsFilters } from "@/lib/api";
-import { formatItemCount, type TranslationKey } from "@/lib/i18n";
+import { useLiveStreamState } from "@/hooks/useLiveStream";
+import { useMultiSelect } from "@/hooks/useMultiSelect";
+import {
+  api,
+  type BulkActionResponse,
+  type MediaGroup,
+  type PostsFilters,
+} from "@/lib/api";
+import {
+  formatItemCount,
+  formatNewPostsLabel,
+  type TranslationKey,
+} from "@/lib/i18n";
 import {
   formatMediaGroupToastPayload,
   getModerationActionToastIntent,
   getModerationActionToastKey,
   getModerationDashboardDeltas,
   getVisibleMediaGroups,
+  runOptimisticCaptionUpdate,
   runOptimisticGroupRemoval,
+  scaleDashboardDeltas,
   useOptimisticModeration,
 } from "@/lib/optimistic-moderation";
 import { cn } from "@/lib/utils";
@@ -43,6 +62,7 @@ import { useSession } from "@/providers/SessionProvider";
 import { postsRoute } from "@/router";
 
 type ModerationAction = "ok" | "schedule" | "push" | "notok";
+type BulkAction = "ok" | "schedule" | "notok";
 type FeedViewMode = "chat" | "grid";
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -65,16 +85,77 @@ const LAYOUT_OPTIONS: ReadonlyArray<{
   { value: "group", labelKey: "groupedPosts" },
 ];
 
+const SHORTCUT_ITEMS: ReadonlyArray<{
+  keys: string[];
+  labelKey: TranslationKey;
+}> = [
+  { keys: ["j", "↓"], labelKey: "shortcutNextPost" },
+  { keys: ["k", "↑"], labelKey: "shortcutPrevPost" },
+  { keys: ["b"], labelKey: "shortcutBatch" },
+  { keys: ["s"], labelKey: "shortcutSchedule" },
+  { keys: ["p"], labelKey: "shortcutPush" },
+  { keys: ["d"], labelKey: "shortcutReject" },
+  { keys: ["e"], labelKey: "shortcutEditCaption" },
+  { keys: ["x"], labelKey: "shortcutToggleSelect" },
+  { keys: ["Space"], labelKey: "shortcutPreview" },
+  { keys: ["Esc"], labelKey: "shortcutClearFocus" },
+];
+
+function getPostGroupKey(group: MediaGroup): string {
+  return group.group_id || group.items.map((item) => item.path).join("|");
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tagName = target.tagName;
+  if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
+    return true;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  return Boolean(
+    target.closest('[contenteditable="true"], [role="textbox"], [role="combobox"]'),
+  );
+}
+
+function isInteractiveActivationTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return Boolean(
+    target.closest(
+      'button, a[href], [role="button"], [role="tab"], [role="menuitem"], [role="option"]',
+    ),
+  );
+}
+
+function hasOpenModalDialog(): boolean {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  return Boolean(
+    document.querySelector('[role="dialog"], [role="alertdialog"]'),
+  );
+}
+
 export function PostsPage() {
   const { language, t } = useSession();
   const queryClient = useQueryClient();
   const optimistic = useOptimisticModeration();
+  const { newPostsCount, acknowledgeNewPosts } = useLiveStreamState();
   const search = postsRoute.useSearch();
   const navigate = postsRoute.useNavigate();
 
   const [searchInput, setSearchInput] = useState(search.q);
   const [viewMode, setViewMode] = useState<FeedViewMode>("chat");
+  const [focusedIndex, setFocusedIndex] = useState<number>(-1);
+  const [editingGroupKey, setEditingGroupKey] = useState<string | null>(null);
+  const [lightboxGroupKey, setLightboxGroupKey] = useState<string | null>(null);
   const lastRefillKeyRef = useRef<string>("");
+  const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
 
   // Sync local search input when URL changes externally (e.g., clear filters or history nav)
   useEffect(() => {
@@ -137,7 +218,23 @@ export function PostsPage() {
     [query.data, optimistic],
   );
 
+  const multiSelect = useMultiSelect(visible.items, getPostGroupKey, {
+    handleEscape: false,
+  });
+
   const settledHiddenCount = optimistic.settledHiddenByScope.posts.size;
+
+  // Keep focusedIndex clamped cleanly as items are moderated away
+  useEffect(() => {
+    if (focusedIndex < 0) {
+      return;
+    }
+    if (visible.items.length === 0) {
+      setFocusedIndex(-1);
+    } else if (focusedIndex >= visible.items.length) {
+      setFocusedIndex(visible.items.length - 1);
+    }
+  }, [focusedIndex, visible.items.length]);
 
   // If the current page empties while more items exist on subsequent pages and nothing is in flight,
   // trigger at most one clean refill without looping on dataUpdatedAt.
@@ -169,36 +266,228 @@ export function PostsPage() {
     visible.totalItems,
   ]);
 
-  const handleModerationAction = (
-    group: MediaGroup,
-    action: ModerationAction,
-  ) => {
-    const paths = group.items.map((item) => item.path);
-    const toastPayload = formatMediaGroupToastPayload(group, paths, {
-      photo: t("photo"),
-      video: t("video"),
-      album: t("album"),
-    });
-    void runOptimisticGroupRemoval({
-      queryClient,
-      scope: "posts",
-      paths,
-      dashboardDeltas: getModerationDashboardDeltas("posts", action),
-      request: () =>
-        api.postAction({
+  const handleModerationAction = useCallback(
+    (group: MediaGroup, action: ModerationAction) => {
+      const paths = group.items.map((item) => item.path);
+      const toastPayload = formatMediaGroupToastPayload(group, paths, {
+        photo: t("photo"),
+        video: t("video"),
+        album: t("album"),
+      });
+      void runOptimisticGroupRemoval({
+        queryClient,
+        scope: "posts",
+        paths,
+        dashboardDeltas: getModerationDashboardDeltas("posts", action),
+        request: () =>
+          api.postAction({
+            action,
+            origin: "posts",
+            paths,
+          }),
+        successToast: {
+          title: t(getModerationActionToastKey(action)),
+          description: toastPayload.description,
+          source: toastPayload.source,
+          intent: getModerationActionToastIntent(action),
+        },
+        undo:
+          action === "ok" || action === "schedule" || action === "notok"
+            ? {
+                action,
+                label: t("undo"),
+                successTitle: t("toastUndone"),
+                errorTitle: t("toastUndoFailed"),
+                description: toastPayload.description,
+                source: toastPayload.source,
+              }
+            : undefined,
+        errorToastTitle: t("toastActionFailed"),
+      });
+    },
+    [queryClient, t],
+  );
+
+  const handleBulkAction = useCallback(
+    (action: BulkAction) => {
+      const selectedGroups = multiSelect.selectedItems;
+      if (selectedGroups.length === 0) {
+        return;
+      }
+      const groupsPayload = selectedGroups.map((group) =>
+        group.items.map((item) => item.path),
+      );
+      const allPaths = groupsPayload.flat();
+      const count = selectedGroups.length;
+      multiSelect.clearSelection();
+
+      void runOptimisticGroupRemoval({
+        queryClient,
+        scope: "posts",
+        paths: allPaths,
+        dashboardDeltas: scaleDashboardDeltas(
+          getModerationDashboardDeltas("posts", action),
+          count,
+        ),
+        request: () =>
+          api.bulkAction({
+            action,
+            origin: "posts",
+            groups: groupsPayload,
+          }),
+        successToast: {
+          title: t(getModerationActionToastKey(action)),
+          description: formatItemCount(count, language),
+          intent: getModerationActionToastIntent(action),
+        },
+        resolveSuccessToast: (result) => {
+          const bulk = result as BulkActionResponse | undefined;
+          if (bulk && typeof bulk.processed === "number") {
+            const failed = typeof bulk.failed === "number" ? bulk.failed : 0;
+            return {
+              description:
+                failed > 0
+                  ? t("toastBulkPartial", { processed: bulk.processed, failed })
+                  : t("toastBulkSuccess", { count: bulk.processed }),
+            };
+          }
+          return undefined;
+        },
+        undo: {
           action,
-          origin: "posts",
-          paths,
-        }),
-      successToast: {
-        title: t(getModerationActionToastKey(action)),
-        description: toastPayload.description,
-        source: toastPayload.source,
-        intent: getModerationActionToastIntent(action),
-      },
-      errorToastTitle: t("toastActionFailed"),
-    });
-  };
+          label: t("undo"),
+          successTitle: t("toastUndone"),
+          errorTitle: t("toastUndoFailed"),
+          description: formatItemCount(count, language),
+        },
+        errorToastTitle: t("toastActionFailed"),
+      });
+    },
+    [language, multiSelect, queryClient, t],
+  );
+
+  const handleSaveCaption = useCallback(
+    async (group: MediaGroup, payload: CaptionSavePayload) => {
+      const paths = group.items.map((item) => item.path);
+      await runOptimisticCaptionUpdate({
+        queryClient,
+        paths,
+        caption: payload.caption,
+        includeAttribution: payload.include_attribution,
+        successToastTitle: t("toastCaptionSaved"),
+        errorToastTitle: t("toastCaptionSaveFailed"),
+      });
+    },
+    [queryClient, t],
+  );
+
+  const scrollCardIntoView = useCallback((groupKey: string) => {
+    const el = cardRefs.current.get(groupKey);
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, []);
+
+  // Instant 0ms keyboard navigation in /posts
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.repeat ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        editingGroupKey !== null ||
+        lightboxGroupKey !== null ||
+        isEditableTarget(event.target) ||
+        hasOpenModalDialog()
+      ) {
+        return;
+      }
+
+      if (event.key === "Escape") {
+        if (focusedIndex >= 0 || multiSelect.selectionMode) {
+          event.preventDefault();
+          setFocusedIndex(-1);
+          multiSelect.clearSelection();
+        }
+        return;
+      }
+
+      const items = visible.items;
+      if (items.length === 0) {
+        return;
+      }
+
+      if (event.key === "j" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const nextIndex =
+          focusedIndex < 0 ? 0 : Math.min(items.length - 1, focusedIndex + 1);
+        setFocusedIndex(nextIndex);
+        const nextGroup = items[nextIndex];
+        if (nextGroup) {
+          scrollCardIntoView(getPostGroupKey(nextGroup));
+        }
+        return;
+      }
+
+      if (event.key === "k" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const nextIndex = focusedIndex <= 0 ? 0 : focusedIndex - 1;
+        setFocusedIndex(nextIndex);
+        const nextGroup = items[nextIndex];
+        if (nextGroup) {
+          scrollCardIntoView(getPostGroupKey(nextGroup));
+        }
+        return;
+      }
+
+      const focusedGroup = focusedIndex >= 0 ? items[focusedIndex] : undefined;
+      if (!focusedGroup) {
+        return;
+      }
+      const focusedKey = getPostGroupKey(focusedGroup);
+      const lower = event.key.toLowerCase();
+
+      if (lower === "b") {
+        event.preventDefault();
+        handleModerationAction(focusedGroup, "ok");
+      } else if (lower === "s") {
+        event.preventDefault();
+        handleModerationAction(focusedGroup, "schedule");
+      } else if (lower === "p") {
+        event.preventDefault();
+        handleModerationAction(focusedGroup, "push");
+      } else if (lower === "d") {
+        event.preventDefault();
+        handleModerationAction(focusedGroup, "notok");
+      } else if (lower === "e") {
+        event.preventDefault();
+        setEditingGroupKey(focusedKey);
+      } else if (lower === "x") {
+        event.preventDefault();
+        multiSelect.toggleSelect(focusedKey, false);
+      } else if (
+        event.key === " " &&
+        !isInteractiveActivationTarget(event.target)
+      ) {
+        event.preventDefault();
+        setLightboxGroupKey(focusedKey);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [
+    editingGroupKey,
+    focusedIndex,
+    handleModerationAction,
+    lightboxGroupKey,
+    multiSelect,
+    scrollCardIntoView,
+    visible.items,
+  ]);
 
   const sourceOptions = useMemo<SelectOption<string>[]>(() => {
     const rawSources = query.data?.filters.sources ?? [];
@@ -256,10 +545,23 @@ export function PostsPage() {
   };
 
   const handlePageChange = (nextPage: number) => {
+    multiSelect.clearSelection();
+    setFocusedIndex(-1);
     void navigate({
       search: (prev) => ({ ...prev, page: nextPage }),
     });
     window.scrollTo({ top: 0, behavior: "auto" });
+  };
+
+  const handleRefresh = () => {
+    acknowledgeNewPosts();
+    void query.refetch();
+  };
+
+  const handleLoadNewPosts = () => {
+    acknowledgeNewPosts();
+    void query.refetch();
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   if (query.isLoading && !query.data) {
@@ -361,10 +663,57 @@ export function PostsPage() {
             </div>
 
             <Button
+              type="button"
+              variant={multiSelect.selectionMode ? "primary" : "outline"}
+              size="sm"
+              disabled={visible.items.length === 0 && !multiSelect.selectionMode}
+              onClick={multiSelect.toggleSelectionMode}
+              aria-pressed={multiSelect.selectionMode}
+            >
+              <CheckSquare className="h-4 w-4" aria-hidden="true" />
+              <span>{t("select")}</span>
+            </Button>
+
+            <Popover>
+              <PopoverTrigger
+                aria-label={t("keyboardShortcuts")}
+                title={t("keyboardShortcuts")}
+                className="tap-pressable inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[10px] border border-border-strong bg-surface text-text-secondary transition-colors duration-150 hover:bg-hover hover:text-text"
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+              </PopoverTrigger>
+              <PopoverContent align="end" side="bottom" className="w-[260px] p-3">
+                <p className="mb-2 text-xs font-semibold text-text">
+                  {t("keyboardShortcuts")}
+                </p>
+                <ul className="space-y-1.5 text-xs">
+                  {SHORTCUT_ITEMS.map((item) => (
+                    <li
+                      key={item.labelKey}
+                      className="flex items-center justify-between gap-2 text-text-secondary"
+                    >
+                      <span>{t(item.labelKey)}</span>
+                      <span className="flex items-center gap-1">
+                        {item.keys.map((key) => (
+                          <kbd
+                            key={key}
+                            className="rounded-[5px] border border-border-strong bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text"
+                          >
+                            {key}
+                          </kbd>
+                        ))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </PopoverContent>
+            </Popover>
+
+            <Button
               variant="outline"
               size="sm"
               disabled={query.isFetching}
-              onClick={() => void query.refetch()}
+              onClick={handleRefresh}
             >
               <RefreshCw
                 className={cn(
@@ -378,133 +727,177 @@ export function PostsPage() {
         }
       />
 
-      {/* Full-bleed Telegram pinned filter bar */}
-      <section
-        aria-label={t("search")}
-        className="-mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
-      >
-        <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-2.5">
-          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
-            {/* Debounced Telegram rounded-full search input */}
-            <div className="relative min-w-0 flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary" />
-              <Input
-                type="search"
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
-                placeholder={t("searchPostsPlaceholder")}
-                aria-label={t("search")}
-                className="h-9 rounded-full border-transparent bg-surface-2 pl-9 pr-8 focus-visible:border-accent focus-visible:bg-surface"
-              />
-              {searchInput ? (
-                <button
-                  type="button"
-                  aria-label={t("clear")}
-                  onClick={() => {
-                    setSearchInput("");
-                    void navigate({
-                      search: (prev) => ({ ...prev, q: "", page: 1 }),
-                      replace: true,
-                    });
-                  }}
-                  className="tap-pressable absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
+      {/* Telegram Selection Action Bar (smoothly replaces filter bar when items are selected) */}
+      {multiSelect.selectedCount > 0 ? (
+        <SelectionActionBar
+          selectedCount={multiSelect.selectedCount}
+          allSelected={multiSelect.allSelected}
+          onClear={multiSelect.clearSelection}
+          onToggleSelectAll={multiSelect.toggleSelectAll}
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleBulkAction("ok")}
+                className="text-success-ink hover:bg-success-soft hover:text-success-ink"
+              >
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("sendToBatch")}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleBulkAction("schedule")}
+                className="text-scheduled-ink hover:bg-scheduled-soft hover:text-scheduled-ink"
+              >
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("schedule")}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleBulkAction("notok")}
+                className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("moveToTrash")}</span>
+              </Button>
+            </>
+          }
+        />
+      ) : (
+        /* Full-bleed Telegram pinned filter bar */
+        <section
+          aria-label={t("search")}
+          className="-mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
+        >
+          <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-2.5">
+            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+              {/* Debounced Telegram rounded-full search input */}
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary" />
+                <Input
+                  type="search"
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  placeholder={t("searchPostsPlaceholder")}
+                  aria-label={t("search")}
+                  className="h-9 rounded-full border-transparent bg-surface-2 pl-9 pr-8 focus-visible:border-accent focus-visible:bg-surface"
+                />
+                {searchInput ? (
+                  <button
+                    type="button"
+                    aria-label={t("clear")}
+                    onClick={() => {
+                      setSearchInput("");
+                      void navigate({
+                        search: (prev) => ({ ...prev, q: "", page: 1 }),
+                        replace: true,
+                      });
+                    }}
+                    className="tap-pressable absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
+
+              {/* Media kind pill tabs */}
+              <div
+                role="group"
+                aria-label={t("mediaType")}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-2 p-1"
+              >
+                {KIND_OPTIONS.map((option) => {
+                  const active = search.kind === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => updateFilter("kind", option.value)}
+                      className={cn(
+                        "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
+                        active
+                          ? "border border-border bg-surface text-text"
+                          : "border border-transparent text-text-secondary hover:text-text",
+                      )}
+                    >
+                      {t(option.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Layout filter pills */}
+              <div
+                role="group"
+                aria-label={t("layout")}
+                className="inline-flex items-center gap-1 rounded-full bg-surface-2 p-1"
+              >
+                {LAYOUT_OPTIONS.map((option) => {
+                  const active = search.layout === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => updateFilter("layout", option.value)}
+                      className={cn(
+                        "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
+                        active
+                          ? "border border-border bg-surface text-text"
+                          : "border border-transparent text-text-secondary hover:text-text",
+                      )}
+                    >
+                      {t(option.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Source filter dropdown */}
+              <div className="min-w-[180px] flex-1 sm:max-w-[240px]">
+                <Select
+                  value={search.source}
+                  onValueChange={(value) => updateFilter("source", value)}
+                  options={sourceOptions}
+                  aria-label={t("source")}
+                  placeholder={t("allSources")}
+                />
+              </div>
+
+              {/* Sort dropdown */}
+              <div className="w-[160px]">
+                <Select
+                  value={search.sort}
+                  onValueChange={(value) => updateFilter("sort", value)}
+                  options={sortOptions}
+                  aria-label={t("sortOrder")}
+                />
+              </div>
+
+              {hasActiveFilters ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearAllFilters}
+                  className="ml-auto text-tg-link hover:bg-accent-soft hover:text-tg-link"
                 >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{t("clearFilters")}</span>
+                </Button>
               ) : null}
             </div>
-
-            {/* Media kind pill tabs */}
-            <div
-              role="group"
-              aria-label={t("mediaType")}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-2 p-1"
-            >
-              {KIND_OPTIONS.map((option) => {
-                const active = search.kind === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => updateFilter("kind", option.value)}
-                    className={cn(
-                      "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
-                      active
-                        ? "border border-border bg-surface text-text"
-                        : "border border-transparent text-text-secondary hover:text-text",
-                    )}
-                  >
-                    {t(option.labelKey)}
-                  </button>
-                );
-              })}
-            </div>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Layout filter pills */}
-            <div
-              role="group"
-              aria-label={t("layout")}
-              className="inline-flex items-center gap-1 rounded-full bg-surface-2 p-1"
-            >
-              {LAYOUT_OPTIONS.map((option) => {
-                const active = search.layout === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => updateFilter("layout", option.value)}
-                    className={cn(
-                      "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
-                      active
-                        ? "border border-border bg-surface text-text"
-                        : "border border-transparent text-text-secondary hover:text-text",
-                    )}
-                  >
-                    {t(option.labelKey)}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Source filter dropdown */}
-            <div className="min-w-[180px] flex-1 sm:max-w-[240px]">
-              <Select
-                value={search.source}
-                onValueChange={(value) => updateFilter("source", value)}
-                options={sourceOptions}
-                aria-label={t("source")}
-                placeholder={t("allSources")}
-              />
-            </div>
-
-            {/* Sort dropdown */}
-            <div className="w-[160px]">
-              <Select
-                value={search.sort}
-                onValueChange={(value) => updateFilter("sort", value)}
-                options={sortOptions}
-                aria-label={t("sortOrder")}
-              />
-            </div>
-
-            {hasActiveFilters ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={clearAllFilters}
-                className="ml-auto text-tg-link hover:bg-accent-soft hover:text-tg-link"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>{t("clearFilters")}</span>
-              </Button>
-            ) : null}
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* Posts media bubbles over Telegram wallpaper */}
       <div
@@ -513,6 +906,19 @@ export function PostsPage() {
           viewMode === "chat" ? "max-w-[680px]" : "max-w-[1360px]",
         )}
       >
+        {newPostsCount > 0 ? (
+          <div className="sticky top-3 z-20 flex justify-center">
+            <button
+              type="button"
+              data-testid="new-posts-pill"
+              onClick={handleLoadNewPosts}
+              className="tap-pressable inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--tg-chat-active)] px-4 py-1.5 text-xs font-semibold text-[var(--tg-chat-active-fg)] shadow-[var(--shadow-popover)] tabular-nums transition-opacity duration-150 hover:opacity-95"
+            >
+              <span>{formatNewPostsLabel(newPostsCount, language)}</span>
+            </button>
+          </div>
+        ) : null}
+
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
@@ -534,7 +940,7 @@ export function PostsPage() {
                   variant="outline"
                   size="sm"
                   disabled={query.isFetching}
-                  onClick={() => void query.refetch()}
+                  onClick={handleRefresh}
                 >
                   <RefreshCw
                     className={cn(
@@ -561,14 +967,38 @@ export function PostsPage() {
                 : "opacity-100",
             )}
           >
-            {visible.items.map((group) => {
-              const paths = group.items.map((item) => item.path);
-              const groupKey = group.group_id || paths.join("|");
+            {visible.items.map((group, idx) => {
+              const groupKey = getPostGroupKey(group);
+              const isFocused = idx === focusedIndex;
+              const isSelected = multiSelect.isSelected(groupKey);
               return (
                 <MediaGroupCard
                   key={groupKey}
                   group={group}
                   viewMode={viewMode}
+                  cardRef={(el) => {
+                    if (el) {
+                      cardRefs.current.set(groupKey, el);
+                    } else {
+                      cardRefs.current.delete(groupKey);
+                    }
+                  }}
+                  focused={isFocused}
+                  selectable
+                  selected={isSelected}
+                  selectionMode={multiSelect.selectionMode}
+                  onToggleSelect={(shiftKey) =>
+                    multiSelect.toggleSelect(groupKey, shiftKey)
+                  }
+                  onSaveCaption={(payload) => handleSaveCaption(group, payload)}
+                  editingCaption={editingGroupKey === groupKey}
+                  onEditingCaptionChange={(editing) =>
+                    setEditingGroupKey(editing ? groupKey : null)
+                  }
+                  lightboxOpen={lightboxGroupKey === groupKey}
+                  onLightboxOpenChange={(open) =>
+                    setLightboxGroupKey(open ? groupKey : null)
+                  }
                   actionsColumns={1}
                   actions={
                     <>

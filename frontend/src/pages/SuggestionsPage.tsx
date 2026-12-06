@@ -1,21 +1,33 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   keepPreviousData,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Clock, Layers, Lightbulb, RefreshCw, Send, X } from "lucide-react";
+import {
+  CheckSquare,
+  Clock,
+  Layers,
+  Lightbulb,
+  RefreshCw,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { CaptionSavePayload } from "@/components/media/CaptionEditor";
 import {
   MediaGroupCard,
   TelegramInlineButton,
   TelegramInlineRow,
 } from "@/components/media/MediaGroupCard";
+import { SelectionActionBar } from "@/components/media/SelectionActionBar";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
-import { api, type MediaGroup } from "@/lib/api";
+import { useMultiSelect } from "@/hooks/useMultiSelect";
+import { api, type BulkActionResponse, type MediaGroup } from "@/lib/api";
 import { formatItemCount } from "@/lib/i18n";
 import {
   formatMediaGroupToastPayload,
@@ -23,7 +35,9 @@ import {
   getModerationActionToastKey,
   getModerationDashboardDeltas,
   getVisibleMediaGroups,
+  runOptimisticCaptionUpdate,
   runOptimisticGroupRemoval,
+  scaleDashboardDeltas,
   useOptimisticModeration,
 } from "@/lib/optimistic-moderation";
 import { cn } from "@/lib/utils";
@@ -31,6 +45,11 @@ import { useSession } from "@/providers/SessionProvider";
 import { suggestionsRoute } from "@/router";
 
 type ModerationAction = "ok" | "schedule" | "push" | "notok";
+type BulkAction = "ok" | "schedule" | "notok";
+
+function getSuggestionGroupKey(group: MediaGroup): string {
+  return group.group_id || group.items.map((item) => item.path).join("|");
+}
 
 export function SuggestionsPage() {
   const { language, t } = useSession();
@@ -64,6 +83,8 @@ export function SuggestionsPage() {
     () => getVisibleMediaGroups(query.data, optimistic, "suggestions"),
     [query.data, optimistic],
   );
+
+  const multiSelect = useMultiSelect(visible.items, getSuggestionGroupKey);
 
   const settledHiddenCount = optimistic.settledHiddenByScope.suggestions.size;
 
@@ -124,9 +145,93 @@ export function SuggestionsPage() {
         source: toastPayload.source,
         intent: getModerationActionToastIntent(action),
       },
+      undo:
+        action === "ok" || action === "schedule" || action === "notok"
+          ? {
+              action,
+              label: t("undo"),
+              successTitle: t("toastUndone"),
+              errorTitle: t("toastUndoFailed"),
+              description: toastPayload.description,
+              source: toastPayload.source,
+            }
+          : undefined,
       errorToastTitle: t("toastActionFailed"),
     });
   };
+
+  const handleBulkAction = useCallback(
+    (action: BulkAction) => {
+      const selectedGroups = multiSelect.selectedItems;
+      if (selectedGroups.length === 0) {
+        return;
+      }
+      const groupsPayload = selectedGroups.map((group) =>
+        group.items.map((item) => item.path),
+      );
+      const allPaths = groupsPayload.flat();
+      const count = selectedGroups.length;
+      multiSelect.clearSelection();
+
+      void runOptimisticGroupRemoval({
+        queryClient,
+        scope: "suggestions",
+        paths: allPaths,
+        dashboardDeltas: scaleDashboardDeltas(
+          getModerationDashboardDeltas("suggestions", action),
+          count,
+        ),
+        request: () =>
+          api.bulkAction({
+            action,
+            origin: "suggestions",
+            groups: groupsPayload,
+          }),
+        successToast: {
+          title: t(getModerationActionToastKey(action)),
+          description: formatItemCount(count, language),
+          intent: getModerationActionToastIntent(action),
+        },
+        resolveSuccessToast: (result) => {
+          const bulk = result as BulkActionResponse | undefined;
+          if (bulk && typeof bulk.processed === "number") {
+            const failed = typeof bulk.failed === "number" ? bulk.failed : 0;
+            return {
+              description:
+                failed > 0
+                  ? t("toastBulkPartial", { processed: bulk.processed, failed })
+                  : t("toastBulkSuccess", { count: bulk.processed }),
+            };
+          }
+          return undefined;
+        },
+        undo: {
+          action,
+          label: t("undo"),
+          successTitle: t("toastUndone"),
+          errorTitle: t("toastUndoFailed"),
+          description: formatItemCount(count, language),
+        },
+        errorToastTitle: t("toastActionFailed"),
+      });
+    },
+    [language, multiSelect, queryClient, t],
+  );
+
+  const handleSaveCaption = useCallback(
+    async (group: MediaGroup, payload: CaptionSavePayload) => {
+      const paths = group.items.map((item) => item.path);
+      await runOptimisticCaptionUpdate({
+        queryClient,
+        paths,
+        caption: payload.caption,
+        includeAttribution: payload.include_attribution,
+        successToastTitle: t("toastCaptionSaved"),
+        errorToastTitle: t("toastCaptionSaveFailed"),
+      });
+    },
+    [queryClient, t],
+  );
 
   const handleSortChange = (nextSort: string) => {
     if (nextSort !== "newest" && nextSort !== "oldest") {
@@ -141,6 +246,7 @@ export function SuggestionsPage() {
   };
 
   const handlePageChange = (nextPage: number) => {
+    multiSelect.clearSelection();
     void navigate({
       search: (prev) => ({ ...prev, page: nextPage }),
     });
@@ -192,41 +298,99 @@ export function SuggestionsPage() {
         count={visible.totalItems}
         description={formatItemCount(visible.totalItems, language)}
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            <RefreshCw
-              className={cn(
-                "h-4 w-4",
-                query.isFetching && "animate-spin motion-reduce:animate-none",
-              )}
-            />
-            <span>{t("refresh")}</span>
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant={multiSelect.selectionMode ? "primary" : "outline"}
+              size="sm"
+              disabled={visible.items.length === 0 && !multiSelect.selectionMode}
+              onClick={multiSelect.toggleSelectionMode}
+              aria-pressed={multiSelect.selectionMode}
+            >
+              <CheckSquare className="h-4 w-4" aria-hidden="true" />
+              <span>{t("select")}</span>
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  query.isFetching && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+              <span>{t("refresh")}</span>
+            </Button>
+          </>
         }
       />
 
-      {/* Full-bleed Telegram pinned sort bar */}
-      <section
-        aria-label={t("sortOrder")}
-        className="-mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
-      >
-        <div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2">
-          <Tabs value={search.sort} onValueChange={handleSortChange}>
-            <TabsList aria-label={t("sortOrder")}>
-              <TabsTrigger value="newest">{t("newestFirst")}</TabsTrigger>
-              <TabsTrigger value="oldest">{t("oldestFirst")}</TabsTrigger>
-            </TabsList>
-          </Tabs>
+      {multiSelect.selectedCount > 0 ? (
+        <SelectionActionBar
+          selectedCount={multiSelect.selectedCount}
+          allSelected={multiSelect.allSelected}
+          onClear={multiSelect.clearSelection}
+          onToggleSelectAll={multiSelect.toggleSelectAll}
+          maxWidthClassName="max-w-[680px]"
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleBulkAction("ok")}
+                className="text-success-ink hover:bg-success-soft hover:text-success-ink"
+              >
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("sendToBatch")}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleBulkAction("schedule")}
+                className="text-scheduled-ink hover:bg-scheduled-soft hover:text-scheduled-ink"
+              >
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("schedule")}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleBulkAction("notok")}
+                className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("moveToTrash")}</span>
+              </Button>
+            </>
+          }
+        />
+      ) : (
+        /* Full-bleed Telegram pinned sort bar */
+        <section
+          aria-label={t("sortOrder")}
+          className="-mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
+        >
+          <div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2">
+            <Tabs value={search.sort} onValueChange={handleSortChange}>
+              <TabsList aria-label={t("sortOrder")}>
+                <TabsTrigger value="newest">{t("newestFirst")}</TabsTrigger>
+                <TabsTrigger value="oldest">{t("oldestFirst")}</TabsTrigger>
+              </TabsList>
+            </Tabs>
 
-          <span className="text-xs font-medium text-text-secondary tabular-nums">
-            {t("messagesCount", { count: visible.totalItems })}
-          </span>
-        </div>
-      </section>
+            <span className="text-xs font-medium text-text-secondary tabular-nums">
+              {t("messagesCount", { count: visible.totalItems })}
+            </span>
+          </div>
+        </section>
+      )}
 
       {/* Suggestion bubbles over Telegram wallpaper */}
       <div className="mx-auto w-full max-w-[680px] space-y-4 pt-4 sm:pt-5">
@@ -267,12 +431,18 @@ export function SuggestionsPage() {
             )}
           >
             {visible.items.map((group) => {
-              const paths = group.items.map((item) => item.path);
-              const groupKey = group.group_id || paths.join("|");
+              const groupKey = getSuggestionGroupKey(group);
               return (
                 <MediaGroupCard
                   key={groupKey}
                   group={group}
+                  selectable
+                  selected={multiSelect.isSelected(groupKey)}
+                  selectionMode={multiSelect.selectionMode}
+                  onToggleSelect={(shiftKey) =>
+                    multiSelect.toggleSelect(groupKey, shiftKey)
+                  }
+                  onSaveCaption={(payload) => handleSaveCaption(group, payload)}
                   actionsColumns={1}
                   actions={
                     <>

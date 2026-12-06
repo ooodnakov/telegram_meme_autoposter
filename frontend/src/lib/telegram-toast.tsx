@@ -1,16 +1,18 @@
 import { toast } from "sonner";
 import {
   TelegramToastCard,
+  type TelegramToastAction,
   type TelegramToastIntent,
 } from "@/components/ui/TelegramToastCard";
 
-export type { TelegramToastIntent };
+export type { TelegramToastAction, TelegramToastIntent };
 
 export interface TelegramToastOptions {
   description?: string;
   source?: string;
   intent?: TelegramToastIntent;
   duration?: number;
+  action?: TelegramToastAction;
 }
 
 export function formatLiveToastTime(date: Date = new Date()): string {
@@ -33,6 +35,7 @@ function emitTelegramToast(
         source={options?.source}
         intent={intent}
         timestamp={timestamp}
+        action={options?.action}
         onDismiss={() => toast.dismiss(id)}
       />
     ),
@@ -46,6 +49,7 @@ export const tgToast = {
       description: options?.description,
       source: options?.source,
       duration: options?.duration,
+      action: options?.action,
     });
   },
   success(
@@ -58,6 +62,7 @@ export const tgToast = {
       description: options?.description,
       source: options?.source,
       duration: options?.duration,
+      action: options?.action,
     });
   },
   info(

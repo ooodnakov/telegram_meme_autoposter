@@ -1,5 +1,18 @@
-import { useState, type ReactNode } from "react";
-import { CheckCheck, Expand, Film, Forward, Images } from "lucide-react";
+import { useState, type ReactNode, type Ref } from "react";
+import {
+  Check,
+  CheckCheck,
+  Expand,
+  Film,
+  Forward,
+  Images,
+  Pencil,
+} from "lucide-react";
+import {
+  CaptionEditor,
+  type CaptionSavePayload,
+} from "@/components/media/CaptionEditor";
+import { HoverPreviewVideo } from "@/components/media/HoverPreviewVideo";
 import { MediaLightbox } from "@/components/media/MediaLightbox";
 import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
 import {
@@ -26,6 +39,17 @@ export interface MediaGroupCardProps {
   viewMode?: "chat" | "grid";
   density?: "comfortable" | "compact" | "list";
   className?: string;
+  onSaveCaption?: (payload: CaptionSavePayload) => void | Promise<void>;
+  editingCaption?: boolean;
+  onEditingCaptionChange?: (editing: boolean) => void;
+  selectable?: boolean;
+  selected?: boolean;
+  selectionMode?: boolean;
+  onToggleSelect?: (shiftKey: boolean) => void;
+  focused?: boolean;
+  cardRef?: Ref<HTMLElement>;
+  lightboxOpen?: boolean;
+  onLightboxOpenChange?: (open: boolean) => void;
 }
 
 export function MediaGroupCard({
@@ -37,10 +61,42 @@ export function MediaGroupCard({
   viewMode,
   density,
   className,
+  onSaveCaption,
+  editingCaption,
+  onEditingCaptionChange,
+  selectable = false,
+  selected = false,
+  selectionMode = false,
+  onToggleSelect,
+  focused = false,
+  cardRef,
+  lightboxOpen: controlledLightboxOpen,
+  onLightboxOpenChange,
 }: MediaGroupCardProps) {
   const { language, t } = useSession();
   const [activeIndex, setActiveIndex] = useState(0);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [uncontrolledLightboxOpen, setUncontrolledLightboxOpen] = useState(false);
+  const [uncontrolledEditing, setUncontrolledEditing] = useState(false);
+
+  const lightboxOpen =
+    controlledLightboxOpen !== undefined
+      ? controlledLightboxOpen
+      : uncontrolledLightboxOpen;
+  const setLightboxOpen = (next: boolean) => {
+    if (controlledLightboxOpen === undefined) {
+      setUncontrolledLightboxOpen(next);
+    }
+    onLightboxOpenChange?.(next);
+  };
+
+  const isEditingCaption =
+    editingCaption !== undefined ? editingCaption : uncontrolledEditing;
+  const setIsEditingCaption = (next: boolean) => {
+    if (editingCaption === undefined) {
+      setUncontrolledEditing(next);
+    }
+    onEditingCaptionChange?.(next);
+  };
 
   const items = group.items;
   const safeIndex = Math.min(activeIndex, Math.max(0, items.length - 1));
@@ -63,9 +119,15 @@ export function MediaGroupCard({
   const isGrid = viewMode === "grid" || density === "compact";
   const isChat = !isGrid && !isHorizontal;
   const isAlbum = group.is_group || items.length > 1;
+  const isPureImageMosaic =
+    isChat &&
+    items.length >= 2 &&
+    items.every((item) => item.kind === "image");
 
   const hasTrashMeta = Boolean(group.trashed_at || group.expires_at);
-  const hasBottomBody = Boolean(caption || hasTrashMeta || scheduleInput);
+  const hasBottomBody = Boolean(
+    caption || hasTrashMeta || scheduleInput || isEditingCaption,
+  );
   const hasTopHeader = Boolean(group.source || (shouldShowSubmitter && submitter));
   const showBubbleTail = isChat && (hasBottomBody || items.length > 1);
 
@@ -80,16 +142,152 @@ export function MediaGroupCard({
     : null;
 
   const countLabel = formatItemCount(group.count, language);
-  const isCaptionlessVideo = !hasBottomBody && activeItem?.kind === "video";
-  const isCaptionlessImage = !hasBottomBody && activeItem?.kind !== "video";
+  const isCaptionlessVideo =
+    !hasBottomBody && !isPureImageMosaic && activeItem?.kind === "video";
+  const isCaptionlessImage =
+    !hasBottomBody && (isPureImageMosaic || activeItem?.kind !== "video");
+
+  const primaryPath = activeItem?.path ?? items[0]?.path ?? "";
+  const initialIncludeAttribution =
+    group.include_attribution ?? items[0]?.include_attribution ?? true;
+
+  const openLightboxAt = (index: number) => {
+    setActiveIndex(index);
+    setLightboxOpen(true);
+  };
+
+  const handleSaveCaption = async (payload: CaptionSavePayload) => {
+    if (!onSaveCaption) {
+      return;
+    }
+    await Promise.resolve(onSaveCaption(payload));
+    setIsEditingCaption(false);
+  };
+
+  const renderSelectionCircle = () => {
+    if (!selectable) {
+      return null;
+    }
+    const alwaysShow = selectionMode || selected;
+    return (
+      <button
+        type="button"
+        data-testid="card-select-toggle"
+        aria-label={selected ? t("deselectItem") : t("selectItem")}
+        aria-pressed={selected}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleSelect?.(event.shiftKey);
+        }}
+        className={cn(
+          "tap-pressable absolute top-2 left-2 z-20 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition-opacity duration-150",
+          selected
+            ? "bg-[var(--tg-chat-active)] text-[var(--tg-chat-active-fg)] ring-2 ring-surface shadow-sm opacity-100"
+            : alwaysShow
+              ? "border-2 border-white/95 bg-black/40 text-transparent backdrop-blur-xs opacity-100 hover:bg-black/55"
+              : "border-2 border-white/90 bg-black/35 text-transparent opacity-0 backdrop-blur-xs group-hover/card:opacity-100 hover:bg-black/55 focus-visible:opacity-100",
+        )}
+      >
+        <Check className="h-3.5 w-3.5 stroke-[2.6]" aria-hidden="true" />
+      </button>
+    );
+  };
+
+  const renderEditTriggerInline = () => {
+    if (!onSaveCaption || isEditingCaption) {
+      return null;
+    }
+    return (
+      <button
+        type="button"
+        data-testid="edit-caption-button"
+        aria-label={t("editCaption")}
+        title={t("editCaption")}
+        onClick={(event) => {
+          event.stopPropagation();
+          setIsEditingCaption(true);
+        }}
+        className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-hover hover:text-tg-link"
+      >
+        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    );
+  };
+
+  const renderMosaic = () => {
+    const visibleTiles = items.slice(0, 4);
+    const overflowCount = Math.max(0, items.length - 4);
+    const gridClass =
+      items.length === 2
+        ? "grid-cols-2 h-[260px] sm:h-[300px]"
+        : "grid-cols-2 grid-rows-2 h-[300px] sm:h-[340px]";
+
+    return (
+      <div
+        data-testid="tg-album-mosaic"
+        data-mosaic-count={items.length}
+        className={cn(
+          "grid w-full gap-[2px] bg-black/10 dark:bg-black/35",
+          gridClass,
+        )}
+      >
+        {visibleTiles.map((tile, idx) => {
+          const isTallLeft = items.length === 3 && idx === 0;
+          const isOverflowTile = idx === 3 && overflowCount > 0;
+
+          return (
+            <button
+              key={tile.path}
+              type="button"
+              data-testid={`mosaic-tile-${idx}`}
+              onClick={() => openLightboxAt(idx)}
+              aria-label={`${t("openFullscreen")} (${idx + 1}/${items.length})`}
+              title={tile.name}
+              className={cn(
+                "group/tile relative h-full w-full cursor-pointer overflow-hidden bg-black/[0.06] focus-visible:outline-none dark:bg-black/25",
+                isTallLeft && "row-span-2",
+              )}
+            >
+              {tile.url?.trim() ? (
+                <img
+                  src={tile.url}
+                  alt={tile.caption || caption || tile.name}
+                  loading="lazy"
+                  className="h-full w-full object-cover transition-transform duration-150 group-hover/tile:scale-[1.015] motion-reduce:transition-none"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-surface-2 text-text-muted">
+                  <Images className="h-6 w-6" aria-hidden="true" />
+                </div>
+              )}
+
+              {isOverflowTile ? (
+                <span
+                  data-testid="mosaic-overflow-badge"
+                  className="absolute inset-0 flex items-center justify-center bg-black/55 text-xl font-semibold text-white tabular-nums backdrop-blur-[2px]"
+                >
+                  +{overflowCount}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
 
   const bubbleContent = (
     <div
       className={cn(
-        "tg-bubble relative z-[2] flex flex-1 flex-col overflow-hidden",
+        "tg-bubble relative z-[2] flex flex-1 flex-col overflow-hidden transition-shadow duration-150",
         showBubbleTail && "tg-bubble-with-tail",
         isChat && !showBubbleTail && "rounded-[15px]",
         isHorizontal && "md:flex-row",
+        focused
+          ? "ring-2 ring-tg-link"
+          : selected
+            ? "ring-2 ring-tg-link/75"
+            : undefined,
       )}
     >
       {/* TOP Header INSIDE bubble ABOVE media (authentic Telegram Forwarded / Submitter position) */}
@@ -135,7 +333,11 @@ export function MediaGroupCard({
               isGrid || isHorizontal ? "aspect-[4/3]" : "w-full",
             )}
           >
-            {activeItem.kind === "image" ? (
+            {renderSelectionCircle()}
+
+            {isPureImageMosaic ? (
+              renderMosaic()
+            ) : activeItem.kind === "image" ? (
               activeItem.url?.trim() ? (
                 <button
                   type="button"
@@ -144,7 +346,9 @@ export function MediaGroupCard({
                   title={activeItem.name}
                   className={cn(
                     "relative block w-full cursor-pointer focus-visible:outline-none",
-                    isGrid || isHorizontal ? "h-full" : "bg-black/[0.06] dark:bg-black/25",
+                    isGrid || isHorizontal
+                      ? "h-full"
+                      : "bg-black/[0.06] dark:bg-black/25",
                   )}
                 >
                   <img
@@ -157,7 +361,12 @@ export function MediaGroupCard({
                         : "block h-auto max-h-[540px] w-full bg-black/[0.06] object-contain dark:bg-black/25"
                     }
                   />
-                  <span className="pointer-events-none absolute top-2 left-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100">
+                  <span
+                    className={cn(
+                      "pointer-events-none absolute top-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100",
+                      selectable ? "left-10" : "left-2",
+                    )}
+                  >
                     <Expand className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
                 </button>
@@ -178,7 +387,7 @@ export function MediaGroupCard({
                   (isGrid || isHorizontal) && "h-full",
                 )}
               >
-                <video
+                <HoverPreviewVideo
                   src={activeItem.url}
                   controls
                   preload="metadata"
@@ -190,7 +399,12 @@ export function MediaGroupCard({
                       : "block max-h-[540px] w-full bg-black object-contain"
                   }
                 />
-                <div className="absolute top-2 left-2 flex items-center gap-1.5">
+                <div
+                  className={cn(
+                    "absolute top-2 flex items-center gap-1.5",
+                    selectable ? "left-10" : "left-2",
+                  )}
+                >
                   <span className="pointer-events-none inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
                     <Film className="h-3 w-3" aria-hidden="true" />
                     <span>{t("video")}</span>
@@ -203,14 +417,29 @@ export function MediaGroupCard({
                   >
                     <Expand className="h-3 w-3" aria-hidden="true" />
                   </button>
+                  {isCaptionlessVideo && onSaveCaption && !isEditingCaption ? (
+                    <button
+                      type="button"
+                      data-testid="edit-caption-button"
+                      aria-label={t("editCaption")}
+                      title={t("editCaption")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setIsEditingCaption(true);
+                      }}
+                      className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
+                    >
+                      <Pencil className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  ) : null}
                 </div>
               </div>
             )}
 
             {/* Top-right album counter (and captionless video count stamp so native video controls stay unobstructed) */}
-            {isAlbum || isCaptionlessVideo ? (
+            {(isAlbum && !isPureImageMosaic) || isCaptionlessVideo ? (
               <div className="pointer-events-none absolute top-2 right-2 flex items-center gap-1.5">
-                {isAlbum ? (
+                {isAlbum && !isPureImageMosaic ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums backdrop-blur-sm">
                     <Images className="h-3 w-3" aria-hidden="true" />
                     <span>
@@ -227,6 +456,23 @@ export function MediaGroupCard({
               </div>
             ) : null}
 
+            {/* Captionless image edit button bottom-left */}
+            {isCaptionlessImage && onSaveCaption && !isEditingCaption ? (
+              <button
+                type="button"
+                data-testid="edit-caption-button"
+                aria-label={t("editCaption")}
+                title={t("editCaption")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setIsEditingCaption(true);
+                }}
+                className="tap-pressable absolute bottom-2 left-2 z-20 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-80 backdrop-blur-sm transition-opacity duration-150 hover:bg-black/75 hover:opacity-100 focus-visible:opacity-100"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+
             {/* Authentic Telegram captionless floating count/check pill in bottom-right of image */}
             {isCaptionlessImage ? (
               <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums backdrop-blur-sm">
@@ -237,7 +483,7 @@ export function MediaGroupCard({
           </div>
         ) : null}
 
-        {items.length > 1 ? (
+        {items.length > 1 && !isPureImageMosaic ? (
           <div className="flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface-2/75 px-2.5 py-1.5">
             {items.map((item, idx) => {
               const isSelected = idx === safeIndex;
@@ -278,7 +524,7 @@ export function MediaGroupCard({
         ) : null}
       </div>
 
-      {/* Message Bubble Footer Body (only rendered when caption, meta, scheduleInput, or list header exists) */}
+      {/* Message Bubble Footer Body (only rendered when caption, editor, meta, scheduleInput, or list header exists) */}
       {hasBottomBody || (isHorizontal && hasTopHeader) ? (
         <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5 px-3 py-2">
           <div className="space-y-1.5">
@@ -305,7 +551,16 @@ export function MediaGroupCard({
               </div>
             ) : null}
 
-            {caption ? (
+            {isEditingCaption && onSaveCaption ? (
+              <CaptionEditor
+                initialCaption={caption}
+                initialIncludeAttribution={initialIncludeAttribution}
+                showAttributionToggle={Boolean(submitter?.is_suggestion)}
+                primaryPath={primaryPath}
+                onSave={handleSaveCaption}
+                onCancel={() => setIsEditingCaption(false)}
+              />
+            ) : caption ? (
               <p
                 className={cn(
                   "break-words text-[14px] leading-[1.4] text-text",
@@ -336,13 +591,16 @@ export function MediaGroupCard({
               </div>
             ) : null}
 
-            <span className="ml-auto inline-flex items-center gap-1 text-text-secondary">
-              <span>{countLabel}</span>
-              <CheckCheck
-                aria-hidden="true"
-                className="h-3.5 w-3.5 shrink-0 text-tg-link/80"
-              />
-            </span>
+            <div className="ml-auto inline-flex items-center gap-1.5 text-text-secondary">
+              {renderEditTriggerInline()}
+              <span className="inline-flex items-center gap-1">
+                <span>{countLabel}</span>
+                <CheckCheck
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0 text-tg-link/80"
+                />
+              </span>
+            </div>
           </div>
         </div>
       ) : null}
@@ -351,8 +609,11 @@ export function MediaGroupCard({
 
   return (
     <article
+      ref={cardRef}
       data-view-mode={isChat ? "chat" : "grid"}
-      className={cn("flex flex-col", className)}
+      data-focused={focused ? "true" : undefined}
+      data-selected={selected ? "true" : undefined}
+      className={cn("group/card flex flex-col", className)}
     >
       {isChat ? (
         <>

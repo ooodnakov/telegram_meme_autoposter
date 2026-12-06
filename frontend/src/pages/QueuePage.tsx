@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -7,10 +7,16 @@ import {
   Film,
   Forward,
   Images,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Save,
 } from "lucide-react";
+import {
+  CaptionEditor,
+  type CaptionSavePayload,
+} from "@/components/media/CaptionEditor";
+import { HoverPreviewVideo } from "@/components/media/HoverPreviewVideo";
 import { MediaLightbox } from "@/components/media/MediaLightbox";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -40,6 +46,7 @@ import {
 import {
   formatQueueItemToastPayload,
   getVisibleQueueItems,
+  runOptimisticCaptionUpdate,
   runOptimisticQueueRemoval,
   runOptimisticQueueReschedule,
   useOptimisticModeration,
@@ -223,6 +230,7 @@ interface QueueRowProps {
   onSave: () => void;
   onUnschedule: () => void;
   onOpenPreview: () => void;
+  onSaveCaption: (payload: CaptionSavePayload) => void | Promise<void>;
 }
 
 function QueueRow({
@@ -233,13 +241,20 @@ function QueueRow({
   onSave,
   onUnschedule,
   onOpenPreview,
+  onSaveCaption,
 }: QueueRowProps) {
   const { language, t } = useSession();
+  const [isEditingCaption, setIsEditingCaption] = useState(false);
   const caption = item.caption?.trim() ?? "";
   const relative = formatRelativeTime(item.scheduled_at, language);
   const peer = item.source
     ? resolveMediaPeer(item.source)
     : { color: "violet" as const, icon: Clock3 };
+
+  const handleSaveCaption = async (payload: CaptionSavePayload) => {
+    await Promise.resolve(onSaveCaption(payload));
+    setIsEditingCaption(false);
+  };
 
   return (
     <article className="flex flex-col">
@@ -310,7 +325,7 @@ function QueueRow({
                   )
                 ) : (
                   <div className="relative w-full bg-black">
-                    <video
+                    <HoverPreviewVideo
                       src={item.url}
                       controls
                       preload="metadata"
@@ -339,7 +354,15 @@ function QueueRow({
 
             {/* Message Bubble Body */}
             <div className="flex min-w-0 flex-1 flex-col gap-2 px-3 py-2">
-              {caption ? (
+              {isEditingCaption ? (
+                <CaptionEditor
+                  initialCaption={caption}
+                  initialIncludeAttribution={item.include_attribution}
+                  primaryPath={item.path}
+                  onSave={handleSaveCaption}
+                  onCancel={() => setIsEditingCaption(false)}
+                />
+              ) : caption ? (
                 <p className="whitespace-pre-line break-words text-[14px] leading-[1.4] text-text">
                   {caption}
                 </p>
@@ -355,7 +378,19 @@ function QueueRow({
                   />
                 </div>
 
-                <div className="flex items-center justify-end text-[11px] leading-4 text-text-secondary tabular-nums">
+                <div className="flex items-center justify-end gap-1.5 text-[11px] leading-4 text-text-secondary tabular-nums">
+                  {!isEditingCaption ? (
+                    <button
+                      type="button"
+                      data-testid="edit-caption-button"
+                      aria-label={t("editCaption")}
+                      title={t("editCaption")}
+                      onClick={() => setIsEditingCaption(true)}
+                      className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-hover hover:text-tg-link"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  ) : null}
                   <span
                     className="inline-flex shrink-0 items-center gap-1 font-medium text-text-secondary"
                     title={formatDisplayDate(item.scheduled_at)}
@@ -553,6 +588,20 @@ export function QueuePage() {
     });
   };
 
+  const handleSaveCaption = useCallback(
+    async (item: QueueItem, payload: CaptionSavePayload) => {
+      await runOptimisticCaptionUpdate({
+        queryClient,
+        paths: [item.path],
+        caption: payload.caption,
+        includeAttribution: payload.include_attribution,
+        successToastTitle: t("toastCaptionSaved"),
+        errorToastTitle: t("toastCaptionSaveFailed"),
+      });
+    },
+    [queryClient, t],
+  );
+
   const handlePageChange = (nextPage: number) => {
     void navigate({
       to: "/queue",
@@ -685,6 +734,7 @@ export function QueuePage() {
                     }}
                     onUnschedule={() => handleUnschedule(item)}
                     onOpenPreview={() => setPreviewItem(item)}
+                    onSaveCaption={(payload) => handleSaveCaption(item, payload)}
                   />
                 );
               }),

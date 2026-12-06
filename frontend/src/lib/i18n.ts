@@ -419,6 +419,43 @@ export const translations = {
     allReviewed: "All caught up",
     pinnedFilters: "Filters",
     messagesCount: "{count} messages",
+    toastUndone: "Action undone",
+    toastUndoFailed: "Failed to undo",
+    editCaption: "Edit caption",
+    captionPlaceholder: "Add a caption...",
+    showSubmitterAttribution: "Show submitter attribution",
+    aiCaption: "AI caption",
+    generatingCaption: "Generating...",
+    toastCaptionSaved: "Caption saved",
+    toastCaptionSaveFailed: "Failed to save caption",
+    toastAiCaptionReady: "AI caption generated",
+    toastAiCaptionFailed: "Failed to generate caption",
+    captionShortcutHint: "Ctrl+Enter to save · Esc to cancel",
+    select: "Select",
+    selectAll: "Select all",
+    deselectAll: "Deselect all",
+    selectedCount: "{count} selected",
+    clearSelection: "Clear selection",
+    selectItem: "Select item",
+    deselectItem: "Deselect item",
+    moveToTrash: "Move to trash",
+    toastBulkSuccess: "Processed {count}",
+    toastBulkPartial: "Processed {processed}, failed {failed}",
+    bulkDeleteForeverTitle: "Delete {count} items permanently?",
+    bulkDeleteForeverDescription:
+      "All selected items will be permanently removed from trash and cannot be undone.",
+    keyboardShortcuts: "Keyboard shortcuts",
+    shortcutNextPost: "Next post",
+    shortcutPrevPost: "Previous post",
+    shortcutBatch: "Send to batch",
+    shortcutSchedule: "Schedule",
+    shortcutPush: "Push now",
+    shortcutReject: "Move to trash",
+    shortcutEditCaption: "Edit caption",
+    shortcutToggleSelect: "Toggle select",
+    shortcutPreview: "Open preview",
+    shortcutClearFocus: "Clear focus / selection",
+    newPostsBanner: "{count} new posts ↓",
   },
   ru: {
     dashboard: "Панель",
@@ -841,6 +878,43 @@ export const translations = {
     allReviewed: "Всё разобрано",
     pinnedFilters: "Фильтры",
     messagesCount: "{count} сообщ.",
+    toastUndone: "Действие отменено",
+    toastUndoFailed: "Не удалось отменить",
+    editCaption: "Редактировать подпись",
+    captionPlaceholder: "Добавьте подпись...",
+    showSubmitterAttribution: "Подпись предложки",
+    aiCaption: "AI-подпись",
+    generatingCaption: "Генерация...",
+    toastCaptionSaved: "Подпись сохранена",
+    toastCaptionSaveFailed: "Не удалось сохранить подпись",
+    toastAiCaptionReady: "AI-подпись готова",
+    toastAiCaptionFailed: "Не удалось сгенерировать подпись",
+    captionShortcutHint: "Ctrl+Enter — сохранить · Esc — отмена",
+    select: "Выбрать",
+    selectAll: "Выбрать все",
+    deselectAll: "Снять выбор",
+    selectedCount: "Выбрано {count}",
+    clearSelection: "Снять выделение",
+    selectItem: "Выбрать элемент",
+    deselectItem: "Снять выбор с элемента",
+    moveToTrash: "В корзину",
+    toastBulkSuccess: "Обработано: {count}",
+    toastBulkPartial: "Обработано: {processed}, ошибок: {failed}",
+    bulkDeleteForeverTitle: "Удалить навсегда ({count})?",
+    bulkDeleteForeverDescription:
+      "Все выбранные элементы будут безвозвратно удалены из корзины. Это действие нельзя отменить.",
+    keyboardShortcuts: "Горячие клавиши",
+    shortcutNextPost: "Следующий пост",
+    shortcutPrevPost: "Предыдущий пост",
+    shortcutBatch: "В батч",
+    shortcutSchedule: "Запланировать",
+    shortcutPush: "Опубликовать",
+    shortcutReject: "В корзину",
+    shortcutEditCaption: "Редактировать подпись",
+    shortcutToggleSelect: "Выбрать",
+    shortcutPreview: "Предпросмотр",
+    shortcutClearFocus: "Снять фокус / выбор",
+    newPostsBanner: "{count} новых постов ↓",
   },
 } as const;
 
@@ -887,4 +961,27 @@ export function formatItemCount(
   return abs === 1 && Number.isInteger(safeCount)
     ? `${safeCount} item`
     : `${safeCount} items`;
+}
+
+export function formatNewPostsLabel(
+  count: number,
+  language: SupportedLanguage = "en",
+): string {
+  const safeCount = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+
+  if (language === "ru") {
+    const mod100 = safeCount % 100;
+    const mod10 = safeCount % 10;
+    if (mod10 === 1 && mod100 !== 11) {
+      return `${safeCount} новый пост ↓`;
+    }
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+      return `${safeCount} новых поста ↓`;
+    }
+    return `${safeCount} новых постов ↓`;
+  }
+
+  return safeCount === 1
+    ? `${safeCount} new post ↓`
+    : `${safeCount} new posts ↓`;
 }

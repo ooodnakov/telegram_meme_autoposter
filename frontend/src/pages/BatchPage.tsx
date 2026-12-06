@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { CalendarClock, Layers3, RefreshCw, Send, Trash2 } from "lucide-react";
+import type { CaptionSavePayload } from "@/components/media/CaptionEditor";
 import {
   MediaGroupCard,
   TelegramInlineButton,
@@ -33,6 +34,7 @@ import {
   getModerationActionToastKey,
   getModerationDashboardDeltas,
   getVisibleMediaGroups,
+  runOptimisticCaptionUpdate,
   runOptimisticGroupRemoval,
   useOptimisticModeration,
 } from "@/lib/optimistic-moderation";
@@ -227,6 +229,21 @@ export function BatchPage() {
     });
   };
 
+  const handleSaveCaption = useCallback(
+    async (group: MediaGroup, payload: CaptionSavePayload) => {
+      const paths = group.items.map((item) => item.path);
+      await runOptimisticCaptionUpdate({
+        queryClient,
+        paths,
+        caption: payload.caption,
+        includeAttribution: payload.include_attribution,
+        successToastTitle: t("toastCaptionSaved"),
+        errorToastTitle: t("toastCaptionSaveFailed"),
+      });
+    },
+    [queryClient, t],
+  );
+
   const handlePageChange = (nextPage: number) => {
     void navigate({
       to: "/batch",
@@ -356,6 +373,7 @@ export function BatchPage() {
                 <MediaGroupCard
                   key={groupKey}
                   group={group}
+                  onSaveCaption={(payload) => handleSaveCaption(group, payload)}
                   scheduleInput={
                     <div className="space-y-1.5 rounded-[10px] border border-border bg-surface-2/80 p-2.5">
                       <div className="text-[11.5px] font-medium text-text-secondary">

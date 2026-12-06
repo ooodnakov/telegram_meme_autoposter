@@ -1,5 +1,7 @@
 export const THEME_STORAGE_KEY = "tap-theme";
 export const THEME_SWITCHING_CLASS = "tap-theme-switching";
+export const THEME_COLOR_LIGHT = "#FFFFFF";
+export const THEME_COLOR_DARK = "#17212B";
 
 let pendingThemeSwitchOuterFrame: number | null = null;
 let pendingThemeSwitchInnerFrame: number | null = null;
@@ -72,6 +74,20 @@ export function applyThemeToDocument(resolved: ResolvedTheme): void {
   root.classList.toggle("dark", resolved === "dark");
   root.setAttribute("data-theme", resolved);
   root.style.colorScheme = resolved;
+
+  const themeColor = resolved === "dark" ? THEME_COLOR_DARK : THEME_COLOR_LIGHT;
+  let themeColorMeta = document.querySelector<HTMLMetaElement>(
+    'meta[name="theme-color"]',
+  );
+  if (!themeColorMeta && document.head) {
+    themeColorMeta = document.createElement("meta");
+    themeColorMeta.name = "theme-color";
+    document.head.appendChild(themeColorMeta);
+  }
+  if (themeColorMeta) {
+    themeColorMeta.removeAttribute("media");
+    themeColorMeta.setAttribute("content", themeColor);
+  }
 
   // Force a synchronous layout flush while transitions are suspended.
   void root.offsetHeight;

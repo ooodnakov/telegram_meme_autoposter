@@ -235,4 +235,136 @@ describe("MediaGroupCard", () => {
     const imgEl = screen.getByRole("img");
     expect(imgEl).toHaveClass("object-cover");
   });
+
+  it("renders 2-photo, 3-photo, and 4+ photo Telegram mosaics with +N overlay and opens lightbox at clicked tile index", async () => {
+    const makePhotos = (n: number) =>
+      Array.from({ length: n }, (_, idx) => ({
+        path: `photos/m-${idx + 1}.jpg`,
+        name: `m-${idx + 1}.jpg`,
+        url: `https://example.com/m-${idx + 1}.jpg`,
+        kind: "image" as const,
+      }));
+
+    // 2 photos -> 2-column side-by-side mosaic
+    const { unmount: unmount2 } = render(
+      <MediaGroupCard
+        group={{
+          items: makePhotos(2),
+          count: 2,
+          is_group: true,
+          caption: "Duo",
+        }}
+      />,
+    );
+    const mosaic2 = screen.getByTestId("tg-album-mosaic");
+    expect(mosaic2).toHaveAttribute("data-mosaic-count", "2");
+    expect(mosaic2).toHaveClass("grid-cols-2", "gap-[2px]");
+    fireEvent.click(screen.getByTestId("mosaic-tile-1"));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
+    unmount2();
+
+    // 3 photos -> 1 tall left tile (row-span-2) + 2 stacked right tiles
+    const { unmount: unmount3 } = render(
+      <MediaGroupCard
+        group={{
+          items: makePhotos(3),
+          count: 3,
+          is_group: true,
+          caption: "Trio",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("mosaic-tile-0")).toHaveClass("row-span-2");
+    fireEvent.click(screen.getByTestId("mosaic-tile-2"));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("3 / 3")).toBeInTheDocument();
+    unmount3();
+
+    // 6 photos -> 2x2 mosaic with +2 overflow badge on 4th tile, clicking 4th opens lightbox at index 3 (4 / 6)
+    render(
+      <MediaGroupCard
+        group={{
+          items: makePhotos(6),
+          count: 6,
+          is_group: true,
+          caption: "Album of six",
+        }}
+      />,
+    );
+    const mosaic6 = screen.getByTestId("tg-album-mosaic");
+    expect(mosaic6).toHaveAttribute("data-mosaic-count", "6");
+    expect(screen.getByTestId("mosaic-overflow-badge")).toHaveTextContent("+2");
+    fireEvent.click(screen.getByTestId("mosaic-tile-3"));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("4 / 6")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
+  it("plays muted video hover preview on desktop fine-pointer and pauses/resets on mouse leave", () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: (query: string) => ({
+        matches: query.includes("hover: hover"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+
+    try {
+      const { container } = render(
+        <MediaGroupCard
+          group={{
+            items: [
+              {
+                path: "videos/clip.mp4",
+                name: "clip.mp4",
+                url: "https://example.com/clip.mp4",
+                kind: "video",
+              },
+            ],
+            count: 1,
+            is_group: false,
+            caption: "Funny clip",
+          }}
+        />,
+      );
+
+      const video = container.querySelector("video") as HTMLVideoElement;
+      expect(video).not.toBeNull();
+      const playSpy = vi
+        .spyOn(video, "play")
+        .mockImplementation(() => Promise.resolve());
+      const pauseSpy = vi
+        .spyOn(video, "pause")
+        .mockImplementation(() => undefined);
+      Object.defineProperty(video, "paused", { value: true, configurable: true });
+
+      fireEvent.mouseEnter(video);
+      expect(video.muted).toBe(true);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+
+      video.currentTime = 4.2;
+      fireEvent.mouseLeave(video);
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+      expect(video.currentTime).toBe(0);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
 });

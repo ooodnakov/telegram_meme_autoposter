@@ -59,6 +59,7 @@ describe("ThemeProvider and Day/Night persistence", () => {
     document.documentElement.removeAttribute("data-theme");
     document.documentElement.lang = "en";
     document.documentElement.style.colorScheme = "";
+    document.querySelectorAll('meta[name="theme-color"]').forEach((el) => el.remove());
     mediaListeners = [];
     systemPrefersDark = false;
 
@@ -256,5 +257,69 @@ describe("ThemeProvider and Day/Night persistence", () => {
     expect(
       screen.getByRole("button", { name: "Закрыть уведомление" }),
     ).toBeInTheDocument();
+  });
+
+  it("dynamically syncs meta[name='theme-color'] between #FFFFFF (Day) and #17212B (Night)", () => {
+    const meta = document.createElement("meta");
+    meta.name = "theme-color";
+    meta.content = "#17212B";
+    document.head.appendChild(meta);
+
+    window.localStorage.setItem(THEME_STORAGE_KEY, "dark");
+
+    render(
+      <ThemeProvider>
+        <ThemeProbe />
+      </ThemeProvider>,
+    );
+
+    expect(
+      document.querySelector('meta[name="theme-color"]')?.getAttribute("content"),
+    ).toBe("#17212B");
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle" }));
+
+    expect(
+      document.querySelector('meta[name="theme-color"]')?.getAttribute("content"),
+    ).toBe("#FFFFFF");
+
+    fireEvent.click(screen.getByRole("button", { name: "Set dark" }));
+
+    expect(
+      document.querySelector('meta[name="theme-color"]')?.getAttribute("content"),
+    ).toBe("#17212B");
+  });
+
+  it("renders Telegram toast action button, dismisses on click, and guards against double clicks", () => {
+    toastCustomSpy.mockReturnValue("toast-undo-1");
+    const onUndo = vi.fn();
+
+    tgToast.action("Sent to batch", {
+      source: "@memes",
+      description: "Funny pic",
+      intent: "batch",
+      duration: 6000,
+      action: {
+        label: "Undo",
+        onClick: onUndo,
+      },
+    });
+
+    expect(toastCustomSpy).toHaveBeenCalledWith(expect.any(Function), {
+      duration: 6000,
+    });
+    const renderToast = toastCustomSpy.mock.calls[0][0] as (
+      id: string | number,
+    ) => React.ReactElement;
+    render(renderToast("toast-undo-1"));
+
+    const undoButton = screen.getByRole("button", { name: "Undo" });
+    expect(undoButton).toHaveClass("text-tg-link", "font-semibold");
+
+    fireEvent.click(undoButton);
+    fireEvent.click(undoButton);
+
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(toastDismissSpy).toHaveBeenCalledWith("toast-undo-1");
   });
 });
