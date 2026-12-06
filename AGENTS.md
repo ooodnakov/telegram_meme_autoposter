@@ -66,7 +66,7 @@ A FastAPI backend serves a React SPA dashboard for moderation, analytics, and op
 ### Prerequisites
 - Python 3.12
 - `uv`
-- Node.js + npm (for frontend)
+- Bun (for frontend)
 - MinIO and Valkey instances
 - Telegram Bot token + Telegram API credentials
 
@@ -75,7 +75,7 @@ A FastAPI backend serves a React SPA dashboard for moderation, analytics, and op
 cp config.example.ini config.ini
 cp .env.example .env
 uv sync
-cd frontend && npm install && cd ..
+cd frontend && bun install && cd ..
 ```
 
 ### Run backend (bot + watcher)
@@ -90,7 +90,7 @@ uv run uvicorn telegram_auto_poster.web.app:app --host 0.0.0.0 --port 8000
 
 ### Build frontend for FastAPI serving
 ```bash
-cd frontend && npm run build && cd ..
+cd frontend && bun run build && cd ..
 ```
 
 ### Docker
@@ -116,7 +116,7 @@ uv run pytest -n auto
 
 Frontend tests (inside `frontend/`):
 ```bash
-npm test
+bun run test
 ```
 
 ### Logging

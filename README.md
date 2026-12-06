@@ -39,7 +39,7 @@ Follow these steps to get running fast. For expanded docs, see the Wiki.
    And install the dashboard dependencies:
    ```bash
    cd frontend
-   npm install
+   bun install
    cd ..
    ```
 3. Create config and env files
@@ -58,7 +58,7 @@ Follow these steps to get running fast. For expanded docs, see the Wiki.
    ```
    Build the dashboard bundle and run bot + dashboard together:
    ```bash
-   cd frontend && npm run build && cd ..
+   cd frontend && bun run build && cd ..
    ./run_bg.sh
    ```
 
@@ -113,13 +113,13 @@ Key topics to start with:
 
 - Build the dashboard and run the backend shell:
   ```bash
-  cd frontend && npm run build && cd ..
+  cd frontend && bun run build && cd ..
   uv run uvicorn telegram_auto_poster.web.app:app --host 0.0.0.0 --port 8000
   ```
 - Frontend development server:
   ```bash
   cd frontend
-  npm run dev
+  bun run dev
   ```
 - Built-in pydoc browser after start: `http://localhost:8000/pydoc/`
   - Example: `http://localhost:8000/pydoc/telegram_auto_poster.utils.storage`

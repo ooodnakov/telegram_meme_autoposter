@@ -17,14 +17,14 @@ RUN apt-get update && \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
-FROM node:22-slim AS frontend-builder
+FROM oven/bun:1-slim AS frontend-builder
 WORKDIR /frontend
 
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
 
 COPY frontend ./
-RUN npm run build
+RUN bun run build
 
 FROM python:3.12-slim AS runtime
 ARG APP_UID=1001
