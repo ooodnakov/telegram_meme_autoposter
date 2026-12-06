@@ -408,7 +408,7 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
         iconClassName="h-4 w-4"
       />
 
-      <div className="relative min-w-0 max-w-[min(100%,520px)]">
+      <div className="relative min-w-0 flex-1 max-w-[520px]">
         <TelegramBubbleTail />
         <div className="tg-bubble tg-bubble-with-tail relative z-[2] w-fit max-w-full space-y-1.5 px-3 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -450,12 +450,12 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
               {extraEntries.map(([key, value]) => (
                 <span
                   key={key}
-                  className="inline-flex items-baseline gap-1.5 rounded-[8px] bg-surface-2 px-2 py-0.5 text-xs tabular-nums"
+                  className="inline-flex max-w-full min-w-0 items-baseline gap-1.5 rounded-[8px] bg-surface-2 px-2 py-0.5 text-xs tabular-nums"
                 >
-                  <span className="text-text-secondary">
+                  <span className="shrink-0 text-text-secondary">
                     {humanizeEventKey(key, language)}:
                   </span>
-                  <span className="font-medium text-text">
+                  <span className="truncate font-medium text-text">
                     {formatExtraValue(value)}
                   </span>
                 </span>
@@ -634,7 +634,7 @@ export function DashboardPage() {
             {METRIC_TILES.map((tile) => {
               const count = data[tile.countKey];
               const tileClassName =
-                "tap-pressable tap-hover-border group flex items-center gap-3 rounded-[14px] border border-border bg-surface p-3.5 shadow-[var(--tg-bubble-shadow)] transition-[background-color,border-color] duration-150 hover:bg-[var(--tg-chat-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+                "tap-pressable tap-hover-border group flex min-w-0 items-center gap-2.5 rounded-[14px] border border-border bg-surface p-2.5 shadow-[var(--tg-bubble-shadow)] transition-[background-color,border-color] duration-150 hover:bg-[var(--tg-chat-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-3 sm:p-3.5";
               const tileContent = (
                 <>
                   <TelegramAvatar

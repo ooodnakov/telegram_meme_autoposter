@@ -236,7 +236,7 @@ export function SettingsPage() {
               <div
                 role="radiogroup"
                 aria-label={t("theme")}
-                className="inline-grid grid-cols-3 gap-1 rounded-full bg-surface-2 p-1"
+                className="grid w-full max-w-full grid-cols-3 gap-1 rounded-full bg-surface-2 p-1 sm:inline-grid sm:w-auto"
               >
                 {themeOptions.map((option) => {
                   const Icon = option.icon;
@@ -249,14 +249,14 @@ export function SettingsPage() {
                       aria-checked={isSelected}
                       onClick={() => setTheme(option.value)}
                       className={cn(
-                        "tap-pressable inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors duration-150",
+                        "tap-pressable inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium transition-colors duration-150 sm:gap-1.5 sm:px-3 sm:text-[12.5px]",
                         isSelected
                           ? "bg-tg-chat-active text-tg-chat-active-fg"
                           : "text-text-secondary hover:bg-hover hover:text-text",
                       )}
                     >
                       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{option.label}</span>
+                      <span className="truncate">{option.label}</span>
                     </button>
                   );
                 })}

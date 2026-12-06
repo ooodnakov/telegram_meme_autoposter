@@ -265,7 +265,7 @@ function EventBubbleRow({
         iconClassName="h-4 w-4"
       />
 
-      <div className="relative min-w-0 max-w-[min(100%,520px)]">
+      <div className="relative min-w-0 flex-1 max-w-[520px]">
         <TelegramBubbleTail />
         <div
           className={cn(

@@ -263,6 +263,7 @@
     background-color: var(--bg);
     color: var(--text);
     font-family: var(--font-sans);
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -271,6 +272,7 @@
   body {
     margin: 0;
     min-height: 100dvh;
+    overflow-x: clip;
     background-color: var(--bg);
     color: var(--text);
     caret-color: var(--accent);
@@ -371,7 +373,8 @@
   justify-content: center;
   gap: 6px;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 10px;
+  overflow: hidden;
   border-radius: 10px;
   font-size: 13px;
   font-weight: 500;
@@ -391,6 +394,12 @@
     border-color 150ms ease,
     color 150ms ease,
     opacity 150ms ease;
+}
+
+@media (min-width: 640px) {
+  .tg-inline-btn {
+    padding: 0 12px;
+  }
 }
 
 .tg-inline-btn:disabled,

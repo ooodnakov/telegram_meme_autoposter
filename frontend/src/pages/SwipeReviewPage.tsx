@@ -267,7 +267,7 @@ export function SwipeReviewPage() {
 
       {/* Full-bleed Telegram pinned source switcher bar */}
       <div className="-mx-4 border-b border-border bg-surface/95 px-4 py-2 backdrop-blur-sm lg:-mx-6 lg:px-6">
-        <div className="mx-auto flex min-h-9 w-full max-w-2xl items-center justify-between gap-2">
+        <div className="mx-auto flex min-h-9 w-full max-w-2xl flex-wrap items-center justify-between gap-2">
           <Tabs
             value={sourceTab}
             onValueChange={(nextValue) => {
@@ -276,7 +276,7 @@ export function SwipeReviewPage() {
               }
             }}
           >
-            <TabsList aria-label={t("reviewDeck")}>
+            <TabsList aria-label={t("reviewDeck")} className="max-w-full overflow-x-auto">
               <TabsTrigger value="posts">
                 <FileText className="h-4 w-4" />
                 <span>{t("posts")}</span>

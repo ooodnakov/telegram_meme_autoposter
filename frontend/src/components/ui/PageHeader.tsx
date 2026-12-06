@@ -50,7 +50,7 @@ export function PageHeader({
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-[min(160px,100%)] flex-1 items-center gap-3">
         {resolvedAvatar ? (
           <div className="hidden shrink-0 sm:block">{resolvedAvatar}</div>
         ) : null}
@@ -75,7 +75,7 @@ export function PageHeader({
       </div>
 
       {actions ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {actions}
         </div>
       ) : null}

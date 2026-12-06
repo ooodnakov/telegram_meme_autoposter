@@ -306,7 +306,7 @@ export function AppShell({ children }: AppShellProps) {
   );
 
   return (
-    <div className="flex min-h-dvh bg-bg text-text">
+    <div className="flex min-h-dvh w-full max-w-full bg-bg text-text">
       {/* Desktop 292px Telegram Left Chat List */}
       <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-[292px] lg:shrink-0 lg:flex-col lg:border-r lg:border-border lg:bg-surface">
         {/* Top 56px Telegram Header: ≡ Menu + Rounded Search Pill */}
@@ -469,7 +469,7 @@ export function AppShell({ children }: AppShellProps) {
       </BaseDialog.Root>
 
       {/* Main Content Workspace over Telegram Pattern Wallpaper */}
-      <div className="tg-wallpaper flex min-w-0 flex-1 flex-col">
+      <div className="tg-wallpaper flex min-w-0 flex-1 flex-col overflow-x-clip">
         {/* Mobile 56px Telegram Top Chat Header */}
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-surface px-2.5 lg:hidden">
           <div className="flex min-w-0 items-center gap-2">

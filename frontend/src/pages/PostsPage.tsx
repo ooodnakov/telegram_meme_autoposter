@@ -810,7 +810,7 @@ export function PostsPage() {
               <div
                 role="group"
                 aria-label={t("mediaType")}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-2 p-1"
+                className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full bg-surface-2 p-1 lg:shrink-0"
               >
                 {KIND_OPTIONS.map((option) => {
                   const active = search.kind === option.value;
@@ -839,7 +839,7 @@ export function PostsPage() {
               <div
                 role="group"
                 aria-label={t("layout")}
-                className="inline-flex items-center gap-1 rounded-full bg-surface-2 p-1"
+                className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full bg-surface-2 p-1"
               >
                 {LAYOUT_OPTIONS.map((option) => {
                   const active = search.layout === option.value;

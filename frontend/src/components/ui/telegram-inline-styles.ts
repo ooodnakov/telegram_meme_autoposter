@@ -25,7 +25,7 @@ export function telegramInlineButtonClasses({
   className?: string;
 } = {}): string {
   return cn(
-    "tg-inline-btn w-full min-w-0 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4",
+    "tg-inline-btn w-full min-w-0 [&>span]:truncate [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4",
     toneClasses[tone],
     fullWidth && "col-span-full",
     className,
