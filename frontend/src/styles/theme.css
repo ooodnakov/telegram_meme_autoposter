@@ -3,9 +3,9 @@
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 :root {
-  --bg: #f4f4f5;
+  --bg: #dde6ec;
   --surface: #ffffff;
-  --surface-2: #f0f2f5;
+  --surface-2: #f1f3f5;
   --hover: #e8ecef;
   --border: rgba(15, 20, 25, 0.08);
   --border-strong: rgba(15, 20, 25, 0.15);
@@ -16,7 +16,7 @@
   --accent-fg: #ffffff;
 
   --text: #0f1419;
-  --text-secondary: #707579;
+  --text-secondary: #676d72;
   --text-muted: #9ba1a6;
 
   --success: #31b545;
@@ -39,8 +39,58 @@
   --scheduled-soft: rgba(108, 92, 231, 0.12);
   --scheduled-ink: #5544d1;
 
+  /* Authentic Telegram Desktop Classic / Web K Day tokens */
+  --tg-chat-bg: #d8e4dc;
+  --tg-chat-active: #1a6ec0;
+  --tg-chat-active-fg: #ffffff;
+  --tg-chat-active-sub: #eef6ff;
+  --tg-chat-active-badge-bg: #ffffff;
+  --tg-chat-active-badge-fg: #1a6ec0;
+  --tg-chat-hover: #f1f3f5;
+
+  --tg-bubble: #ffffff;
+  --tg-bubble-border: rgba(16, 35, 47, 0.06);
+  --tg-bubble-shadow: 0 1px 2px rgba(16, 35, 47, 0.12), 0 1px 1px rgba(16, 35, 47, 0.04);
+  --tg-bubble-out: #effdde;
+  --tg-bubble-out-border: rgba(54, 128, 45, 0.12);
+  --tg-bubble-out-fg: #0f1419;
+
+  --tg-link: #1a6ec0;
+
+  --tg-date-pill: rgba(22, 35, 48, 0.58);
+  --tg-date-pill-fg: #ffffff;
+
+  --tg-unread-bg: #1a6ec0;
+  --tg-unread-fg: #ffffff;
+  --tg-unread-muted-bg: #6b747c;
+  --tg-unread-muted-fg: #ffffff;
+
+  --tg-inline-btn: rgba(255, 255, 255, 0.88);
+  --tg-inline-btn-hover: rgba(255, 255, 255, 0.98);
+  --tg-inline-btn-border: rgba(16, 35, 47, 0.1);
+  --tg-inline-btn-fg: #16212c;
+  --tg-inline-btn-shadow: 0 1px 2px rgba(16, 35, 47, 0.08);
+
+  --tg-inline-accent-fg: #1a6cb8;
+  --tg-inline-accent-hover-bg: rgba(235, 244, 253, 0.96);
+  --tg-inline-accent-hover-fg: #145ea4;
+
+  --tg-inline-success-fg: #176b25;
+  --tg-inline-success-hover-bg: rgba(232, 247, 235, 0.96);
+  --tg-inline-success-hover-fg: #145f20;
+
+  --tg-inline-danger-fg: #ba2020;
+  --tg-inline-danger-hover-bg: rgba(253, 235, 235, 0.96);
+  --tg-inline-danger-hover-fg: #a81b1b;
+
+  --tg-inline-scheduled-fg: #4d3cc4;
+  --tg-inline-scheduled-hover-bg: rgba(240, 238, 253, 0.96);
+  --tg-inline-scheduled-hover-fg: #4131b3;
+
+  --tg-wallpaper-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%2318322a' stroke-opacity='0.065' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 28 L38 19 L30 41 L26 31 Z M26 31 L38 19'/%3E%3Cpath d='M104 20 h20 a5 5 0 0 1 5 5 v10 a5 5 0 0 1 -5 5 h-12 l-6 4 v-4 h-2 a5 5 0 0 1 -5 -5 v-10 a5 5 0 0 1 5 -5 z'/%3E%3Ccircle cx='78' cy='76' r='10'/%3E%3Cpath d='M78 71 v5 l3.5 2'/%3E%3Crect x='142' y='74' width='22' height='16' rx='3.5'/%3E%3Ccircle cx='153' cy='82' r='4'/%3E%3Cpath d='M148 74 l2 -3 h6 l2 3'/%3E%3Cpath d='M28 104 l3 7 l7 3 l-7 3 l-3 7 l-3 -7 l-7 -3 l7 -3 z'/%3E%3Crect x='104' y='128' width='22' height='18' rx='3.5'/%3E%3Cpath d='M106 142 l6 -6 l4 4 l3 -3 l5 5'/%3E%3Ccircle cx='120' cy='134' r='1.5'/%3E%3Cpath d='M44 154 l4 4 l9 -9 M51 154 l4 4 l9 -9'/%3E%3Cpath d='M156 146 v12 a3 3 0 1 1 -2 -2.8 v-7.2 l8 -2 v9 a3 3 0 1 1 -2 -2.8'/%3E%3C/g%3E%3C/svg%3E");
+
   --overlay-backdrop: rgba(15, 20, 25, 0.42);
-  --shadow-popover: 0 10px 28px -8px rgba(15, 20, 25, 0.14), 0 2px 6px -1px rgba(15, 20, 25, 0.06);
+  --shadow-popover: 0 10px 28px -8px rgba(15, 20, 25, 0.16), 0 2px 6px -1px rgba(15, 20, 25, 0.08);
   --shadow-dialog: 0 24px 60px -16px rgba(15, 20, 25, 0.24), 0 4px 14px -4px rgba(15, 20, 25, 0.08);
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -57,8 +107,8 @@
 [data-theme="dark"] {
   --bg: #0e1621;
   --surface: #17212b;
-  --surface-2: #202b36;
-  --hover: #232e3c;
+  --surface-2: #242f3d;
+  --hover: #202b36;
   --border: rgba(255, 255, 255, 0.075);
   --border-strong: rgba(255, 255, 255, 0.16);
 
@@ -90,6 +140,56 @@
   --scheduled: #9b8afa;
   --scheduled-soft: rgba(155, 138, 250, 0.15);
   --scheduled-ink: #ada0fc;
+
+  /* Authentic Telegram Desktop Night / Classic Dark tokens */
+  --tg-chat-bg: #0e1621;
+  --tg-chat-active: #2b5278;
+  --tg-chat-active-fg: #ffffff;
+  --tg-chat-active-sub: #d7e7f7;
+  --tg-chat-active-badge-bg: #ffffff;
+  --tg-chat-active-badge-fg: #2b5278;
+  --tg-chat-hover: #202b36;
+
+  --tg-bubble: #182533;
+  --tg-bubble-border: rgba(255, 255, 255, 0.055);
+  --tg-bubble-shadow: 0 1px 3px rgba(0, 0, 0, 0.34);
+  --tg-bubble-out: #2b5278;
+  --tg-bubble-out-border: rgba(255, 255, 255, 0.08);
+  --tg-bubble-out-fg: #f5f5f5;
+
+  --tg-link: #6ab2f2;
+
+  --tg-date-pill: rgba(24, 37, 51, 0.76);
+  --tg-date-pill-fg: #e6eef6;
+
+  --tg-unread-bg: #3f73a6;
+  --tg-unread-fg: #ffffff;
+  --tg-unread-muted-bg: #3e546a;
+  --tg-unread-muted-fg: #e4ecf2;
+
+  --tg-inline-btn: rgba(24, 37, 51, 0.88);
+  --tg-inline-btn-hover: rgba(43, 82, 120, 0.78);
+  --tg-inline-btn-border: rgba(255, 255, 255, 0.08);
+  --tg-inline-btn-fg: #f5f5f5;
+  --tg-inline-btn-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+
+  --tg-inline-accent-fg: #72b8f7;
+  --tg-inline-accent-hover-bg: rgba(43, 82, 120, 0.86);
+  --tg-inline-accent-hover-fg: #ffffff;
+
+  --tg-inline-success-fg: #66d97b;
+  --tg-inline-success-hover-bg: rgba(34, 96, 50, 0.76);
+  --tg-inline-success-hover-fg: #e8fced;
+
+  --tg-inline-danger-fg: #f58480;
+  --tg-inline-danger-hover-bg: rgba(126, 38, 38, 0.76);
+  --tg-inline-danger-hover-fg: #ffecec;
+
+  --tg-inline-scheduled-fg: #b8acfd;
+  --tg-inline-scheduled-hover-bg: rgba(72, 60, 146, 0.76);
+  --tg-inline-scheduled-hover-fg: #f3f1ff;
+
+  --tg-wallpaper-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%237db5e8' stroke-opacity='0.042' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 28 L38 19 L30 41 L26 31 Z M26 31 L38 19'/%3E%3Cpath d='M104 20 h20 a5 5 0 0 1 5 5 v10 a5 5 0 0 1 -5 5 h-12 l-6 4 v-4 h-2 a5 5 0 0 1 -5 -5 v-10 a5 5 0 0 1 5 -5 z'/%3E%3Ccircle cx='78' cy='76' r='10'/%3E%3Cpath d='M78 71 v5 l3.5 2'/%3E%3Crect x='142' y='74' width='22' height='16' rx='3.5'/%3E%3Ccircle cx='153' cy='82' r='4'/%3E%3Cpath d='M148 74 l2 -3 h6 l2 3'/%3E%3Cpath d='M28 104 l3 7 l7 3 l-7 3 l-3 7 l-3 -7 l-7 -3 l7 -3 z'/%3E%3Crect x='104' y='128' width='22' height='18' rx='3.5'/%3E%3Cpath d='M106 142 l6 -6 l4 4 l3 -3 l5 5'/%3E%3Ccircle cx='120' cy='134' r='1.5'/%3E%3Cpath d='M44 154 l4 4 l9 -9 M51 154 l4 4 l9 -9'/%3E%3Cpath d='M156 146 v12 a3 3 0 1 1 -2 -2.8 v-7.2 l8 -2 v9 a3 3 0 1 1 -2 -2.8'/%3E%3C/g%3E%3C/svg%3E");
 
   --overlay-backdrop: rgba(6, 10, 16, 0.68);
   --shadow-popover: 0 14px 36px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
@@ -132,6 +232,22 @@
   --color-scheduled: var(--scheduled);
   --color-scheduled-soft: var(--scheduled-soft);
   --color-scheduled-ink: var(--scheduled-ink);
+
+  /* Telegram surface & chat semantic colors */
+  --color-tg-chat-bg: var(--tg-chat-bg);
+  --color-tg-chat-active: var(--tg-chat-active);
+  --color-tg-chat-active-fg: var(--tg-chat-active-fg);
+  --color-tg-chat-active-sub: var(--tg-chat-active-sub);
+  --color-tg-chat-hover: var(--tg-chat-hover);
+  --color-tg-bubble: var(--tg-bubble);
+  --color-tg-bubble-out: var(--tg-bubble-out);
+  --color-tg-link: var(--tg-link);
+  --color-tg-date-pill: var(--tg-date-pill);
+  --color-tg-date-pill-fg: var(--tg-date-pill-fg);
+  --color-tg-inline-btn: var(--tg-inline-btn);
+  --color-tg-inline-btn-fg: var(--tg-inline-btn-fg);
+  --color-tg-unread: var(--tg-unread-bg);
+  --color-tg-unread-fg: var(--tg-unread-fg);
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
@@ -199,6 +315,144 @@
     border: 2px solid transparent;
     background-clip: content-box;
   }
+}
+
+/* ==========================================================================
+   Telegram Desktop / Web Canvas, Message Bubbles, Inline Keyboards & Pills
+   ========================================================================== */
+
+.tg-wallpaper {
+  background-color: var(--tg-chat-bg);
+  background-image: var(--tg-wallpaper-pattern);
+  background-size: 180px 180px;
+  background-repeat: repeat;
+}
+
+.tg-bubble {
+  background-color: var(--tg-bubble);
+  border: 1px solid var(--tg-bubble-border);
+  box-shadow: var(--tg-bubble-shadow);
+  border-radius: 15px 15px 15px 4px;
+  color: var(--text);
+}
+
+.tg-bubble-out {
+  background-color: var(--tg-bubble-out);
+  border: 1px solid var(--tg-bubble-out-border);
+  box-shadow: var(--tg-bubble-shadow);
+  border-radius: 15px 15px 4px 15px;
+  color: var(--tg-bubble-out-fg);
+}
+
+.tg-inline-kb {
+  margin-top: 6px;
+  display: grid;
+  gap: 6px;
+}
+
+.tg-inline-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  background-color: var(--tg-inline-btn);
+  color: var(--tg-inline-btn-fg);
+  border: 1px solid var(--tg-inline-btn-border);
+  box-shadow: var(--tg-inline-btn-shadow);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition:
+    transform 150ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease;
+}
+
+.tg-inline-btn:disabled,
+.tg-inline-btn[aria-disabled="true"] {
+  pointer-events: none;
+  opacity: 0.48;
+}
+
+.tg-inline-btn:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.97);
+}
+
+.tg-inline-btn[data-tone="accent"],
+.tg-inline-btn-accent {
+  color: var(--tg-inline-accent-fg);
+}
+
+.tg-inline-btn[data-tone="success"],
+.tg-inline-btn-success {
+  color: var(--tg-inline-success-fg);
+}
+
+.tg-inline-btn[data-tone="danger"],
+.tg-inline-btn-danger {
+  color: var(--tg-inline-danger-fg);
+}
+
+.tg-inline-btn[data-tone="scheduled"],
+.tg-inline-btn-scheduled {
+  color: var(--tg-inline-scheduled-fg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tg-inline-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--tg-inline-btn-hover);
+  }
+
+  .tg-inline-btn[data-tone="accent"]:hover:not(:disabled):not([aria-disabled="true"]),
+  .tg-inline-btn-accent:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--tg-inline-accent-hover-bg);
+    color: var(--tg-inline-accent-hover-fg);
+  }
+
+  .tg-inline-btn[data-tone="success"]:hover:not(:disabled):not([aria-disabled="true"]),
+  .tg-inline-btn-success:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--tg-inline-success-hover-bg);
+    color: var(--tg-inline-success-hover-fg);
+  }
+
+  .tg-inline-btn[data-tone="danger"]:hover:not(:disabled):not([aria-disabled="true"]),
+  .tg-inline-btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--tg-inline-danger-hover-bg);
+    color: var(--tg-inline-danger-hover-fg);
+  }
+
+  .tg-inline-btn[data-tone="scheduled"]:hover:not(:disabled):not([aria-disabled="true"]),
+  .tg-inline-btn-scheduled:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--tg-inline-scheduled-hover-bg);
+    color: var(--tg-inline-scheduled-hover-fg);
+  }
+}
+
+.tg-date-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 9999px;
+  padding: 2px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  background-color: var(--tg-date-pill);
+  color: var(--tg-date-pill-fg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 /* Suppress transitions during instant Day <-> Night theme switching */
@@ -305,7 +559,8 @@
 
 /* Reduced motion: preserve opacity cues, remove positional/scale motion */
 @media (prefers-reduced-motion: reduce) {
-  .tap-pressable:active:not(:disabled):not([aria-disabled="true"]) {
+  .tap-pressable:active:not(:disabled):not([aria-disabled="true"]),
+  .tg-inline-btn:active:not(:disabled):not([aria-disabled="true"]) {
     transform: none;
   }
 

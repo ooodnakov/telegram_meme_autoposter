@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, RotateCcw, Search, X } from "lucide-react";
+import { Hash, Radio, RefreshCw, RotateCcw, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   clampPercent,
@@ -20,11 +20,13 @@ import {
 } from "@/components/ui/AlertDialog";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
+import {
+  TelegramAvatar,
+  type TelegramPeerColor,
+} from "@/components/ui/TelegramAvatar";
 import { api, type LeaderboardEntry, type LeaderboardPayload } from "@/lib/api";
 import { formatItemCount } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -44,7 +46,60 @@ interface CategoryDescriptor {
   label: string;
 }
 
-function sumEntries(entries: readonly LeaderboardEntry[], key: LeaderboardMetric): number {
+const SOURCE_PEER_COLORS: readonly TelegramPeerColor[] = [
+  "blue",
+  "green",
+  "orange",
+  "violet",
+  "teal",
+  "rose",
+  "sky",
+  "indigo",
+  "amber",
+];
+
+function getDeterministicPeerColor(seed: string): TelegramPeerColor {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  }
+  return SOURCE_PEER_COLORS[hash % SOURCE_PEER_COLORS.length];
+}
+
+function getSourceInitials(source: string): string | null {
+  const cleaned = source.replace(/^@+/, "").trim();
+  if (!cleaned || /^-?\d+$/.test(cleaned)) {
+    return null;
+  }
+  const parts = cleaned.split(/[\s_.-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
+function SourceAvatar({ source }: { source: string }) {
+  const isNumericId = /^-?\d+$/.test(source.trim());
+  const initials = getSourceInitials(source);
+  const color = getDeterministicPeerColor(source);
+
+  if (isNumericId) {
+    return <TelegramAvatar icon={Hash} color={color} size="sm" />;
+  }
+  if (initials) {
+    return (
+      <TelegramAvatar color={color} size="sm">
+        {initials}
+      </TelegramAvatar>
+    );
+  }
+  return <TelegramAvatar icon={Radio} color={color} size="sm" />;
+}
+
+function sumEntries(
+  entries: readonly LeaderboardEntry[],
+  key: LeaderboardMetric,
+): number {
   return entries.reduce((total, entry) => total + Number(entry[key] ?? 0), 0);
 }
 
@@ -86,10 +141,14 @@ function getRankVariant(rank: number): BadgeVariant {
 }
 
 function RankPill({ rank }: { rank: number }) {
+  const variant = getRankVariant(rank);
   return (
     <Badge
-      variant={getRankVariant(rank)}
-      className="min-w-8 justify-center px-2 font-mono text-xs"
+      variant={variant}
+      className={cn(
+        "min-w-8 justify-center px-2 font-mono text-xs",
+        variant === "primary" && "text-tg-link",
+      )}
     >
       #{rank}
     </Badge>
@@ -113,20 +172,20 @@ function RatioBar({
   return (
     <div className="space-y-1.5">
       <div
-        className="flex h-1.5 w-full min-w-24 overflow-hidden rounded-full bg-surface-2"
+        className="relative h-1.5 w-full min-w-24 overflow-hidden rounded-full bg-surface-2"
         role="img"
         aria-label={`${approvedLabel} ${formatPercent(approvedPct)}, ${rejectedLabel} ${formatPercent(rejectedPct)}`}
       >
         {approvedWidth > 0 ? (
           <div
-            className="h-full bg-success"
-            style={{ width: `${approvedWidth}%` }}
+            className="absolute inset-y-0 left-0 w-full origin-left bg-success transition-transform duration-200 motion-reduce:transition-none"
+            style={{ transform: `scaleX(${approvedWidth / 100})` }}
           />
         ) : null}
         {rejectedWidth > 0 ? (
           <div
-            className="h-full bg-danger"
-            style={{ width: `${rejectedWidth}%` }}
+            className="absolute inset-y-0 right-0 w-full origin-right bg-danger transition-transform duration-200 motion-reduce:transition-none"
+            style={{ transform: `scaleX(${rejectedWidth / 100})` }}
           />
         ) : null}
       </div>
@@ -140,7 +199,7 @@ function RatioBar({
   );
 }
 
-function SummaryStatTile({
+function SummaryStatCell({
   label,
   value,
   subtext,
@@ -150,21 +209,21 @@ function SummaryStatTile({
   subtext?: string;
 }) {
   return (
-    <Card className="p-4">
-      <p className="text-xs font-medium text-text-secondary">{label}</p>
+    <div className="bg-surface p-4">
+      <p className="text-[12.5px] font-medium text-text-secondary">{label}</p>
       <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums">
         {value}
       </p>
       {subtext ? (
-        <p className="mt-1.5 truncate text-xs text-text-secondary tabular-nums">
+        <p className="mt-1.5 truncate text-[12px] text-text-secondary tabular-nums">
           {subtext}
         </p>
       ) : null}
-    </Card>
+    </div>
   );
 }
 
-function SpotlightTile({
+function SpotlightCell({
   label,
   badgeText,
   badgeVariant,
@@ -182,21 +241,33 @@ function SpotlightTile({
   valueClassName?: string;
 }) {
   return (
-    <Card className="flex flex-col justify-between gap-3 p-4">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-text-secondary">{label}</p>
-          <p
-            className="mt-1 truncate text-base font-semibold tracking-[-0.01em] text-text"
-            title={source}
-          >
-            {source ?? "—"}
-          </p>
+    <div className="flex flex-col justify-between gap-3 bg-surface p-4">
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {source ? <SourceAvatar source={source} /> : null}
+          <div className="min-w-0">
+            <p className="text-[12px] font-medium text-text-secondary">
+              {label}
+            </p>
+            <p
+              className="mt-0.5 truncate text-[15px] font-semibold tracking-[-0.01em] text-text"
+              title={source}
+            >
+              {source ?? "—"}
+            </p>
+          </div>
         </div>
-        <Badge variant={badgeVariant} className="shrink-0">
+        <Badge
+          variant={badgeVariant}
+          className={cn(
+            "shrink-0",
+            badgeVariant === "primary" && "text-tg-link",
+          )}
+        >
           {badgeText}
         </Badge>
       </div>
+
       <div className="flex items-baseline justify-between gap-3 border-t border-border pt-3">
         <span
           className={cn(
@@ -206,11 +277,11 @@ function SpotlightTile({
         >
           {value}
         </span>
-        <span className="truncate text-xs text-text-secondary tabular-nums">
+        <span className="truncate text-[12px] text-text-secondary tabular-nums">
           {subtext}
         </span>
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -254,18 +325,28 @@ export function LeaderboardPage() {
   );
 
   if (query.isLoading) {
-    return <LoadingState label={t("loading")} />;
+    return (
+      <div className="py-5">
+        <LoadingState
+          label={t("loading")}
+          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+        />
+      </div>
+    );
   }
 
   if (query.isError || !query.data) {
     return (
-      <ErrorState
-        message={t("errorPrefix", {
-          message: query.error?.message ?? t("unknown"),
-        })}
-        retryLabel={t("retry")}
-        onRetry={() => void query.refetch()}
-      />
+      <div className="py-5">
+        <ErrorState
+          message={t("errorPrefix", {
+            message: query.error?.message ?? t("unknown"),
+          })}
+          retryLabel={t("retry")}
+          onRetry={() => void query.refetch()}
+          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+        />
+      </div>
     );
   }
 
@@ -295,7 +376,7 @@ export function LeaderboardPage() {
     )[0];
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title={t("leaderboard")}
         description={t("leaderboardSubtitle")}
@@ -351,304 +432,356 @@ export function LeaderboardPage() {
         }
       />
 
-      <section aria-label={t("trackedSources")}>
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          <SummaryStatTile
-            label={t("trackedSources")}
-            value={formatNumber(totalSources, locale)}
-            subtext={formatItemCount(totalSubmissions, language)}
-          />
-          <SummaryStatTile
-            label={t("submissions")}
-            value={formatNumber(totalSubmissions, locale)}
-            subtext={topSource ? `${t("source")}: ${topSource.source}` : "—"}
-          />
-          <SummaryStatTile
-            label={t("overallApprovalRate")}
-            value={formatPercent(overallApprovalRate)}
-            subtext={`${t("approved")}: ${formatNumber(totalApproved, locale)}`}
-          />
-          <SummaryStatTile
-            label={t("overallRejectionRate")}
-            value={formatPercent(overallRejectionRate)}
-            subtext={`${t("rejected")}: ${formatNumber(totalRejected, locale)}`}
-          />
-        </div>
-      </section>
-
-      {totalSources > 0 ? (
+      <div className="space-y-5 py-5">
+        {/* Telegram Statistics Overview Block */}
         <section
-          aria-label={t("topSource")}
-          className="grid gap-3 sm:gap-4 md:grid-cols-3"
+          aria-label={t("trackedSources")}
+          className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
         >
-          <SpotlightTile
-            label={t("topSource")}
-            badgeText="#1"
-            badgeVariant="primary"
-            source={topSource?.source}
-            value={topSource ? formatNumber(topSource.submissions, locale) : "—"}
-            subtext={
-              topSource
-                ? `${t("acceptanceRate")}: ${formatPercent(topSource.approved_pct)}`
-                : t("noLeaderboardData")
-            }
-          />
-          <SpotlightTile
-            label={t("bestApprovalSource")}
-            badgeText={t("approved")}
-            badgeVariant="success"
-            source={bestApprovalSource?.source}
-            value={
-              bestApprovalSource
-                ? formatPercent(bestApprovalSource.approved_pct)
-                : "—"
-            }
-            valueClassName="text-success-ink"
-            subtext={
-              bestApprovalSource
-                ? `${formatNumber(bestApprovalSource.approved, locale)} / ${formatNumber(bestApprovalSource.submissions, locale)}`
-                : t("noLeaderboardData")
-            }
-          />
-          <SpotlightTile
-            label={t("highestRejectionRate")}
-            badgeText={t("rejected")}
-            badgeVariant="danger"
-            source={highestRejectionSource?.source}
-            value={
-              highestRejectionSource
-                ? formatPercent(highestRejectionSource.rejected_pct)
-                : "—"
-            }
-            valueClassName="text-danger-ink"
-            subtext={
-              highestRejectionSource
-                ? `${formatNumber(highestRejectionSource.rejected, locale)} / ${formatNumber(highestRejectionSource.submissions, locale)}`
-                : t("noLeaderboardData")
-            }
-          />
-        </section>
-      ) : null}
+          <div className="border-b border-border px-4 py-3 sm:px-5">
+            <h2 className="text-[13px] font-semibold text-tg-link">
+              {t("trackedSources")}
+            </h2>
+          </div>
 
-      <Tabs
-        value={activeCategory}
-        onValueChange={(value) => setActiveCategory(value as LeaderboardCategory)}
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <TabsList className="w-full justify-start overflow-x-auto sm:w-auto">
+          <div className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4">
+            <SummaryStatCell
+              label={t("trackedSources")}
+              value={formatNumber(totalSources, locale)}
+              subtext={formatItemCount(totalSubmissions, language)}
+            />
+            <SummaryStatCell
+              label={t("submissions")}
+              value={formatNumber(totalSubmissions, locale)}
+              subtext={topSource ? `${t("source")}: ${topSource.source}` : "—"}
+            />
+            <SummaryStatCell
+              label={t("overallApprovalRate")}
+              value={formatPercent(overallApprovalRate)}
+              subtext={`${t("approved")}: ${formatNumber(totalApproved, locale)}`}
+            />
+            <SummaryStatCell
+              label={t("overallRejectionRate")}
+              value={formatPercent(overallRejectionRate)}
+              subtext={`${t("rejected")}: ${formatNumber(totalRejected, locale)}`}
+            />
+          </div>
+        </section>
+
+        {/* Top Source Spotlights */}
+        {totalSources > 0 ? (
+          <section
+            aria-label={t("topSource")}
+            className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
+          >
+            <div className="grid gap-px bg-border md:grid-cols-3">
+              <SpotlightCell
+                label={t("topSource")}
+                badgeText="#1"
+                badgeVariant="primary"
+                source={topSource?.source}
+                value={
+                  topSource ? formatNumber(topSource.submissions, locale) : "—"
+                }
+                subtext={
+                  topSource
+                    ? `${t("acceptanceRate")}: ${formatPercent(topSource.approved_pct)}`
+                    : t("noLeaderboardData")
+                }
+              />
+              <SpotlightCell
+                label={t("bestApprovalSource")}
+                badgeText={t("approved")}
+                badgeVariant="success"
+                source={bestApprovalSource?.source}
+                value={
+                  bestApprovalSource
+                    ? formatPercent(bestApprovalSource.approved_pct)
+                    : "—"
+                }
+                valueClassName="text-success-ink"
+                subtext={
+                  bestApprovalSource
+                    ? `${formatNumber(bestApprovalSource.approved, locale)} / ${formatNumber(bestApprovalSource.submissions, locale)}`
+                    : t("noLeaderboardData")
+                }
+              />
+              <SpotlightCell
+                label={t("highestRejectionRate")}
+                badgeText={t("rejected")}
+                badgeVariant="danger"
+                source={highestRejectionSource?.source}
+                value={
+                  highestRejectionSource
+                    ? formatPercent(highestRejectionSource.rejected_pct)
+                    : "—"
+                }
+                valueClassName="text-danger-ink"
+                subtext={
+                  highestRejectionSource
+                    ? `${formatNumber(highestRejectionSource.rejected, locale)} / ${formatNumber(highestRejectionSource.submissions, locale)}`
+                    : t("noLeaderboardData")
+                }
+              />
+            </div>
+          </section>
+        ) : null}
+
+        {/* Telegram Channel Members / Top Sources Ranked List */}
+        <section className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
+          <Tabs
+            value={activeCategory}
+            onValueChange={(value) =>
+              setActiveCategory(value as LeaderboardCategory)
+            }
+          >
+            <div className="flex flex-col gap-3 border-b border-border px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <TabsList className="w-full justify-start overflow-x-auto sm:w-auto">
+                {categories.map((category) => {
+                  const count = query.data[category.key]?.length ?? 0;
+                  return (
+                    <TabsTrigger key={category.key} value={category.key}>
+                      <span>{category.label}</span>
+                      <span className="text-xs text-text-secondary tabular-nums">
+                        {formatNumber(count, locale)}
+                      </span>
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+
+              <div className="relative flex w-full items-center rounded-full border border-border bg-surface-2 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface sm:w-72">
+                <Search
+                  className="h-4 w-4 shrink-0 text-text-secondary"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder={t("search")}
+                  aria-label={t("search")}
+                  className="h-9 min-w-0 flex-1 bg-transparent px-2.5 text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none"
+                />
+                {searchQuery.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label={t("clear")}
+                    className="tap-pressable inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
             {categories.map((category) => {
-              const count = query.data[category.key]?.length ?? 0;
+              const rawRows = query.data[category.key] ?? [];
+              const totalMetric = sumEntries(rawRows, category.metric);
+              const rankedRows: RankedEntry[] = rawRows
+                .map((entry, index) => ({ entry, rank: index + 1 }))
+                .filter(({ entry }) =>
+                  normalizedSearch
+                    ? entry.source.toLowerCase().includes(normalizedSearch)
+                    : true,
+                );
+
               return (
-                <TabsTrigger key={category.key} value={category.key}>
-                  <span>{category.label}</span>
-                  <span className="text-xs text-text-secondary tabular-nums">
-                    {formatNumber(count, locale)}
-                  </span>
-                </TabsTrigger>
+                <TabsContent
+                  key={category.key}
+                  value={category.key}
+                  className="mt-0"
+                >
+                  {rawRows.length === 0 ? (
+                    <EmptyState
+                      title={t("noLeaderboardData")}
+                      className="rounded-none border-0"
+                    />
+                  ) : rankedRows.length === 0 ? (
+                    <EmptyState
+                      title={t("noResultsFound")}
+                      className="rounded-none border-0"
+                      action={
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setSearchQuery("")}
+                        >
+                          {t("clearFilters")}
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <>
+                      <div className="hidden overflow-x-auto md:block">
+                        <table className="w-full border-collapse text-left text-sm">
+                          <thead>
+                            <tr className="border-b border-border bg-surface-2/60 text-[12px] font-medium text-text-secondary">
+                              <th scope="col" className="w-20 px-4 py-2.5 font-medium">
+                                {t("rank")}
+                              </th>
+                              <th scope="col" className="px-4 py-2.5 font-medium">
+                                {t("source")}
+                              </th>
+                              <th
+                                scope="col"
+                                className="px-4 py-2.5 text-right font-medium"
+                              >
+                                {category.label}
+                              </th>
+                              <th
+                                scope="col"
+                                className="px-4 py-2.5 text-right font-medium"
+                              >
+                                {t("share")}
+                              </th>
+                              <th
+                                scope="col"
+                                className="px-4 py-2.5 text-right font-medium"
+                              >
+                                {t("approved")}
+                              </th>
+                              <th
+                                scope="col"
+                                className="px-4 py-2.5 text-right font-medium"
+                              >
+                                {t("rejected")}
+                              </th>
+                              <th scope="col" className="w-48 px-4 py-2.5 font-medium">
+                                {t("acceptanceRate")}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {rankedRows.map(({ entry, rank }) => {
+                              const metricValue = entry[category.metric];
+                              const share = getMetricShare(
+                                metricValue,
+                                totalMetric,
+                              );
+
+                              return (
+                                <tr
+                                  key={`${category.key}-${entry.source}`}
+                                  className="tap-hover-surface transition-colors duration-150"
+                                >
+                                  <td className="px-4 py-3">
+                                    <RankPill rank={rank} />
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <div className="flex min-w-0 items-center gap-3">
+                                      <SourceAvatar source={entry.source} />
+                                      <div className="min-w-0">
+                                        <div
+                                          className="max-w-[16rem] truncate text-[14px] font-semibold text-text"
+                                          title={entry.source}
+                                        >
+                                          {entry.source}
+                                        </div>
+                                        <div className="text-[12px] text-text-secondary tabular-nums">
+                                          {formatItemCount(
+                                            entry.submissions,
+                                            language,
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-semibold text-text tabular-nums">
+                                    {formatNumber(metricValue, locale)}
+                                  </td>
+                                  <td className="px-4 py-3 text-right text-text-secondary tabular-nums">
+                                    {formatPercent(share)}
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-medium text-success-ink tabular-nums">
+                                    {formatNumber(entry.approved, locale)}
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-medium text-danger-ink tabular-nums">
+                                    {formatNumber(entry.rejected, locale)}
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <RatioBar
+                                      approvedPct={entry.approved_pct}
+                                      rejectedPct={entry.rejected_pct}
+                                      approvedLabel={t("approved")}
+                                      rejectedLabel={t("rejected")}
+                                    />
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="divide-y divide-border md:hidden">
+                        {rankedRows.map(({ entry, rank }) => {
+                          const metricValue = entry[category.metric];
+                          const share = getMetricShare(metricValue, totalMetric);
+
+                          return (
+                            <div
+                              key={`${category.key}-mobile-${entry.source}`}
+                              className="space-y-3 p-4"
+                            >
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <SourceAvatar source={entry.source} />
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <RankPill rank={rank} />
+                                      <p
+                                        className="truncate text-[14px] font-semibold text-text"
+                                        title={entry.source}
+                                      >
+                                        {entry.source}
+                                      </p>
+                                    </div>
+                                    <p className="mt-0.5 text-[12px] text-text-secondary tabular-nums">
+                                      {formatItemCount(entry.submissions, language)}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="shrink-0 text-right">
+                                  <p className="text-lg leading-tight font-semibold text-text tabular-nums">
+                                    {formatNumber(metricValue, locale)}
+                                  </p>
+                                  <p className="text-xs text-text-secondary tabular-nums">
+                                    {t("share")} {formatPercent(share)}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <RatioBar
+                                approvedPct={entry.approved_pct}
+                                rejectedPct={entry.rejected_pct}
+                                approvedLabel={t("approved")}
+                                rejectedLabel={t("rejected")}
+                              />
+
+                              <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                                <Badge variant="success">
+                                  {t("approved")}:{" "}
+                                  {formatNumber(entry.approved, locale)}
+                                </Badge>
+                                <Badge variant="danger">
+                                  {t("rejected")}:{" "}
+                                  {formatNumber(entry.rejected, locale)}
+                                </Badge>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </TabsContent>
               );
             })}
-          </TabsList>
-
-          <div className="relative w-full sm:w-72">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary"
-              aria-hidden="true"
-            />
-            <Input
-              type="search"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={t("search")}
-              aria-label={t("search")}
-              className="pl-9 pr-8"
-            />
-            {searchQuery.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                aria-label={t("clear")}
-                className="tap-pressable absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[6px] text-text-secondary hover:bg-hover hover:text-text"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        {categories.map((category) => {
-          const rawRows = query.data[category.key] ?? [];
-          const totalMetric = sumEntries(rawRows, category.metric);
-          const rankedRows: RankedEntry[] = rawRows
-            .map((entry, index) => ({ entry, rank: index + 1 }))
-            .filter(({ entry }) =>
-              normalizedSearch
-                ? entry.source.toLowerCase().includes(normalizedSearch)
-                : true,
-            );
-
-          return (
-            <TabsContent key={category.key} value={category.key}>
-              {rawRows.length === 0 ? (
-                <EmptyState title={t("noLeaderboardData")} />
-              ) : rankedRows.length === 0 ? (
-                <EmptyState
-                  title={t("noResultsFound")}
-                  action={
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setSearchQuery("")}
-                    >
-                      {t("clearFilters")}
-                    </Button>
-                  }
-                />
-              ) : (
-                <>
-                  <Card className="hidden overflow-hidden md:block">
-                    <div className="overflow-x-auto">
-                      <table className="w-full border-collapse text-left text-sm">
-                        <thead>
-                          <tr className="border-b border-border bg-surface-2/70 text-xs font-medium text-text-secondary">
-                            <th scope="col" className="w-20 px-4 py-3 font-medium">
-                              {t("rank")}
-                            </th>
-                            <th scope="col" className="px-4 py-3 font-medium">
-                              {t("source")}
-                            </th>
-                            <th
-                              scope="col"
-                              className="px-4 py-3 text-right font-medium"
-                            >
-                              {category.label}
-                            </th>
-                            <th
-                              scope="col"
-                              className="px-4 py-3 text-right font-medium"
-                            >
-                              {t("share")}
-                            </th>
-                            <th
-                              scope="col"
-                              className="px-4 py-3 text-right font-medium"
-                            >
-                              {t("approved")}
-                            </th>
-                            <th
-                              scope="col"
-                              className="px-4 py-3 text-right font-medium"
-                            >
-                              {t("rejected")}
-                            </th>
-                            <th scope="col" className="w-44 px-4 py-3 font-medium">
-                              {t("acceptanceRate")}
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border">
-                          {rankedRows.map(({ entry, rank }) => {
-                            const metricValue = entry[category.metric];
-                            const share = getMetricShare(metricValue, totalMetric);
-
-                            return (
-                              <tr
-                                key={`${category.key}-${entry.source}`}
-                                className="tap-hover-surface"
-                              >
-                                <td className="px-4 py-3">
-                                  <RankPill rank={rank} />
-                                </td>
-                                <td className="px-4 py-3 font-medium text-text">
-                                  <div
-                                    className="max-w-[18rem] truncate"
-                                    title={entry.source}
-                                  >
-                                    {entry.source}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 text-right font-semibold text-text tabular-nums">
-                                  {formatNumber(metricValue, locale)}
-                                </td>
-                                <td className="px-4 py-3 text-right text-text-secondary tabular-nums">
-                                  {formatPercent(share)}
-                                </td>
-                                <td className="px-4 py-3 text-right text-success-ink tabular-nums">
-                                  {formatNumber(entry.approved, locale)}
-                                </td>
-                                <td className="px-4 py-3 text-right text-danger-ink tabular-nums">
-                                  {formatNumber(entry.rejected, locale)}
-                                </td>
-                                <td className="px-4 py-3">
-                                  <RatioBar
-                                    approvedPct={entry.approved_pct}
-                                    rejectedPct={entry.rejected_pct}
-                                    approvedLabel={t("approved")}
-                                    rejectedLabel={t("rejected")}
-                                  />
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </Card>
-
-                  <Card className="divide-y divide-border overflow-hidden md:hidden">
-                    {rankedRows.map(({ entry, rank }) => {
-                      const metricValue = entry[category.metric];
-                      const share = getMetricShare(metricValue, totalMetric);
-
-                      return (
-                        <div
-                          key={`${category.key}-mobile-${entry.source}`}
-                          className="space-y-3 p-4"
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <RankPill rank={rank} />
-                              <p
-                                className="truncate text-sm font-semibold text-text"
-                                title={entry.source}
-                              >
-                                {entry.source}
-                              </p>
-                            </div>
-                            <div className="shrink-0 text-right">
-                              <p className="text-lg font-semibold leading-tight text-text tabular-nums">
-                                {formatNumber(metricValue, locale)}
-                              </p>
-                              <p className="text-xs text-text-secondary tabular-nums">
-                                {t("share")} {formatPercent(share)}
-                              </p>
-                            </div>
-                          </div>
-
-                          <RatioBar
-                            approvedPct={entry.approved_pct}
-                            rejectedPct={entry.rejected_pct}
-                            approvedLabel={t("approved")}
-                            rejectedLabel={t("rejected")}
-                          />
-
-                          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                            <Badge variant="success">
-                              {t("approved")}: {formatNumber(entry.approved, locale)}
-                            </Badge>
-                            <Badge variant="danger">
-                              {t("rejected")}: {formatNumber(entry.rejected, locale)}
-                            </Badge>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </Card>
-                </>
-              )}
-            </TabsContent>
-          );
-        })}
-      </Tabs>
+          </Tabs>
+        </section>
+      </div>
     </div>
   );
 }

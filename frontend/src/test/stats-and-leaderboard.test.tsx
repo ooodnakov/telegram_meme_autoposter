@@ -750,10 +750,14 @@ describe("StatsPage and LeaderboardPage UI integration", () => {
     expect(screen.getAllByText("@beta_cats").length).toBeGreaterThan(0);
     expect(screen.getAllByText("@gamma_spam").length).toBeGreaterThan(0);
 
-    // Visual ratio bar accessible label
-    expect(
-      screen.getAllByRole("img", { name: "Approved 95.0%, Rejected 5.0%" }).length,
-    ).toBeGreaterThan(0);
+    // Visual ratio bar accessible label & GPU-composited scaleX track
+    const ratioBars = screen.getAllByRole("img", {
+      name: "Approved 95.0%, Rejected 5.0%",
+    });
+    expect(ratioBars.length).toBeGreaterThan(0);
+    expect(ratioBars[0].firstElementChild).toHaveStyle({
+      transform: "scaleX(0.95)",
+    });
 
     // Search filters sources while preserving original rank
     const searchInput = screen.getByRole("searchbox", { name: "Search" });

@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Clock3, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
-import { MediaGroupCard } from "@/components/media/MediaGroupCard";
+import {
+  MediaGroupCard,
+  TelegramInlineButton,
+} from "@/components/media/MediaGroupCard";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,10 +18,11 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/AlertDialog";
 import { Badge } from "@/components/ui/Badge";
-import { Button, buttonClasses } from "@/components/ui/Button";
+import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
+import { telegramInlineButtonClasses } from "@/components/ui/telegram-inline-styles";
 import { api, type MediaGroup } from "@/lib/api";
 import { formatDisplayDate } from "@/lib/datetime";
 import { formatItemCount } from "@/lib/i18n";
@@ -149,16 +153,32 @@ export function TrashPage() {
   };
 
   if (query.isLoading) {
-    return <LoadingState label={t("loading")} />;
+    return (
+      <div>
+        <PageHeader title={t("trashItems")} />
+        <div className="mx-auto w-full max-w-[1360px] pt-5">
+          <LoadingState
+            label={t("loading")}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        </div>
+      </div>
+    );
   }
 
   if (query.isError || !query.data) {
     return (
-      <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
-        retryLabel={t("retry")}
-        onRetry={() => void query.refetch()}
-      />
+      <div>
+        <PageHeader title={t("trashItems")} />
+        <div className="mx-auto w-full max-w-[1360px] pt-5">
+          <ErrorState
+            message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
+            retryLabel={t("retry")}
+            onRetry={() => void query.refetch()}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        </div>
+      </div>
     );
   }
 
@@ -175,7 +195,7 @@ export function TrashPage() {
       : formatItemCount(visible.totalItems, language);
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title={t("trashItems")}
         count={visible.totalItems}
@@ -198,96 +218,104 @@ export function TrashPage() {
         }
       />
 
-      {isWaitingForRefill ? (
-        <LoadingState label={t("loading")} />
-      ) : visible.items.length === 0 ? (
-        <EmptyState
-          title={t("noTrash")}
-          icon={<Trash2 className="h-5 w-5" />}
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {visible.items.map((group) => {
-            const paths = group.items.map((item) => item.path);
-            const groupKey = getGroupKey(paths);
-            const trashedAt = group.trashed_at ?? group.items[0]?.trashed_at ?? null;
-            const expiresAt = group.expires_at ?? group.items[0]?.expires_at ?? null;
+      <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+        {isWaitingForRefill ? (
+          <LoadingState
+            label={t("loading")}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        ) : visible.items.length === 0 ? (
+          <EmptyState
+            title={t("noTrash")}
+            icon={<Trash2 className="h-5 w-5" />}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+            {visible.items.map((group) => {
+              const paths = group.items.map((item) => item.path);
+              const groupKey = getGroupKey(paths);
+              const trashedAt = group.trashed_at ?? group.items[0]?.trashed_at ?? null;
+              const expiresAt = group.expires_at ?? group.items[0]?.expires_at ?? null;
 
-            return (
-              <MediaGroupCard
-                key={groupKey}
-                group={stripTrashTimestamps(group)}
-                scheduleInput={
-                  trashedAt || expiresAt ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {trashedAt ? (
-                        <Badge variant="muted" className="tabular-nums">
-                          <Clock3 className="h-3.5 w-3.5" />
-                          <span>
-                            {t("trashedAt", { time: formatDisplayDate(trashedAt) })}
-                          </span>
-                        </Badge>
-                      ) : null}
-                      {expiresAt ? (
-                        <Badge variant="warning" className="tabular-nums">
-                          <Clock3 className="h-3.5 w-3.5" />
-                          <span>
-                            {t("expiresAt", { time: formatDisplayDate(expiresAt) })}
-                          </span>
-                        </Badge>
-                      ) : null}
-                    </div>
-                  ) : null
-                }
-                actions={
-                  <>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => handleRestore(group)}
-                    >
-                      <RotateCcw className="h-4 w-4" />
-                      <span>{t("restore")}</span>
-                    </Button>
-
-                    <AlertDialog>
-                      <AlertDialogTrigger
-                        className={buttonClasses({ variant: "danger", size: "sm" })}
+              return (
+                <MediaGroupCard
+                  key={groupKey}
+                  group={stripTrashTimestamps(group)}
+                  scheduleInput={
+                    trashedAt || expiresAt ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {trashedAt ? (
+                          <Badge variant="muted" className="tabular-nums">
+                            <Clock3 className="h-3.5 w-3.5" />
+                            <span>
+                              {t("trashedAt", { time: formatDisplayDate(trashedAt) })}
+                            </span>
+                          </Badge>
+                        ) : null}
+                        {expiresAt ? (
+                          <Badge variant="warning" className="tabular-nums">
+                            <Clock3 className="h-3.5 w-3.5" />
+                            <span>
+                              {t("expiresAt", { time: formatDisplayDate(expiresAt) })}
+                            </span>
+                          </Badge>
+                        ) : null}
+                      </div>
+                    ) : null
+                  }
+                  actionsColumns={2}
+                  actions={
+                    <>
+                      <TelegramInlineButton
+                        tone="accent"
+                        onClick={() => handleRestore(group)}
                       >
-                        <Trash2 className="h-4 w-4" />
-                        <span>{t("deleteForever")}</span>
-                      </AlertDialogTrigger>
-                      <AlertDialogContent>
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>{t("deleteForeverTitle")}</AlertDialogTitle>
-                          <AlertDialogDescription>
-                            {t("deleteForeverDescription")}
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
-                          <AlertDialogAction
-                            variant="danger"
-                            onClick={() => handleDeleteForever(group)}
-                          >
-                            {t("deleteForever")}
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
-                  </>
-                }
-              />
-            );
-          })}
-        </div>
-      )}
+                        <RotateCcw />
+                        <span className="truncate">{t("restore")}</span>
+                      </TelegramInlineButton>
 
-      <Pagination
-        page={query.data.page}
-        totalPages={query.data.total_pages}
-        onPageChange={handlePageChange}
-      />
+                      <AlertDialog>
+                        <AlertDialogTrigger
+                          data-tone="danger"
+                          className={telegramInlineButtonClasses({ tone: "danger" })}
+                        >
+                          <Trash2 />
+                          <span className="truncate">{t("deleteForever")}</span>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>{t("deleteForeverTitle")}</AlertDialogTitle>
+                            <AlertDialogDescription>
+                              {t("deleteForeverDescription")}
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+                            <AlertDialogAction
+                              variant="danger"
+                              onClick={() => handleDeleteForever(group)}
+                            >
+                              {t("deleteForever")}
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                    </>
+                  }
+                />
+              );
+            })}
+          </div>
+        )}
+
+        <Pagination
+          page={query.data.page}
+          totalPages={query.data.total_pages}
+          onPageChange={handlePageChange}
+          className="rounded-[14px] border border-border bg-surface/95 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm"
+        />
+      </div>
     </div>
   );
 }

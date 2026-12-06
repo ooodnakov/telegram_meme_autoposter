@@ -150,8 +150,11 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
     renderAtRoute("/queue");
 
     expect(await screen.findByText("Morning cat meme")).toBeInTheDocument();
+    expect(screen.getAllByTestId("queue-day-divider")).toHaveLength(1);
+    expect(screen.getByText("Forwarded from @cats_daily")).toBeInTheDocument();
 
     const saveButton = screen.getByRole("button", { name: "Save" });
+    expect(saveButton).toHaveClass("tg-inline-btn");
     expect(saveButton).toBeDisabled();
 
     // Open DateTimePicker popover and select "+1 hour" preset to change datetime

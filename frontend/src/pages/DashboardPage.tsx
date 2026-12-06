@@ -1,9 +1,13 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Activity,
   ArrowRight,
+  ArrowUpRight,
   BarChart3,
+  CheckCheck,
+  ChevronRight,
   Clock,
   FileText,
   Hand,
@@ -16,24 +20,31 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState } from "@/components/ui/PageState";
 import { Skeleton } from "@/components/ui/Skeleton";
+import {
+  TelegramAvatar,
+  type TelegramPeerColor,
+} from "@/components/ui/TelegramAvatar";
+import {
+  TelegramDatePill,
+  TelegramInlineKeyboard,
+} from "@/components/ui/TelegramInlineKeyboard";
+import { telegramInlineButtonClasses } from "@/components/ui/telegram-inline-styles";
 import { api, type EventEntry } from "@/lib/api";
-import { formatDisplayDate } from "@/lib/datetime";
+import { formatDisplayDate, parseDateTimeValue } from "@/lib/datetime";
 import {
   getEventIntent,
   getEventPrimarySource,
   humanizeEventAction,
   humanizeEventKey,
 } from "@/lib/event-log";
-import { formatItemCount, type TranslationKey } from "@/lib/i18n";
+import {
+  formatItemCount,
+  type SupportedLanguage,
+  type TranslationKey,
+} from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 
@@ -89,6 +100,88 @@ const DEFAULT_EVENTS_SEARCH = {
   origin: "all",
 };
 
+function toLocalDayKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatShortTime(value?: string | null): string {
+  const parsed = parseDateTimeValue(value);
+  if (!parsed) {
+    return formatDisplayDate(value);
+  }
+  const hours = String(parsed.getHours()).padStart(2, "0");
+  const minutes = String(parsed.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
+function formatEventDayLabel(
+  date: Date,
+  language: SupportedLanguage,
+  t: (key: TranslationKey) => string,
+): string {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const targetStart = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  );
+  const diffDays = Math.round(
+    (targetStart.getTime() - todayStart.getTime()) / 86_400_000,
+  );
+
+  if (diffDays === 0) {
+    return t("today");
+  }
+  if (diffDays === -1) {
+    return t("yesterday");
+  }
+
+  const locale = language === "ru" ? "ru-RU" : "en-US";
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "long",
+    ...(sameYear ? {} : { year: "numeric" }),
+  }).format(date);
+}
+
+interface EventDayGroup {
+  dayKey: string;
+  label: string;
+  events: EventEntry[];
+}
+
+function groupEventsByDay(
+  events: ReadonlyArray<EventEntry>,
+  language: SupportedLanguage,
+  t: (key: TranslationKey) => string,
+): EventDayGroup[] {
+  const groups: EventDayGroup[] = [];
+
+  for (const event of events) {
+    const parsed = parseDateTimeValue(event.timestamp);
+    const dayKey = parsed ? toLocalDayKey(parsed) : "recent";
+    const lastGroup = groups[groups.length - 1];
+    if (lastGroup && lastGroup.dayKey === dayKey) {
+      lastGroup.events.push(event);
+    } else {
+      groups.push({
+        dayKey,
+        label: parsed
+          ? formatEventDayLabel(parsed, language, t)
+          : t("recentEvents"),
+        events: [event],
+      });
+    }
+  }
+
+  return groups;
+}
+
 type MetricTileConfig =
   | {
       to: "/suggestions";
@@ -96,7 +189,7 @@ type MetricTileConfig =
       labelKey: TranslationKey;
       countKey: "suggestions_count";
       icon: LucideIcon;
-      iconToneClass: string;
+      peerColor: TelegramPeerColor;
     }
   | {
       to: "/posts";
@@ -104,7 +197,7 @@ type MetricTileConfig =
       labelKey: TranslationKey;
       countKey: "posts_count";
       icon: LucideIcon;
-      iconToneClass: string;
+      peerColor: TelegramPeerColor;
     }
   | {
       to: "/batch" | "/queue" | "/trash";
@@ -112,7 +205,7 @@ type MetricTileConfig =
       labelKey: TranslationKey;
       countKey: "batch_count" | "scheduled_count" | "trash_count";
       icon: LucideIcon;
-      iconToneClass: string;
+      peerColor: TelegramPeerColor;
     };
 
 const METRIC_TILES: ReadonlyArray<MetricTileConfig> = [
@@ -122,7 +215,7 @@ const METRIC_TILES: ReadonlyArray<MetricTileConfig> = [
     labelKey: "pendingSuggestions",
     countKey: "suggestions_count",
     icon: Lightbulb,
-    iconToneClass: "bg-accent-soft text-accent",
+    peerColor: "green",
   },
   {
     to: "/posts",
@@ -130,7 +223,7 @@ const METRIC_TILES: ReadonlyArray<MetricTileConfig> = [
     labelKey: "pendingPosts",
     countKey: "posts_count",
     icon: FileText,
-    iconToneClass: "bg-accent-soft text-accent",
+    peerColor: "blue",
   },
   {
     to: "/batch",
@@ -138,7 +231,7 @@ const METRIC_TILES: ReadonlyArray<MetricTileConfig> = [
     labelKey: "itemsInBatch",
     countKey: "batch_count",
     icon: Layers,
-    iconToneClass: "bg-success-soft text-success-ink",
+    peerColor: "teal",
   },
   {
     to: "/queue",
@@ -146,7 +239,7 @@ const METRIC_TILES: ReadonlyArray<MetricTileConfig> = [
     labelKey: "scheduledPosts",
     countKey: "scheduled_count",
     icon: Clock,
-    iconToneClass: "bg-scheduled-soft text-scheduled-ink",
+    peerColor: "violet",
   },
   {
     to: "/trash",
@@ -154,59 +247,67 @@ const METRIC_TILES: ReadonlyArray<MetricTileConfig> = [
     labelKey: "trashItems",
     countKey: "trash_count",
     icon: Trash2,
-    iconToneClass: "bg-surface-2 text-text-secondary",
+    peerColor: "rose",
   },
 ];
 
-function DashboardSkeleton({ loadingLabel }: { loadingLabel: string }) {
+function DashboardSkeleton({
+  title,
+  loadingLabel,
+}: {
+  title: string;
+  loadingLabel: string;
+}) {
   return (
-    <div role="status" aria-live="polite" className="space-y-6">
+    <div role="status" aria-live="polite">
       <span className="sr-only">{loadingLabel}</span>
-      <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-2">
-          <Skeleton className="h-7 w-40" />
-          <Skeleton className="h-4 w-72" />
-        </div>
-        <div className="flex gap-2">
-          <Skeleton className="h-8 w-28" />
-          <Skeleton className="h-8 w-20" />
-          <Skeleton className="h-8 w-20" />
-        </div>
-      </div>
+      <PageHeader title={title} />
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {METRIC_TILES.map((tile) => (
-          <div
-            key={tile.to}
-            className="rounded-[14px] border border-border bg-surface p-4 space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <Skeleton className="h-3.5 w-24" />
-              <Skeleton className="h-8 w-8 rounded-[9px]" />
+      <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {METRIC_TILES.map((tile) => (
+            <div
+              key={tile.to}
+              className="flex items-center gap-3 rounded-[14px] border border-border bg-surface p-3.5 shadow-[var(--tg-bubble-shadow)]"
+            >
+              <Skeleton className="h-[42px] w-[42px] shrink-0 rounded-full" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <Skeleton className="h-3.5 w-20" />
+                <Skeleton className="h-6 w-12" />
+              </div>
             </div>
-            <Skeleton className="h-8 w-16" />
-          </div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="rounded-[14px] border border-border bg-surface p-5 space-y-4 lg:col-span-5">
-          <Skeleton className="h-5 w-32" />
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-44 w-full" />
+          ))}
         </div>
-        <div className="rounded-[14px] border border-border bg-surface p-5 space-y-3 lg:col-span-7">
-          <Skeleton className="h-5 w-36" />
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
-          <Skeleton className="h-14 w-full" />
+
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-5">
+            <div className="tg-bubble space-y-3 p-4">
+              <Skeleton className="h-5 w-32" />
+              <Skeleton className="h-14 w-full" />
+            </div>
+            <div className="rounded-[14px] border border-border bg-surface p-4 shadow-[var(--tg-bubble-shadow)] space-y-3">
+              <Skeleton className="h-5 w-36" />
+              <Skeleton className="h-36 w-full" />
+            </div>
+          </div>
+          <div className="space-y-3 lg:col-span-7">
+            <div className="rounded-[14px] border border-border bg-surface p-3.5 shadow-[var(--tg-bubble-shadow)]">
+              <Skeleton className="h-5 w-36" />
+            </div>
+            <div className="tg-bubble p-4">
+              <Skeleton className="h-14 w-full" />
+            </div>
+            <div className="tg-bubble p-4">
+              <Skeleton className="h-14 w-full" />
+            </div>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function RecentEventRow({ event }: { event: EventEntry }) {
+function RecentEventBubble({ event }: { event: EventEntry }) {
   const { language, t } = useSession();
   const intent = getEventIntent(event.action);
   const source = getEventPrimarySource(event);
@@ -220,7 +321,7 @@ function RecentEventRow({ event }: { event: EventEntry }) {
   const firstItemName = event.items[0]?.name;
 
   return (
-    <li className="flex flex-col gap-2 py-3.5 first:pt-0 last:pb-0">
+    <li className="tg-bubble space-y-2 px-3.5 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant={intent}>
@@ -237,23 +338,26 @@ function RecentEventRow({ event }: { event: EventEntry }) {
             </span>
           ) : null}
         </div>
-        <time className="font-mono text-xs text-text-secondary tabular-nums">
-          {formatDisplayDate(event.timestamp)}
+        <time
+          title={formatDisplayDate(event.timestamp)}
+          className="font-mono text-[11.5px] text-text-secondary tabular-nums"
+        >
+          {formatShortTime(event.timestamp)}
         </time>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
-        <span className="inline-flex items-center gap-1">
-          <User className="h-3.5 w-3.5 text-text-muted" />
+        <span className="inline-flex items-center gap-1 font-medium text-tg-link">
+          <User className="h-3.5 w-3.5 shrink-0 opacity-85" />
           <span>{actor}</span>
         </span>
         {source ? (
-          <span className="truncate max-w-[240px]">
+          <span className="max-w-[240px] truncate">
             {t("submittedVia", { source })}
           </span>
         ) : null}
         {firstItemName ? (
-          <code className="truncate max-w-[260px] rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
+          <code className="max-w-[260px] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
             {firstItemName}
           </code>
         ) : null}
@@ -269,7 +373,9 @@ function RecentEventRow({ event }: { event: EventEntry }) {
               <span className="text-text-secondary">
                 {humanizeEventKey(key, language)}:
               </span>
-              <span className="font-medium text-text">{formatExtraValue(value)}</span>
+              <span className="font-medium text-text">
+                {formatExtraValue(value)}
+              </span>
             </span>
           ))}
         </div>
@@ -285,21 +391,31 @@ export function DashboardPage() {
     queryFn: api.getDashboard,
   });
 
+  const eventDayGroups = useMemo(
+    () => groupEventsByDay(query.data?.recent_events ?? [], language, t),
+    [query.data?.recent_events, language, t],
+  );
+
   if (query.isLoading) {
-    return <DashboardSkeleton loadingLabel={t("loading")} />;
+    return (
+      <DashboardSkeleton title={t("dashboard")} loadingLabel={t("loading")} />
+    );
   }
 
   if (query.isError || !query.data) {
     return (
-      <div className="space-y-6">
+      <div>
         <PageHeader title={t("dashboard")} />
-        <ErrorState
-          message={t("errorPrefix", {
-            message: query.error?.message ?? t("unexpectedError"),
-          })}
-          retryLabel={t("retry")}
-          onRetry={() => void query.refetch()}
-        />
+        <div className="mx-auto w-full max-w-[1360px] pt-5">
+          <ErrorState
+            message={t("errorPrefix", {
+              message: query.error?.message ?? t("unexpectedError"),
+            })}
+            retryLabel={t("retry")}
+            onRetry={() => void query.refetch()}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        </div>
       </div>
     );
   }
@@ -370,8 +486,10 @@ export function DashboardPage() {
     },
   ];
 
+  const hasScheduledNext = Boolean(data.next_scheduled_at);
+
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title={t("dashboard")}
         description={headerDescription}
@@ -424,146 +542,220 @@ export function DashboardPage() {
         }
       />
 
-      {/* Actionable KPI metric tiles */}
-      <section aria-label={t("operationalKpis")}>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {METRIC_TILES.map((tile) => {
-            const Icon = tile.icon;
-            const count = data[tile.countKey];
-            const tileClassName =
-              "tap-pressable tap-hover-border tap-hover-surface flex flex-col justify-between gap-3 rounded-[14px] border border-border bg-surface p-4 transition-[background-color,border-color] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
-            const tileContent = (
-              <>
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-xs font-medium leading-4 text-text-secondary">
-                    {t(tile.labelKey)}
-                  </span>
+      <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+        {/* Telegram peer-folder KPI tiles over wallpaper */}
+        <section aria-label={t("operationalKpis")}>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            {METRIC_TILES.map((tile) => {
+              const count = data[tile.countKey];
+              const tileClassName =
+                "tap-pressable tap-hover-border group flex items-center gap-3 rounded-[14px] border border-border bg-surface p-3.5 shadow-[var(--tg-bubble-shadow)] transition-[background-color,border-color] duration-150 hover:bg-[var(--tg-chat-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+              const tileContent = (
+                <>
+                  <TelegramAvatar
+                    icon={tile.icon}
+                    color={tile.peerColor}
+                    size="md"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <span className="block truncate text-[12.5px] leading-4 font-medium text-text-secondary">
+                      {t(tile.labelKey)}
+                    </span>
+                    <p className="mt-0.5 text-[22px] leading-7 font-semibold tracking-[-0.02em] text-text tabular-nums">
+                      {formatNumber(count)}
+                    </p>
+                  </div>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="h-4 w-4 shrink-0 text-text-secondary transition-transform duration-150 group-hover:translate-x-0.5"
+                  />
+                </>
+              );
+
+              if (tile.to === "/suggestions") {
+                return (
+                  <Link
+                    key={tile.to}
+                    to={tile.to}
+                    search={tile.search}
+                    className={tileClassName}
+                  >
+                    {tileContent}
+                  </Link>
+                );
+              }
+              if (tile.to === "/posts") {
+                return (
+                  <Link
+                    key={tile.to}
+                    to={tile.to}
+                    search={tile.search}
+                    className={tileClassName}
+                  >
+                    {tileContent}
+                  </Link>
+                );
+              }
+              return (
+                <Link
+                  key={tile.to}
+                  to={tile.to}
+                  search={tile.search}
+                  className={tileClassName}
+                >
+                  {tileContent}
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Main asymmetric Telegram overview grid */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {/* Left column: Next Scheduled Post bubble + 24h Telegram Channel Pulse */}
+          <div className="flex flex-col gap-5 lg:col-span-5">
+            {/* Next Scheduled Post preview bubble + attached inline keyboard */}
+            <div>
+              <div
+                className={cn(
+                  "space-y-3 px-4 py-3.5",
+                  hasScheduledNext ? "tg-bubble-out" : "tg-bubble",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <TelegramAvatar icon={Clock} color="violet" size="xs" />
+                    <h2
+                      className={cn(
+                        "truncate text-[14px] leading-5 font-semibold",
+                        hasScheduledNext
+                          ? "text-[var(--tg-bubble-out-fg)]"
+                          : "text-text",
+                      )}
+                    >
+                      {t("nextPost")}
+                    </h2>
+                  </div>
+
                   <span
                     className={cn(
-                      "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]",
-                      tile.iconToneClass,
+                      "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[11.5px] leading-none font-semibold tabular-nums",
+                      hasScheduledNext
+                        ? "bg-black/8 text-[var(--tg-bubble-out-fg)] dark:bg-white/15 dark:text-white"
+                        : "bg-surface-2 text-text-secondary",
                     )}
                   >
-                    <Icon className="h-4 w-4" />
+                    {formatItemCount(data.scheduled_count, language)}
                   </span>
                 </div>
-                <p className="text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums">
-                  {formatNumber(count)}
-                </p>
-              </>
-            );
-            if (tile.to === "/suggestions") {
-              return (
-                <Link
-                  key={tile.to}
-                  to={tile.to}
-                  search={tile.search}
-                  className={tileClassName}
-                >
-                  {tileContent}
-                </Link>
-              );
-            }
-            if (tile.to === "/posts") {
-              return (
-                <Link
-                  key={tile.to}
-                  to={tile.to}
-                  search={tile.search}
-                  className={tileClassName}
-                >
-                  {tileContent}
-                </Link>
-              );
-            }
-            return (
-              <Link
-                key={tile.to}
-                to={tile.to}
-                search={tile.search}
-                className={tileClassName}
-              >
-                {tileContent}
-              </Link>
-            );
-          })}
-        </div>
-      </section>
 
-      {/* Main asymmetric overview grid */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Left column: Next Scheduled Post highlight + 24h Activity summary */}
-        <div className="flex flex-col gap-4 lg:col-span-5">
-          <Card>
-            <CardHeader className="flex-row items-center justify-between gap-3 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] bg-scheduled-soft text-scheduled-ink">
-                  <Clock className="h-4 w-4" />
-                </span>
-                <CardTitle>{t("nextPost")}</CardTitle>
-              </div>
-              <Badge variant={data.scheduled_count > 0 ? "scheduled" : "muted"}>
-                {formatItemCount(data.scheduled_count, language)}
-              </Badge>
-            </CardHeader>
-            <CardContent className="pt-0 space-y-4">
-              <div className="rounded-[10px] bg-surface-2 px-3.5 py-3">
-                <p className="text-xs text-text-secondary">{t("scheduledAt")}</p>
-                <p className="mt-1 font-mono text-base font-semibold tracking-[-0.01em] text-text tabular-nums">
-                  {data.next_scheduled_at
-                    ? formatDisplayDate(data.next_scheduled_at)
-                    : t("noQueue")}
-                </p>
+                <div className="space-y-1">
+                  <p
+                    className={cn(
+                      "text-[12px] leading-4",
+                      hasScheduledNext
+                        ? "text-text-secondary dark:text-[var(--tg-chat-active-sub)]"
+                        : "text-text-secondary",
+                    )}
+                  >
+                    {t("scheduledAt")}
+                  </p>
+                  <p
+                    className={cn(
+                      "font-mono text-[16px] leading-6 font-semibold tracking-[-0.01em] tabular-nums",
+                      hasScheduledNext
+                        ? "text-[var(--tg-bubble-out-fg)]"
+                        : "text-text",
+                    )}
+                  >
+                    {data.next_scheduled_at
+                      ? formatDisplayDate(data.next_scheduled_at)
+                      : t("noQueue")}
+                  </p>
+                </div>
+
+                <div
+                  className={cn(
+                    "flex items-center justify-end gap-1 text-[11.5px] leading-4 tabular-nums",
+                    hasScheduledNext
+                      ? "text-text-secondary dark:text-[var(--tg-chat-active-sub)]"
+                      : "text-text-secondary",
+                  )}
+                >
+                  <span>{t("scheduledMessages")}</span>
+                  <CheckCheck
+                    aria-hidden="true"
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0",
+                      hasScheduledNext
+                        ? "text-tg-link dark:text-[var(--tg-chat-active-sub)]"
+                        : "text-tg-link/80",
+                    )}
+                  />
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <TelegramInlineKeyboard columns={2}>
                 <Link
                   to="/queue"
                   search={DEFAULT_PAGINATED_SEARCH}
-                  className={buttonClasses({ variant: "secondary", size: "sm" })}
+                  data-tone="accent"
+                  className={telegramInlineButtonClasses({ tone: "accent" })}
                 >
+                  <Clock />
                   <span>{t("queue")}</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowUpRight
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1.5 right-1.5 !size-2.5 opacity-55"
+                  />
                 </Link>
                 <Link
                   to="/batch"
                   search={DEFAULT_PAGINATED_SEARCH}
-                  className={buttonClasses({ variant: "ghost", size: "sm" })}
+                  data-tone="default"
+                  className={telegramInlineButtonClasses({ tone: "default" })}
                 >
+                  <Layers />
                   <span>{t("batch")}</span>
-                  <span className="font-mono text-xs tabular-nums text-text-secondary">
+                  <span className="font-mono text-xs tabular-nums opacity-75">
                     {formatNumber(data.batch_count)}
                   </span>
                 </Link>
-              </div>
-            </CardContent>
-          </Card>
+              </TelegramInlineKeyboard>
+            </div>
 
-          <Card className="flex-1">
-            <CardHeader className="flex-row items-center justify-between gap-3 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] bg-accent-soft text-accent">
-                  <BarChart3 className="h-4 w-4" />
-                </span>
-                <CardTitle>{t("activityTrend")}</CardTitle>
+            {/* Compact 24h Telegram Channel Pulse card */}
+            <section className="flex-1 overflow-hidden rounded-[14px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
+              <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <TelegramAvatar icon={BarChart3} color="indigo" size="xs" />
+                  <h2 className="truncate text-[14px] leading-5 font-semibold text-text">
+                    {t("activityTrend")}
+                  </h2>
+                </div>
+                <Link
+                  to="/stats"
+                  className={buttonClasses({
+                    variant: "ghost",
+                    size: "sm",
+                    className: "text-tg-link hover:bg-accent-soft hover:text-tg-link",
+                  })}
+                >
+                  <span>{t("analytics")}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
               </div>
-              <Link
-                to="/stats"
-                className={buttonClasses({ variant: "ghost", size: "sm" })}
-              >
-                <span>{t("analytics")}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </CardHeader>
-            <CardContent className="pt-0">
-              <ul className="divide-y divide-border">
+
+              <ul className="divide-y divide-border px-4 py-1.5">
                 {activityRows.map((row) => (
                   <li
                     key={row.key}
-                    className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                    className="flex items-center justify-between gap-3 py-2.5"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-text">{row.label}</p>
+                      <p className="text-[13.5px] leading-5 font-medium text-text">
+                        {row.label}
+                      </p>
                       {row.detail ? (
                         <p className="truncate text-xs text-text-secondary tabular-nums">
                           {row.detail}
@@ -576,53 +768,60 @@ export function DashboardPage() {
                   </li>
                 ))}
               </ul>
-            </CardContent>
-          </Card>
-        </div>
+            </section>
+          </div>
 
-        {/* Right column: Recent Events timeline */}
-        <Card className="flex flex-col lg:col-span-7">
-          <CardHeader className="flex-row items-center justify-between gap-3 pb-3">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] bg-surface-2 text-text-secondary">
-                <Activity className="h-4 w-4" />
-              </span>
-              <div className="flex items-center gap-2">
-                <CardTitle>{t("recentEvents")}</CardTitle>
-                <Badge variant="muted" className="tabular-nums">
+          {/* Right column: Recent Events as Telegram date pills + message bubbles over wallpaper */}
+          <section className="flex flex-col gap-3.5 lg:col-span-7">
+            <div className="flex items-center justify-between gap-3 rounded-[14px] border border-border bg-surface/95 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <TelegramAvatar icon={Activity} color="slate" size="xs" />
+                <h2 className="truncate text-[14px] leading-5 font-semibold text-text">
+                  {t("recentEvents")}
+                </h2>
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-surface-2 px-1.5 text-[11.5px] leading-none font-semibold text-text-secondary tabular-nums">
                   {data.recent_events.length}
-                </Badge>
+                </span>
               </div>
+              <Link
+                to="/events"
+                search={DEFAULT_EVENTS_SEARCH}
+                className={buttonClasses({
+                  variant: "ghost",
+                  size: "sm",
+                  className: "text-tg-link hover:bg-accent-soft hover:text-tg-link",
+                })}
+              >
+                <span>{t("events")}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
-            <Link
-              to="/events"
-              search={DEFAULT_EVENTS_SEARCH}
-              className={buttonClasses({ variant: "ghost", size: "sm" })}
-            >
-              <span>{t("events")}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </CardHeader>
 
-          <CardContent className="flex-1 pt-0">
             {data.recent_events.length === 0 ? (
               <EmptyState
                 title={t("noEventsYet")}
                 icon={<Activity className="h-5 w-5" />}
-                className="border-0 bg-surface-2/50 py-10"
+                className="shadow-[var(--tg-bubble-shadow)]"
               />
             ) : (
-              <ol className="divide-y divide-border">
-                {data.recent_events.map((event, index) => (
-                  <RecentEventRow
-                    key={`${event.timestamp ?? "event"}-${event.action ?? "action"}-${index}`}
-                    event={event}
-                  />
+              <div className="space-y-4">
+                {eventDayGroups.map((dayGroup) => (
+                  <div key={dayGroup.dayKey} className="space-y-2.5">
+                    <TelegramDatePill>{dayGroup.label}</TelegramDatePill>
+                    <ol className="space-y-2.5">
+                      {dayGroup.events.map((event, index) => (
+                        <RecentEventBubble
+                          key={`${event.timestamp ?? "event"}-${event.action ?? "action"}-${index}`}
+                          event={event}
+                        />
+                      ))}
+                    </ol>
+                  </div>
                 ))}
-              </ol>
+              </div>
             )}
-          </CardContent>
-        </Card>
+          </section>
+        </div>
       </div>
     </div>
   );

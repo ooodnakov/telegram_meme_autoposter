@@ -20,9 +20,11 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  CheckCheck,
   Clock,
   Expand,
   Film,
+  Forward,
   Images,
   Layers,
   RefreshCw,
@@ -30,9 +32,12 @@ import {
   X,
 } from "lucide-react";
 import { MediaLightbox } from "@/components/media/MediaLightbox";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/PageState";
+import {
+  TelegramDatePill,
+  TelegramInlineButton,
+} from "@/components/ui/TelegramInlineKeyboard";
 import type { MediaGroup } from "@/lib/api";
 import { formatItemCount } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -509,29 +514,32 @@ export function SwipeDeck({
 
   if (!activeGroup) {
     return (
-      <EmptyState
-        title={emptyTitle}
-        description={emptyDescription}
-        action={
-          emptyAction ??
-          (onRefresh ? (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isRefreshing}
-              onClick={onRefresh}
-            >
-              <RefreshCw
-                className={cn(
-                  "h-4 w-4",
-                  isRefreshing && "animate-spin motion-reduce:animate-none",
-                )}
-              />
-              <span>{t("refresh")}</span>
-            </Button>
-          ) : undefined)
-        }
-      />
+      <div className="mx-auto w-full max-w-2xl">
+        <EmptyState
+          title={emptyTitle}
+          description={emptyDescription}
+          className="shadow-[var(--tg-bubble-shadow)]"
+          action={
+            emptyAction ??
+            (onRefresh ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isRefreshing}
+                onClick={onRefresh}
+              >
+                <RefreshCw
+                  className={cn(
+                    "h-4 w-4",
+                    isRefreshing && "animate-spin motion-reduce:animate-none",
+                  )}
+                />
+                <span>{t("refresh")}</span>
+              </Button>
+            ) : undefined)
+          }
+        />
+      </div>
     );
   }
 
@@ -546,20 +554,25 @@ export function SwipeDeck({
       (submitter.is_suggestion || submitter.is_admin || submitter.user_id),
   );
   const remainingCount = totalItems ?? groups.length;
+  const hasBubbleHeader = Boolean(
+    activeGroup.source || (shouldShowSubmitter && submitter),
+  );
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-2.5 pb-1 lg:gap-4 lg:pb-2">
-      {/* Deck status bar */}
-      <div className="flex items-center justify-between gap-3 text-xs text-text-secondary">
-        <span className="truncate">{t("swipeHelp")}</span>
-        <span className="shrink-0 font-mono tabular-nums">
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-2.5 pb-1 lg:gap-3.5 lg:pb-2">
+      {/* Floating Telegram pill status strip over wallpaper */}
+      <div className="flex items-center justify-between gap-2">
+        <TelegramDatePill inline className="min-w-0 max-w-[75%] truncate">
+          <span className="truncate">{t("swipeHelp")}</span>
+        </TelegramDatePill>
+        <TelegramDatePill inline className="shrink-0 tabular-nums">
           {formatItemCount(remainingCount, language)}
-        </span>
+        </TelegramDatePill>
       </div>
 
-      {/* Stacked swipe card arena */}
+      {/* Stacked Telegram Media Message Bubble arena */}
       <div className="relative select-none">
-        {/* Stacked preview card behind active card for depth */}
+        {/* Stacked preview bubble behind active bubble for depth */}
         {nextGroup ? (
           <motion.div
             aria-hidden="true"
@@ -568,10 +581,10 @@ export function SwipeDeck({
               y: nextCardY,
               opacity: nextCardOpacity,
             }}
-            className="pointer-events-none absolute inset-x-2 top-0 bottom-0 z-0 overflow-hidden rounded-[14px] border border-border bg-surface"
+            className="tg-bubble pointer-events-none absolute inset-x-2 top-0 bottom-0 z-0 overflow-hidden"
           >
             <div className="flex h-full flex-col">
-              <div className="relative h-[clamp(240px,46dvh,420px)] w-full overflow-hidden bg-surface-2 lg:h-[min(60vh,560px)]">
+              <div className="relative h-[clamp(220px,42dvh,380px)] w-full overflow-hidden bg-black/5 dark:bg-black/25 lg:h-[min(54vh,500px)]">
                 {nextPreviewItem?.kind === "image" && nextPreviewItem.url?.trim() ? (
                   <img
                     src={nextPreviewItem.url}
@@ -588,12 +601,12 @@ export function SwipeDeck({
                   </div>
                 )}
               </div>
-              <div className="flex-1 border-t border-border bg-surface px-4 py-3" />
+              <div className="flex-1 bg-tg-bubble px-4 py-3" />
             </div>
           </motion.div>
         ) : null}
 
-        {/* Draggable active moderation card */}
+        {/* Draggable active Telegram Media Message Bubble */}
         <motion.div
           key={activeGroupKey}
           data-testid="swipe-active-card"
@@ -608,10 +621,34 @@ export function SwipeDeck({
           onPointerCancel={handleCardPointerCancel}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
-          className="relative z-10 flex cursor-grab flex-col overflow-hidden rounded-[14px] border border-border bg-surface text-text touch-none active:cursor-grabbing"
+          className="tg-bubble relative z-10 flex cursor-grab flex-col overflow-hidden text-text touch-none active:cursor-grabbing"
         >
-          {/* Media viewport */}
-          <div className="relative h-[clamp(240px,46dvh,420px)] w-full overflow-hidden bg-surface-2 lg:h-[min(60vh,560px)]">
+          {/* Telegram blue forwarded / suggestion header */}
+          {hasBubbleHeader ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/70 px-3.5 py-2 text-[12.5px] leading-4">
+              {activeGroup.source ? (
+                <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-semibold text-tg-link">
+                  <Forward className="h-3.5 w-3.5 shrink-0 opacity-85" />
+                  <span className="truncate">
+                    {t("forwardedFrom", { source: activeGroup.source })}
+                  </span>
+                </span>
+              ) : null}
+              {shouldShowSubmitter && submitter ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] font-medium text-tg-link">
+                  {t("suggestedBy")}:{" "}
+                  {submitter.is_admin && submitter.source
+                    ? `${submitter.source} (${t("admin")})`
+                    : submitter.user_id
+                      ? t("userId", { id: submitter.user_id })
+                      : submitter.source || t("unknown")}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Flush edge-to-edge media viewport */}
+          <div className="relative h-[clamp(220px,42dvh,380px)] w-full overflow-hidden bg-black/5 dark:bg-black/25 lg:h-[min(54vh,500px)]">
             {activeItem ? (
               activeItem.kind === "image" ? (
                 activeItem.url?.trim() ? (
@@ -655,14 +692,14 @@ export function SwipeDeck({
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() => setLightboxOpen(true)}
               aria-label={t("preview")}
-              className="tap-pressable absolute top-3 left-3 z-20 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[10px] bg-black/60 text-white hover:bg-black/75"
+              className="tap-pressable absolute top-2.5 left-2.5 z-20 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/75"
             >
               <Expand className="h-4 w-4" />
             </button>
 
             {/* Top-right album counter */}
             {activeItems.length > 1 ? (
-              <span className="pointer-events-none absolute top-3 right-3 z-20 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-xs font-medium text-white tabular-nums">
+              <span className="pointer-events-none absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-xs font-medium text-white tabular-nums backdrop-blur-sm">
                 <Images className="h-3.5 w-3.5" />
                 <span>
                   {safeItemIndex + 1} / {activeItems.length}
@@ -692,7 +729,7 @@ export function SwipeDeck({
             <motion.div
               aria-hidden="true"
               style={{ opacity: upBadgeOpacity }}
-              className="pointer-events-none absolute top-4 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-[10px] bg-accent px-3 py-1.5 text-sm font-semibold text-accent-fg shadow-md"
+              className="pointer-events-none absolute top-4 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-[10px] bg-[var(--tg-chat-active)] px-3 py-1.5 text-sm font-semibold text-[var(--tg-chat-active-fg)] shadow-md"
             >
               <Send className="h-4 w-4" />
               <span>{t("pushNow")}</span>
@@ -713,7 +750,7 @@ export function SwipeDeck({
             <div
               data-testid="swipe-album-filmstrip"
               onPointerDown={(event) => event.stopPropagation()}
-              className="flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface px-3 py-2"
+              className="flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface-2/75 px-3 py-1.5"
             >
               {activeItems.map((item, idx) => {
                 const isSelected = idx === safeItemIndex;
@@ -725,7 +762,7 @@ export function SwipeDeck({
                     aria-label={`${item.name} (${idx + 1}/${activeItems.length})`}
                     aria-pressed={isSelected}
                     className={cn(
-                      "tap-pressable relative h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-[8px] border-2 bg-surface-2",
+                      "tap-pressable relative h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-[8px] border-2 bg-surface-2",
                       isSelected
                         ? "border-accent opacity-100"
                         : "border-transparent opacity-65 hover:opacity-100",
@@ -754,38 +791,30 @@ export function SwipeDeck({
             </div>
           ) : null}
 
-          {/* Dedicated metadata & caption band (never overlapped by action dock) */}
-          <div className="space-y-1.5 border-t border-border bg-surface px-3.5 py-2.5 sm:space-y-2 sm:px-4 sm:py-3.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {activeGroup.source ? (
-                <Badge variant="primary" className="max-w-full truncate">
-                  {t("submittedVia", { source: activeGroup.source })}
-                </Badge>
-              ) : null}
-              {shouldShowSubmitter && submitter ? (
-                <Badge variant="muted">
-                  {t("suggestedBy")}:{" "}
-                  {submitter.is_admin && submitter.source
-                    ? `${submitter.source} (${t("admin")})`
-                    : submitter.user_id
-                      ? t("userId", { id: submitter.user_id })
-                      : submitter.source || t("unknown")}
-                </Badge>
-              ) : null}
-              {activeItem?.name ? (
-                <code className="ml-auto max-w-[200px] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
-                  {activeItem.name}
-                </code>
-              ) : null}
-            </div>
-
+          {/* Telegram message caption & bottom-right stamp */}
+          <div className="space-y-1 px-3.5 py-2.5">
             {caption ? (
-              <p className="line-clamp-2 break-words text-sm leading-5 text-text sm:line-clamp-3">
+              <p className="line-clamp-2 break-words text-[13.5px] leading-[1.4] text-text sm:line-clamp-3 sm:text-[14px]">
                 {caption}
               </p>
             ) : (
               <p className="text-xs text-text-secondary">{t("noCaption")}</p>
             )}
+
+            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11.5px] leading-4 text-text-secondary tabular-nums">
+              {activeItem?.name ? (
+                <code className="max-w-[200px] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
+                  {activeItem.name}
+                </code>
+              ) : null}
+              <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
+                <span>{formatItemCount(activeGroup.count, language)}</span>
+                <CheckCheck
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0 text-tg-link/80"
+                />
+              </span>
+            </div>
           </div>
         </motion.div>
 
@@ -813,9 +842,9 @@ export function SwipeDeck({
                 ease: [0.23, 1, 0.32, 1],
               }}
               onAnimationComplete={() => removeExitingCard(ghost.id)}
-              className="pointer-events-none absolute inset-0 z-20 flex flex-col overflow-hidden rounded-[14px] border border-border bg-surface shadow-md"
+              className="tg-bubble pointer-events-none absolute inset-0 z-20 flex flex-col overflow-hidden"
             >
-              <div className="relative h-[clamp(240px,46dvh,420px)] w-full overflow-hidden bg-surface-2 lg:h-[min(60vh,560px)]">
+              <div className="relative h-[clamp(220px,42dvh,380px)] w-full overflow-hidden bg-black/5 dark:bg-black/25 lg:h-[min(54vh,500px)]">
                 {ghost.previewUrl ? (
                   <img
                     src={ghost.previewUrl}
@@ -840,7 +869,7 @@ export function SwipeDeck({
                     ghost.action === "notok" &&
                       "right-4 bg-danger-solid text-danger-fg",
                     ghost.action === "push" &&
-                      "left-1/2 -translate-x-1/2 bg-accent text-accent-fg",
+                      "left-1/2 -translate-x-1/2 bg-[var(--tg-chat-active)] text-[var(--tg-chat-active-fg)]",
                     ghost.action === "schedule" &&
                       "top-auto bottom-4 left-1/2 -translate-x-1/2 bg-scheduled text-accent-fg",
                   )}
@@ -856,101 +885,101 @@ export function SwipeDeck({
                   )}
                 </span>
               </div>
-              <div className="flex-1 border-t border-border bg-surface px-4 py-3" />
+              <div className="flex-1 bg-tg-bubble px-4 py-3" />
             </motion.div>
           );
         })}
       </div>
 
-      {/* Dedicated 4-button action dock OUTSIDE the card so it never overlaps caption/source */}
+      {/* Frosted Telegram floating action controls OUTSIDE the bubble */}
       <div
         data-testid="swipe-action-dock"
-        className="grid grid-cols-2 gap-2 pt-0.5 sm:grid-cols-4 sm:pt-1"
+        className="grid grid-cols-2 gap-2 pt-0.5 sm:grid-cols-4"
       >
-        <Button
-          variant="danger"
-          size="md"
+        <TelegramInlineButton
+          tone="danger"
           onClick={() => triggerAction("notok", "button")}
-          className="justify-between sm:justify-center"
+          className="h-10 justify-between px-3 text-[13.5px] font-semibold sm:justify-center"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <X className="h-4 w-4" />
-            <span>{t("reject")}</span>
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <X />
+            <span className="truncate">{t("reject")}</span>
           </span>
-          <ArrowLeft className="h-3.5 w-3.5 opacity-75 sm:hidden" />
-        </Button>
+          <ArrowLeft aria-hidden="true" className="!size-3.5 opacity-70 sm:hidden" />
+        </TelegramInlineButton>
 
-        <button
-          type="button"
+        <TelegramInlineButton
+          tone="scheduled"
           onClick={() => triggerAction("schedule", "button")}
-          className="tap-pressable inline-flex h-9 cursor-pointer items-center justify-between gap-2 rounded-[10px] border border-scheduled/35 bg-scheduled-soft px-3.5 text-sm font-medium whitespace-nowrap text-scheduled-ink select-none hover:opacity-90 disabled:pointer-events-none disabled:opacity-45 sm:justify-center [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0"
+          className="h-10 justify-between px-3 text-[13.5px] font-semibold sm:justify-center"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <Clock className="h-4 w-4" />
-            <span>{t("schedule")}</span>
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <Clock />
+            <span className="truncate">{t("schedule")}</span>
           </span>
-          <ArrowDown className="h-3.5 w-3.5 opacity-75 sm:hidden" />
-        </button>
+          <ArrowDown aria-hidden="true" className="!size-3.5 opacity-70 sm:hidden" />
+        </TelegramInlineButton>
 
-        <Button
-          variant="primary"
-          size="md"
+        <TelegramInlineButton
+          tone="accent"
+          externalGlyph
           onClick={() => triggerAction("push", "button")}
-          className="justify-between sm:justify-center"
+          className="h-10 justify-between px-3 text-[13.5px] font-semibold sm:justify-center"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <Send className="h-4 w-4" />
-            <span>{t("pushNow")}</span>
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <Send />
+            <span className="truncate">{t("pushNow")}</span>
           </span>
-          <ArrowUp className="h-3.5 w-3.5 opacity-75 sm:hidden" />
-        </Button>
+          <ArrowUp aria-hidden="true" className="!size-3.5 opacity-70 sm:hidden" />
+        </TelegramInlineButton>
 
-        <Button
-          variant="success"
-          size="md"
+        <TelegramInlineButton
+          tone="success"
           onClick={() => triggerAction("ok", "button")}
-          className="justify-between sm:justify-center"
+          className="h-10 justify-between px-3 text-[13.5px] font-semibold sm:justify-center"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <Layers className="h-4 w-4" />
-            <span>{t("sendToBatch")}</span>
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <Layers />
+            <span className="truncate">{t("sendToBatch")}</span>
           </span>
-          <ArrowRight className="h-3.5 w-3.5 opacity-75 sm:hidden" />
-        </Button>
+          <ArrowRight aria-hidden="true" className="!size-3.5 opacity-70 sm:hidden" />
+        </TelegramInlineButton>
       </div>
 
-      {/* Subtle desktop keyboard shortcut strip */}
-      <div className="hidden flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-text-secondary sm:flex">
-        <span className="inline-flex items-center gap-1.5">
-          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
-            ←
-          </kbd>
-          <span>{t("reject")}</span>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
-            →
-          </kbd>
-          <span>{t("sendToBatch")}</span>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
-            ↑
-          </kbd>
-          <span>{t("pushNow")}</span>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
-            ↓
-          </kbd>
-          <span>{t("schedule")}</span>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <kbd className="rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text">
-            Space
-          </kbd>
-          <span>{t("preview")}</span>
-        </span>
+      {/* Subtle frosted desktop keyboard shortcut pill over wallpaper */}
+      <div className="hidden justify-center sm:flex">
+        <div className="inline-flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 rounded-full border border-border bg-surface/92 px-4 py-1.5 text-xs text-text-secondary shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm">
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded-[6px] border border-border-strong bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
+              ←
+            </kbd>
+            <span>{t("reject")}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded-[6px] border border-border-strong bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
+              →
+            </kbd>
+            <span>{t("sendToBatch")}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded-[6px] border border-border-strong bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
+              ↑
+            </kbd>
+            <span>{t("pushNow")}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded-[6px] border border-border-strong bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
+              ↓
+            </kbd>
+            <span>{t("schedule")}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="rounded-[6px] border border-border-strong bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
+              Space
+            </kbd>
+            <span>{t("preview")}</span>
+          </span>
+        </div>
       </div>
 
       <MediaLightbox

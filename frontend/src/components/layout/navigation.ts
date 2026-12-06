@@ -13,6 +13,7 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
+import type { TelegramPeerColor } from "@/components/ui/TelegramAvatar";
 import type { DashboardSummary } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
 
@@ -38,7 +39,9 @@ export type DashboardCountKey = keyof Pick<
 export interface NavItemConfig {
   to: AppRoutePath;
   labelKey: TranslationKey;
+  previewKey: TranslationKey;
   icon: LucideIcon;
+  peerColor: TelegramPeerColor;
   group: "overview" | "moderation" | "operations" | "analytics";
   countKey?: DashboardCountKey;
   countTone?: "accent" | "muted";
@@ -48,19 +51,25 @@ export const NAV_ITEMS: ReadonlyArray<NavItemConfig> = [
   {
     to: "/",
     labelKey: "dashboard",
+    previewKey: "navPreviewDashboard",
     icon: LayoutDashboard,
+    peerColor: "sky",
     group: "overview",
   },
   {
     to: "/swipe-review",
     labelKey: "swipeReview",
+    previewKey: "navPreviewSwipe",
     icon: Hand,
+    peerColor: "orange",
     group: "moderation",
   },
   {
     to: "/suggestions",
     labelKey: "suggestions",
+    previewKey: "noSuggestions",
     icon: Lightbulb,
+    peerColor: "green",
     group: "moderation",
     countKey: "suggestions_count",
     countTone: "accent",
@@ -68,7 +77,9 @@ export const NAV_ITEMS: ReadonlyArray<NavItemConfig> = [
   {
     to: "/posts",
     labelKey: "posts",
+    previewKey: "allReviewed",
     icon: FileText,
+    peerColor: "blue",
     group: "moderation",
     countKey: "posts_count",
     countTone: "accent",
@@ -76,7 +87,9 @@ export const NAV_ITEMS: ReadonlyArray<NavItemConfig> = [
   {
     to: "/batch",
     labelKey: "batch",
+    previewKey: "noBatch",
     icon: Layers,
+    peerColor: "teal",
     group: "operations",
     countKey: "batch_count",
     countTone: "accent",
@@ -84,7 +97,9 @@ export const NAV_ITEMS: ReadonlyArray<NavItemConfig> = [
   {
     to: "/queue",
     labelKey: "queue",
+    previewKey: "scheduledMessages",
     icon: Clock,
+    peerColor: "violet",
     group: "operations",
     countKey: "scheduled_count",
     countTone: "accent",
@@ -92,7 +107,9 @@ export const NAV_ITEMS: ReadonlyArray<NavItemConfig> = [
   {
     to: "/trash",
     labelKey: "trash",
+    previewKey: "noTrash",
     icon: Trash2,
+    peerColor: "rose",
     group: "operations",
     countKey: "trash_count",
     countTone: "muted",
@@ -100,31 +117,41 @@ export const NAV_ITEMS: ReadonlyArray<NavItemConfig> = [
   {
     to: "/stats",
     labelKey: "analytics",
+    previewKey: "navPreviewStats",
     icon: BarChart3,
+    peerColor: "indigo",
     group: "analytics",
   },
   {
     to: "/leaderboard",
     labelKey: "leaderboard",
+    previewKey: "navPreviewLeaderboard",
     icon: Trophy,
+    peerColor: "amber",
     group: "analytics",
   },
   {
     to: "/jobs",
     labelKey: "jobs",
+    previewKey: "navPreviewJobs",
     icon: Workflow,
+    peerColor: "slate",
     group: "analytics",
   },
   {
     to: "/events",
     labelKey: "events",
+    previewKey: "navPreviewEvents",
     icon: Activity,
+    peerColor: "slate",
     group: "analytics",
   },
   {
     to: "/settings",
     labelKey: "settings",
+    previewKey: "navPreviewSettings",
     icon: Settings2,
+    peerColor: "slate",
     group: "analytics",
   },
 ];
@@ -155,3 +182,10 @@ export const MOBILE_TAB_ITEMS: ReadonlyArray<{
   },
   { to: "/queue", labelKey: "queue", icon: Clock, countKey: "scheduled_count" },
 ];
+
+export function getNavItemByPath(pathname?: string | null): NavItemConfig | undefined {
+  if (!pathname) {
+    return undefined;
+  }
+  return NAV_ITEMS.find((item) => item.to === pathname);
+}

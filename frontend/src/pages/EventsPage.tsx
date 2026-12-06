@@ -16,8 +16,6 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/AlertDialog";
 import { Button, buttonClasses } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
@@ -147,16 +145,28 @@ export function EventsPage() {
   };
 
   if (query.isLoading) {
-    return <LoadingState label={t("loading")} />;
+    return (
+      <div className="py-5">
+        <LoadingState
+          label={t("loading")}
+          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+        />
+      </div>
+    );
   }
 
   if (query.isError || !query.data) {
     return (
-      <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
-        retryLabel={t("retry")}
-        onRetry={() => void query.refetch()}
-      />
+      <div className="py-5">
+        <ErrorState
+          message={t("errorPrefix", {
+            message: query.error?.message ?? t("unknown"),
+          })}
+          retryLabel={t("retry")}
+          onRetry={() => void query.refetch()}
+          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+        />
+      </div>
     );
   }
 
@@ -177,7 +187,7 @@ export function EventsPage() {
     : formatItemCount(query.data.total_items, language);
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title={t("recentEvents")}
         count={query.data.total_items}
@@ -201,6 +211,7 @@ export function EventsPage() {
                   "h-4 w-4",
                   query.isFetching && "animate-spin motion-reduce:animate-none",
                 )}
+                aria-hidden="true"
               />
               <span>{t("refresh")}</span>
             </Button>
@@ -212,10 +223,10 @@ export function EventsPage() {
                   variant: "outline",
                   size: "sm",
                   className:
-                    "text-danger-ink hover:bg-danger-soft hover:border-transparent",
+                    "text-danger-ink hover:border-transparent hover:bg-danger-soft",
                 })}
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
                 <span>
                   {resetMutation.isPending ? t("resetting") : t("clearHistory")}
                 </span>
@@ -243,79 +254,83 @@ export function EventsPage() {
         }
       />
 
-      {/* Compact filter bar & inline telemetry strip */}
-      <Card className="p-4">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_220px]">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="events-search-input"
-              className="block text-xs font-medium text-text-secondary"
-            >
-              {t("search")}
-            </label>
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-muted" />
-              <Input
+      {/* Telegram pinned search & origin filter bar */}
+      <div className="relative z-10 -mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:sticky lg:top-14 lg:-mx-6 lg:px-6">
+        <div className="mx-auto flex max-w-4xl flex-col gap-2.5">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_200px]">
+            <div className="relative flex items-center rounded-full border border-border bg-surface-2 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface">
+              <label htmlFor="events-search-input" className="sr-only">
+                {t("search")}
+              </label>
+              <Search
+                className="h-4 w-4 shrink-0 text-text-secondary"
+                aria-hidden="true"
+              />
+              <input
                 id="events-search-input"
                 type="search"
                 value={searchInput}
                 onChange={(event) => handleSearchChange(event.target.value)}
                 placeholder={t("searchLogsPlaceholder")}
-                className="pl-9 pr-9"
+                className="h-9 min-w-0 flex-1 bg-transparent px-2.5 text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none"
               />
               {searchInput ? (
                 <button
                   type="button"
                   aria-label={t("clear")}
                   onClick={() => handleSearchChange("")}
-                  className="tap-pressable absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[6px] text-text-secondary hover:bg-hover hover:text-text"
+                  className="tap-pressable inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               ) : null}
             </div>
+
+            <div>
+              <label htmlFor="events-origin-select" className="sr-only">
+                {t("origin")}
+              </label>
+              <Select
+                id="events-origin-select"
+                aria-label={t("origin")}
+                value={origin}
+                options={originOptions}
+                onValueChange={handleOriginChange}
+                className="rounded-full"
+              />
+            </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="events-origin-select"
-              className="block text-xs font-medium text-text-secondary"
-            >
-              {t("origin")}
-            </label>
-            <Select
-              id="events-origin-select"
-              aria-label={t("origin")}
-              value={origin}
-              options={originOptions}
-              onValueChange={handleOriginChange}
-            />
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px] text-text-secondary tabular-nums">
+            <span>
+              {t("loggedActions")}:{" "}
+              <span className="font-medium text-text">
+                {query.data.total_items}
+              </span>
+            </span>
+            <span>
+              {t("affectedItems")}:{" "}
+              <span className="font-medium text-text">{affectedItems}</span>
+            </span>
+            <span>
+              {t("uniqueActors")}:{" "}
+              <span className="font-medium text-text">{uniqueActors}</span>
+            </span>
           </div>
         </div>
+      </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 border-t border-border pt-3 text-xs text-text-secondary tabular-nums">
-          <span>
-            {t("loggedActions")}:{" "}
-            <span className="font-medium text-text">{query.data.total_items}</span>
-          </span>
-          <span>
-            {t("affectedItems")}:{" "}
-            <span className="font-medium text-text">{affectedItems}</span>
-          </span>
-          <span>
-            {t("uniqueActors")}:{" "}
-            <span className="font-medium text-text">{uniqueActors}</span>
-          </span>
-        </div>
-      </Card>
+      {/* Chat history stream over .tg-wallpaper */}
+      <div className="mx-auto max-w-4xl space-y-5 py-5">
+        <EventFeed events={visibleEvents} emptyMessage={t("noEventsYet")} />
 
-      <EventFeed events={visibleEvents} emptyMessage={t("noEventsYet")} />
-
-      <Pagination
-        page={query.data.page}
-        totalPages={query.data.total_pages}
-        onPageChange={handlePageChange}
-      />
+        <Pagination
+          page={query.data.page}
+          totalPages={query.data.total_pages}
+          onPageChange={handlePageChange}
+          className="rounded-[16px] border border-border bg-surface px-4 py-3 shadow-[var(--tg-bubble-shadow)]"
+        />
+      </div>
     </div>
   );
 }

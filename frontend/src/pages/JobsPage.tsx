@@ -1,11 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Pause, Play, RefreshCw, Workflow } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Pause,
+  Play,
+  RefreshCw,
+  Workflow,
+  type LucideIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
+import {
+  TelegramAvatar,
+  type TelegramPeerColor,
+} from "@/components/ui/TelegramAvatar";
 import { api, type JobRecord } from "@/lib/api";
 import { formatDisplayDate } from "@/lib/datetime";
 import type { TranslationKey } from "@/lib/i18n";
@@ -143,6 +155,24 @@ function statusVariant(status: JobRecord["status"]): BadgeVariant {
   }
 }
 
+function statusAvatarMeta(status: JobRecord["status"]): {
+  color: TelegramPeerColor;
+  icon: LucideIcon;
+} {
+  switch (status) {
+    case "running":
+      return { color: "blue", icon: Activity };
+    case "paused":
+      return { color: "amber", icon: Pause };
+    case "succeeded":
+      return { color: "green", icon: CheckCircle2 };
+    case "failed":
+      return { color: "rose", icon: AlertTriangle };
+    default:
+      return { color: "slate", icon: Workflow };
+  }
+}
+
 function statusLabelKey(status: JobRecord["status"]): TranslationKey {
   switch (status) {
     case "running":
@@ -251,17 +281,11 @@ function buildRuntimeDiagnosticRows(
   return rows;
 }
 
-function MetadataRow({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
+function MetadataRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 py-2 text-xs">
+    <div className="flex items-baseline justify-between gap-4 py-2 text-[12.5px]">
       <span className="shrink-0 text-text-secondary">{label}</span>
-      <span className="min-w-0 text-right font-medium text-text tabular-nums break-words">
+      <span className="min-w-0 break-words text-right font-medium text-text tabular-nums">
         {value}
       </span>
     </div>
@@ -329,16 +353,28 @@ export function JobsPage() {
   });
 
   if (query.isLoading) {
-    return <LoadingState label={t("loading")} />;
+    return (
+      <div className="py-5">
+        <LoadingState
+          label={t("loading")}
+          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+        />
+      </div>
+    );
   }
 
   if (query.isError || !query.data) {
     return (
-      <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
-        retryLabel={t("retry")}
-        onRetry={() => void query.refetch()}
-      />
+      <div className="py-5">
+        <ErrorState
+          message={t("errorPrefix", {
+            message: query.error?.message ?? t("unknown"),
+          })}
+          retryLabel={t("retry")}
+          onRetry={() => void query.refetch()}
+          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+        />
+      </div>
     );
   }
 
@@ -346,7 +382,7 @@ export function JobsPage() {
     runMutation.isPending || pauseMutation.isPending || resumeMutation.isPending;
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title={t("jobs")}
         count={query.data.items.length}
@@ -363,225 +399,272 @@ export function JobsPage() {
                 "h-4 w-4",
                 query.isFetching && "animate-spin motion-reduce:animate-none",
               )}
+              aria-hidden="true"
             />
             <span>{t("refresh")}</span>
           </Button>
         }
       />
 
-      {query.data.items.length === 0 ? (
-        <EmptyState title={t("noJobs")} icon={<Workflow className="h-5 w-5" />} />
-      ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {query.data.items.map((job) => {
-            const isActiveRun = job.status === "running" || job.status === "paused";
-            const stats =
-              isActiveRun && Object.keys(job.current_stats).length > 0
-                ? job.current_stats
-                : job.last_run_stats;
-            const progress = resolveProgress(job, stats);
-            const diagnosticRows = buildRuntimeDiagnosticRows(job, t);
-            const statEntries = Object.entries(stats);
+      <div className="py-5">
+        {query.data.items.length === 0 ? (
+          <EmptyState
+            title={t("noJobs")}
+            icon={<Workflow className="h-5 w-5" />}
+            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            {query.data.items.map((job) => {
+              const isActiveRun =
+                job.status === "running" || job.status === "paused";
+              const stats =
+                isActiveRun && Object.keys(job.current_stats).length > 0
+                  ? job.current_stats
+                  : job.last_run_stats;
+              const progress = resolveProgress(job, stats);
+              const diagnosticRows = buildRuntimeDiagnosticRows(job, t);
+              const statEntries = Object.entries(stats);
+              const avatarMeta = statusAvatarMeta(job.status);
 
-            const isThisJobRunningAction =
-              (runMutation.isPending && runMutation.variables === job.name) ||
-              (pauseMutation.isPending && pauseMutation.variables === job.name) ||
-              (resumeMutation.isPending && resumeMutation.variables === job.name);
+              const isThisJobRunningAction =
+                (runMutation.isPending && runMutation.variables === job.name) ||
+                (pauseMutation.isPending &&
+                  pauseMutation.variables === job.name) ||
+                (resumeMutation.isPending &&
+                  resumeMutation.variables === job.name);
 
-            const disabledReason =
-              !job.can_run && job.runtime.reason ? job.runtime.reason : undefined;
+              const disabledReason =
+                !job.can_run && job.runtime.reason
+                  ? job.runtime.reason
+                  : undefined;
 
-            return (
-              <Card key={job.name} className="flex flex-col gap-4 p-4 sm:p-5">
-                {/* Job title, status, and primary action */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-semibold tracking-[-0.01em] text-text">
-                        {job.title}
-                      </h2>
-                      <Badge variant={statusVariant(job.status)}>
-                        {job.status === "running" ? (
-                          <span
-                            aria-hidden="true"
-                            className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse"
-                          />
-                        ) : null}
-                        <span>{t(statusLabelKey(job.status))}</span>
-                      </Badge>
-                    </div>
-                    {job.description ? (
-                      <p className="text-xs leading-5 text-text-secondary">
-                        {job.description}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  <div className="shrink-0">
-                    {job.can_pause ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={isMutating}
-                        onClick={() => pauseMutation.mutate(job.name)}
-                      >
-                        <Pause className="h-4 w-4" />
-                        <span>
-                          {isThisJobRunningAction ? t("loading") : t("pauseJob")}
-                        </span>
-                      </Button>
-                    ) : job.can_resume ? (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={isMutating}
-                        onClick={() => resumeMutation.mutate(job.name)}
-                      >
-                        <Play className="h-4 w-4" />
-                        <span>
-                          {isThisJobRunningAction ? t("loading") : t("resumeJob")}
-                        </span>
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        title={disabledReason}
-                        disabled={!job.can_run || isMutating}
-                        onClick={() => runMutation.mutate(job.name)}
-                      >
-                        <Play className="h-4 w-4" />
-                        <span>
-                          {isThisJobRunningAction ? t("loading") : t("runJob")}
-                        </span>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Runtime reason notice */}
-                {job.runtime.reason ? (
-                  <div className="flex items-start gap-2 rounded-[10px] bg-warning-soft px-3 py-2 text-xs leading-5 text-warning-ink">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{job.runtime.reason}</span>
-                  </div>
-                ) : null}
-
-                {/* Live progress bar */}
-                {isActiveRun && progress ? (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-text-secondary">
-                        {runtimeLabel(progress.labelKey, progress.label, t)}
-                      </span>
-                      <span className="font-medium text-text tabular-nums">
-                        {new Intl.NumberFormat().format(progress.current)} /{" "}
-                        {new Intl.NumberFormat().format(progress.total)} (
-                        {progress.percent}%)
-                      </span>
-                    </div>
-                    <div
-                      role="progressbar"
-                      aria-label={runtimeLabel(progress.labelKey, progress.label, t)}
-                      aria-valuenow={progress.percent}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      className="h-2 w-full overflow-hidden rounded-full bg-surface-2"
-                    >
-                      <div
-                        className={cn(
-                          "h-full w-full origin-left rounded-full transition-transform duration-300 ease-out motion-reduce:transition-none",
-                          job.status === "paused" ? "bg-warning" : "bg-accent",
-                        )}
-                        style={{ transform: `scaleX(${progress.ratio})` }}
+              return (
+                <article
+                  key={job.name}
+                  className="flex flex-col overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
+                >
+                  {/* Bot service header: Telegram status avatar, title/status, control */}
+                  <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <TelegramAvatar
+                        icon={avatarMeta.icon}
+                        color={avatarMeta.color}
+                        size="md"
                       />
-                    </div>
-                  </div>
-                ) : null}
 
-                {/* Status detail */}
-                {job.status_detail ? (
-                  <div className="rounded-[10px] bg-surface-2 px-3 py-2 text-xs leading-5 text-text-secondary">
-                    {job.status_detail}
-                  </div>
-                ) : null}
-
-                {/* Run timing & runtime diagnostics */}
-                <div className="rounded-[10px] bg-surface-2 px-3.5 py-1 divide-y divide-border">
-                  <MetadataRow
-                    label={t("currentRun")}
-                    value={
-                      job.current_run_started_at
-                        ? formatDisplayDate(job.current_run_started_at)
-                        : "—"
-                    }
-                  />
-                  <MetadataRow
-                    label={t("runningNow")}
-                    value={formatDuration(job.current_run_duration_seconds)}
-                  />
-                  <MetadataRow
-                    label={t("lastRun")}
-                    value={
-                      job.last_run_finished_at
-                        ? formatDisplayDate(job.last_run_finished_at)
-                        : t("neverRun")
-                    }
-                  />
-                  <MetadataRow
-                    label={t("lastDuration")}
-                    value={formatDuration(job.last_run_duration_seconds)}
-                  />
-                  {diagnosticRows.map((row) => (
-                    <MetadataRow
-                      key={row.id}
-                      label={row.label}
-                      value={row.value}
-                    />
-                  ))}
-                </div>
-
-                {/* Stats grid */}
-                {statEntries.length > 0 ? (
-                  <div className="space-y-2">
-                    <div className="text-xs font-medium text-text-secondary">
-                      {t("jobStats")}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {statEntries.map(([key, value]) => (
-                        <div
-                          key={key}
-                          className="rounded-[10px] bg-surface-2 px-3 py-2.5"
-                        >
-                          <div className="truncate text-xs text-text-secondary">
-                            {metricLabel(key, t)}
-                          </div>
-                          <div className="mt-1 text-base font-semibold text-text tabular-nums">
-                            {formatMetric(value)}
-                          </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-text">
+                            {job.title}
+                          </h2>
+                          <Badge
+                            variant={statusVariant(job.status)}
+                            className={
+                              job.status === "running"
+                                ? "text-tg-link"
+                                : undefined
+                            }
+                          >
+                            {job.status === "running" ? (
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse"
+                              />
+                            ) : null}
+                            <span>{t(statusLabelKey(job.status))}</span>
+                          </Badge>
                         </div>
+                        {job.description ? (
+                          <p className="text-[12.5px] leading-5 text-text-secondary">
+                            {job.description}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="shrink-0">
+                      {job.can_pause ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={isMutating}
+                          onClick={() => pauseMutation.mutate(job.name)}
+                        >
+                          <Pause className="h-4 w-4" aria-hidden="true" />
+                          <span>
+                            {isThisJobRunningAction
+                              ? t("loading")
+                              : t("pauseJob")}
+                          </span>
+                        </Button>
+                      ) : job.can_resume ? (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={isMutating}
+                          onClick={() => resumeMutation.mutate(job.name)}
+                        >
+                          <Play className="h-4 w-4" aria-hidden="true" />
+                          <span>
+                            {isThisJobRunningAction
+                              ? t("loading")
+                              : t("resumeJob")}
+                          </span>
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          title={disabledReason}
+                          disabled={!job.can_run || isMutating}
+                          onClick={() => runMutation.mutate(job.name)}
+                        >
+                          <Play className="h-4 w-4" aria-hidden="true" />
+                          <span>
+                            {isThisJobRunningAction ? t("loading") : t("runJob")}
+                          </span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Body */}
+                  <div className="flex flex-1 flex-col gap-4 p-4 sm:p-5">
+                    {/* Runtime reason notice */}
+                    {job.runtime.reason ? (
+                      <div className="flex items-start gap-2 rounded-[12px] bg-warning-soft px-3.5 py-2.5 text-[12.5px] leading-5 text-warning-ink">
+                        <AlertTriangle
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{job.runtime.reason}</span>
+                      </div>
+                    ) : null}
+
+                    {/* Live GPU scaleX progress bar */}
+                    {isActiveRun && progress ? (
+                      <div className="space-y-1.5 rounded-[12px] bg-surface-2 p-3.5">
+                        <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                          <span className="font-medium text-text-secondary">
+                            {runtimeLabel(progress.labelKey, progress.label, t)}
+                          </span>
+                          <span className="font-semibold text-text tabular-nums">
+                            {new Intl.NumberFormat().format(progress.current)} /{" "}
+                            {new Intl.NumberFormat().format(progress.total)} (
+                            {progress.percent}%)
+                          </span>
+                        </div>
+                        <div
+                          role="progressbar"
+                          aria-label={runtimeLabel(
+                            progress.labelKey,
+                            progress.label,
+                            t,
+                          )}
+                          aria-valuenow={progress.percent}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          className="h-2 w-full overflow-hidden rounded-full bg-border-strong"
+                        >
+                          <div
+                            className={cn(
+                              "h-full w-full origin-left rounded-full transition-transform duration-300 ease-out motion-reduce:transition-none",
+                              job.status === "paused"
+                                ? "bg-warning"
+                                : "bg-accent",
+                            )}
+                            style={{ transform: `scaleX(${progress.ratio})` }}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Status detail */}
+                    {job.status_detail ? (
+                      <div className="rounded-[12px] bg-surface-2 px-3.5 py-2.5 font-mono text-[12px] leading-5 text-text">
+                        {job.status_detail}
+                      </div>
+                    ) : null}
+
+                    {/* Run timing & OCR/Tesseract runtime diagnostics */}
+                    <div className="divide-y divide-border rounded-[12px] bg-surface-2 px-3.5 py-1">
+                      <MetadataRow
+                        label={t("currentRun")}
+                        value={
+                          job.current_run_started_at
+                            ? formatDisplayDate(job.current_run_started_at)
+                            : "—"
+                        }
+                      />
+                      <MetadataRow
+                        label={t("runningNow")}
+                        value={formatDuration(job.current_run_duration_seconds)}
+                      />
+                      <MetadataRow
+                        label={t("lastRun")}
+                        value={
+                          job.last_run_finished_at
+                            ? formatDisplayDate(job.last_run_finished_at)
+                            : t("neverRun")
+                        }
+                      />
+                      <MetadataRow
+                        label={t("lastDuration")}
+                        value={formatDuration(job.last_run_duration_seconds)}
+                      />
+                      {diagnosticRows.map((row) => (
+                        <MetadataRow
+                          key={row.id}
+                          label={row.label}
+                          value={row.value}
+                        />
                       ))}
                     </div>
-                  </div>
-                ) : null}
 
-                {/* Last error callout */}
-                {job.last_error ? (
-                  <div
-                    role="alert"
-                    className="rounded-[10px] bg-danger-soft px-3.5 py-3 text-xs text-danger-ink"
-                  >
-                    <div className="font-medium">{t("lastError")}</div>
-                    <p className="mt-1 font-mono leading-5 break-words">
-                      {job.last_error}
-                    </p>
+                    {/* Stats grid */}
+                    {statEntries.length > 0 ? (
+                      <div className="space-y-2">
+                        <div className="text-[12.5px] font-semibold text-tg-link">
+                          {t("jobStats")}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          {statEntries.map(([key, value]) => (
+                            <div
+                              key={key}
+                              className="rounded-[10px] bg-surface-2 px-3 py-2.5"
+                            >
+                              <div className="truncate text-[12px] text-text-secondary">
+                                {metricLabel(key, t)}
+                              </div>
+                              <div className="mt-1 text-base font-semibold text-text tabular-nums">
+                                {formatMetric(value)}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Last error callout */}
+                    {job.last_error ? (
+                      <div
+                        role="alert"
+                        className="rounded-[12px] border border-danger/25 bg-danger-soft px-3.5 py-3 text-xs text-danger-ink"
+                      >
+                        <div className="font-semibold">{t("lastError")}</div>
+                        <p className="mt-1 font-mono leading-5 break-words">
+                          {job.last_error}
+                        </p>
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
-              </Card>
-            );
-          })}
-        </div>
-      )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

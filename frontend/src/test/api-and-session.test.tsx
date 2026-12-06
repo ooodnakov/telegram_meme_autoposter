@@ -277,7 +277,7 @@ describe("SessionProvider, TanStack Router guards, and LoginPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Trigger logout" }));
 
-    expect(await screen.findByText("Admin Login")).toBeInTheDocument();
+    expect(await screen.findByText("Sign in to Meme Autoposter")).toBeInTheDocument();
     expect(queryClient.getQueryData(["posts", 1])).toBeUndefined();
     expect(queryClient.getQueryData(["session"])).toBeNull();
   });
@@ -315,7 +315,7 @@ describe("SessionProvider, TanStack Router guards, and LoginPage", () => {
     );
 
     expect(await screen.findByText("Error: Backend unavailable")).toBeInTheDocument();
-    expect(screen.queryByText("Admin Login")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sign in to Meme Autoposter")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Dashboard for recovered_admin")).toBeInTheDocument();
@@ -346,7 +346,7 @@ describe("SessionProvider, TanStack Router guards, and LoginPage", () => {
       </ThemeProvider>,
     );
 
-    expect(await screen.findByText("Admin Login")).toBeInTheDocument();
+    expect(await screen.findByText("Sign in to Meme Autoposter")).toBeInTheDocument();
     expect(queryClient.getQueryData(["session"])).toBeNull();
   });
 

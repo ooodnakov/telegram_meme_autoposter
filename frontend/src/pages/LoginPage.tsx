@@ -1,18 +1,28 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Moon, Send, Sun } from "lucide-react";
-import { Button } from "@/components/ui/Button";
-import { Card, CardContent } from "@/components/ui/Card";
+import { Languages, Moon, Send, Sun } from "lucide-react";
+import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
 import { api } from "@/lib/api";
 import { getPublicConfig } from "@/lib/config";
+import {
+  translations,
+  type SupportedLanguage,
+  type TranslationKey,
+} from "@/lib/i18n";
 import { useSession } from "@/providers/SessionProvider";
 import { useTheme } from "@/providers/ThemeProvider";
 
 export function LoginPage() {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const { t } = useSession();
+  const { language: sessionLanguage } = useSession();
   const { resolvedTheme, toggleTheme } = useTheme();
+  const [localLanguage, setLocalLanguage] = useState<SupportedLanguage | null>(null);
   const initialConfig = getPublicConfig();
+
+  const activeLanguage = localLanguage ?? sessionLanguage;
+  const nextLanguage: SupportedLanguage = activeLanguage === "ru" ? "en" : "ru";
+  const tLocal = (key: TranslationKey): string =>
+    translations[activeLanguage][key] ?? translations.en[key];
 
   const configQuery = useQuery({
     queryKey: ["public-config"],
@@ -49,58 +59,63 @@ export function LoginPage() {
   }, [botUsername]);
 
   const isLoadingConfig = !botUsername && configQuery.isLoading;
+  const isNight = resolvedTheme === "dark";
 
   return (
-    <div className="flex min-h-dvh flex-col bg-bg text-text">
-      <div className="flex items-center justify-end p-4 sm:p-6">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={toggleTheme}
-          aria-label={
-            resolvedTheme === "dark" ? t("switchToLight") : t("switchToDark")
-          }
+    <div className="tg-wallpaper flex min-h-dvh flex-col text-text">
+      <div className="flex items-center justify-end gap-2 p-4 sm:p-6">
+        <button
+          type="button"
+          onClick={() => setLocalLanguage(nextLanguage)}
+          aria-label={`${tLocal("language")}: ${nextLanguage.toUpperCase()}`}
+          className="tg-inline-btn !h-9 px-3 text-xs"
         >
-          {resolvedTheme === "dark" ? (
-            <Sun className="h-4 w-4" />
-          ) : (
-            <Moon className="h-4 w-4" />
-          )}
-        </Button>
+          <Languages className="h-3.5 w-3.5 shrink-0" />
+          <span>{activeLanguage.toUpperCase()}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={isNight ? tLocal("switchToLight") : tLocal("switchToDark")}
+          className="tg-inline-btn !h-9 !w-9 !p-0"
+        >
+          {isNight ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </button>
       </div>
 
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 pb-16">
-        <Card>
-          <CardContent className="space-y-6 p-6 sm:p-8">
-            <div className="space-y-3 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[14px] bg-accent text-accent-fg">
-                <Send className="h-5 w-5" />
-              </div>
-              <div className="space-y-1">
-                <h1 className="text-2xl font-semibold tracking-[-0.02em] text-text">
-                  {t("loginTitle")}
-                </h1>
-                <p className="text-sm leading-5 text-text-secondary">
-                  {t("loginSubtitle")}
-                </p>
-              </div>
-            </div>
+      <main className="mx-auto flex w-full max-w-[400px] flex-1 flex-col items-center justify-center px-4 pb-16">
+        <div className="w-full rounded-[18px] border border-border bg-surface px-6 py-8 text-center shadow-[var(--shadow-dialog)] sm:px-8 sm:py-10">
+          <div className="flex justify-center">
+            <TelegramAvatar
+              color="blue"
+              size="xl"
+              icon={Send}
+              iconClassName="-translate-x-0.5 translate-y-0.5"
+            />
+          </div>
 
-            <div className="flex min-h-24 flex-col items-center justify-center rounded-[12px] border border-border bg-surface-2 px-4 py-6">
-              <div ref={containerRef} />
-              {isLoadingConfig ? (
-                <p className="text-center text-sm text-text-secondary">
-                  {t("loading")}
-                </p>
-              ) : !botUsername ? (
-                <p className="text-center text-sm text-danger-ink">
-                  {t("botUsernameNotConfigured")}
-                </p>
-              ) : null}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+          <h1 className="mt-6 text-[22px] leading-tight font-semibold tracking-[-0.02em] text-text sm:text-[24px]">
+            {tLocal("loginTitle")}
+          </h1>
+          <p className="mt-2 text-[14px] leading-5 text-text-secondary">
+            {tLocal("loginSubtitle")}
+          </p>
+
+          <div className="mt-7 flex min-h-20 flex-col items-center justify-center rounded-[14px] border border-border bg-surface-2/80 px-4 py-5">
+            <div ref={containerRef} className="flex items-center justify-center" />
+            {isLoadingConfig ? (
+              <p className="text-center text-sm text-text-secondary">
+                {tLocal("loading")}
+              </p>
+            ) : !botUsername ? (
+              <p className="text-center text-sm text-danger-ink">
+                {tLocal("botUsernameNotConfigured")}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </main>
     </div>
   );
 }

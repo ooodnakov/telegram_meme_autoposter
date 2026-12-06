@@ -1,23 +1,23 @@
 # Telegram Meme Autoposter — WebUI Design System (`DESIGN.md`)
 
-> Single source of truth for Wave 1 foundation and Wave 2 page builders (`webui-moderation`, `webui-queue-ops`, `webui-analytics`).
-> **Mode:** Operate · **Visual World:** Telegram Web (Day & Night)
+> Single source of truth for Wave 1 foundation (`tg-shell-theme`) and Wave 2 page builders.
+> **Mode:** Operate · **Visual World:** Authentic Telegram Desktop / Telegram Web A/K (Day & Night)
 
 ---
 
 ## 1. Direction
 
 - **Product:** Moderation and publishing console for Telegram meme channel administrators — triaging submissions, curating albums, scheduling batches, and monitoring channel telemetry.
-- **Character:** Utilitarian, brisk, Telegram-native.
-- **World:** Telegram Web Desktop & Mobile (Day paper-white surfaces on cool light-gray canvas; Night deep blue-slate surfaces). Content (memes, videos, charts) carries the color; chrome stays quiet.
+- **Character:** Utilitarian, brisk, unmistakably Telegram-native.
+- **World:** Real Telegram Desktop & Web (Day crisp `#FFFFFF` sidebar/top-bar/bubbles floating over classic soft cool-sage `#D8E4DC` patterned chat wallpaper; Night `#17212B` chrome over `#0E1621` deep navy-slate wallpaper with `#182533` bubbles and `#2B5278` active selection). Content (memes, videos, charts) carries the color; chrome stays quiet.
 - **Moments:**
-  1. Tactile spring-driven swipe moderation deck & fullscreen media lightbox.
+  1. Real Telegram media message bubbles + attached frosted inline bot keyboards over patterned chat wallpaper, plus spring-driven swipe moderation deck & fullscreen media lightbox.
   2. Crisp Apache ECharts trend and activity graphs.
-- **Signature:** Telegram-style unread count pills on sidebar links + quiet keyboard shortcut keycaps (`⌘K`, arrows) for high-tempo triage.
+- **Signature:** Solid `#1A6EC0` (Day) / `#2B5278` (Night) active Telegram chat-list row with circular peer avatars, unread counter pills, and attached inline keyboard actions below bubbles.
 
 ### Hard Anti-Slop Bans (Enforced Across All Pages)
-- **NO** purple/violet/rainbow gradients, gradient text, radial color washes, neon glows, or glossy glassmorphism cards (`glass-card` is deleted).
-- **NO** eyebrow/kicker badges stacked above page headings. The page heading speaks for itself.
+- **NO** purple/violet/rainbow gradients, gradient text, radial color washes, neon glows, or glossy glassmorphism cards.
+- **NO** eyebrow/kicker badges stacked above page headings. The Telegram top chat bar speaks for itself.
 - **NO** uppercase wide-tracked micro-labels (`uppercase tracking-widest`). Use sentence case (`Search`, `Media type`, `Source`).
 - **NO** emoji as UI icons or labels. Use `lucide-react` exclusively (`16px` or `18px`, consistent stroke).
 - **NO** `transition-all`, `animate-pulse` on non-live elements, `scale(0)` enter animations, or animations on `Cmd+K` / keyboard shortcuts.
@@ -26,29 +26,42 @@
 
 ---
 
-## 2. Color Tokens (`src/styles/theme.css`)
+## 2. Color Tokens & Telegram Utilities (`src/styles/theme.css`)
 
-All semantic colors are exposed as Tailwind v4 `@theme inline` tokens (`bg-bg`, `bg-surface`, `bg-surface-2`, `hover:bg-hover`, `border-border`, `text-text`, `text-text-secondary`, `text-text-muted`, `bg-accent`, `text-accent`, etc.). Never hardcode hex values inside components (except inside `getChartPalette()` in `src/components/charts/EChart.tsx`).
+All semantic colors are exposed as Tailwind v4 `@theme inline` tokens (`bg-bg`, `bg-surface`, `bg-surface-2`, `hover:bg-hover`, `border-border`, `text-text`, `text-text-secondary`, `text-text-muted`, `bg-accent`, `text-accent`, `text-tg-link`, `bg-tg-chat-bg`, `bg-tg-bubble`, etc.). Never hardcode hex values inside components (except inside `getChartPalette()` in `src/components/charts/EChart.tsx` and peer avatar palette in `TelegramAvatar.tsx`).
 
 | Token | Day (Light) | Night (Dark) | Role |
 |---|---|---|---|
-| `--bg` (`bg-bg`) | `#F4F4F5` | `#0E1621` | App viewport canvas |
-| `--surface` (`bg-surface`) | `#FFFFFF` | `#17212B` | Primary cards, sidebar, topbar, modals |
-| `--surface-2` (`bg-surface-2`) | `#F0F2F5` | `#202B36` | Input fills, recessed wells, segmented tracks |
-| `--hover` (`bg-hover`) | `#E8ECEF` | `#232E3C` | Interactive row/button hover fill |
+| `--tg-chat-bg` (`bg-tg-chat-bg`) | `#D8E4DC` | `#0E1621` | Chat workspace wallpaper canvas |
+| `--surface` (`bg-surface`) | `#FFFFFF` | `#17212B` | Left chat list, sticky chat top-bar, cards, modals |
+| `--surface-2` (`bg-surface-2`) | `#F1F3F5` | `#242F3D` | Rounded-full Telegram search pill, recessed wells |
+| `--tg-chat-hover` / `--hover` | `#F1F3F5` / `#E8ECEF` | `#202B36` | Hover chat list row & interactive hover surface |
+| `--tg-chat-active` | `#1A6EC0` | `#2B5278` | Active chat list row fill (with `#FFFFFF` title, `#EEF6FF` Day subtitle ≥4.77:1 AA) |
+| `--tg-bubble` (`bg-tg-bubble`) | `#FFFFFF` | `#182533` | Incoming Telegram message bubble surface |
+| `--tg-bubble-out` (`bg-tg-bubble-out`) | `#EFFDDE` | `#2B5278` | Outgoing / highlighted Telegram bubble tint |
+| `--tg-link` (`text-tg-link`) | `#1A6EC0` | `#6AB2F2` | Forwarded/channel author accent & pills (≥4.62:1 AA) |
+| `--tg-date-pill` / `--tg-date-pill-fg` | `rgba(22,35,48,0.58)` / `#FFFFFF` | `rgba(24,37,51,0.76)` / `#E6EEF6` | Floating wallpaper date/section pill (≥4.8:1 AA) |
+| `--tg-inline-btn` / `--tg-inline-btn-fg` | `rgba(255,255,255,0.88)` / `#16212C` | `rgba(24,37,51,0.88)` / `#F5F5F5` | Attached bot inline keyboard button over wallpaper |
+| `--tg-unread-bg` / `--tg-unread-fg` | `#1A6EC0` / `#FFFFFF` | `#3F73A6` / `#FFFFFF` | Active-section Telegram unread counter pill (≥5.2:1 Day AA) |
+| `--tg-unread-muted-bg` / `--tg-unread-muted-fg` | `#6B747C` / `#FFFFFF` | `#3E546A` / `#E4ECF2` | Muted-chat unread pill (Trash) |
 | `--border` (`border-border`) | `rgba(15, 20, 25, 0.08)` | `rgba(255, 255, 255, 0.075)` | Default 1px hairline border |
 | `--border-strong` (`border-border-strong`) | `rgba(15, 20, 25, 0.15)` | `rgba(255, 255, 255, 0.16)` | Input focus/hover & elevated edges |
-| `--accent` (`bg-accent` / `text-accent`) | `#3390EC` | `#4EA4F6` | Primary CTA, active nav indicator, focus ring |
-| `--accent-hover` | `#2780D8` | `#64B1FA` | Primary CTA hover |
-| `--accent-soft` (`bg-accent-soft`) | `rgba(51, 144, 236, 0.11)` | `rgba(78, 164, 246, 0.14)` | Active nav pill, selection tint |
-| `--accent-fg` (`text-accent-fg`) | `#FFFFFF` | `#0E1621` | High-contrast ink on `--accent` fill (≥4.5:1) |
+| `--accent` (`bg-accent` / `text-accent`) | `#3390EC` | `#4EA4F6` | Primary CTA, active indicator, focus ring |
 | `--text` (`text-text`) | `#0F1419` | `#F5F5F5` | Primary headings & body copy |
-| `--text-secondary` (`text-text-secondary`) | `#707579` | `#8D9AA8` | Metadata, captions, placeholders (≥4.5:1) |
-| `--text-muted` (`text-text-muted`) | `#9BA1A6` | `#6C7883` | Disabled hints, dividers, subtle icons only |
-| `--success` / `--success-ink` / `--success-solid` + `--success-fg` | `#31B545` / `#1D7A2C` / `#1D7A2C` + `#FFFFFF` (5.42:1) | `#4CC764` / `#5FD475` / `#4CC764` + `#0E1621` (8.36:1) | Approved, published, healthy job & solid action button |
+| `--text-secondary` (`text-text-secondary`) | `#676D72` | `#8D9AA8` | Metadata, chat preview subtitles, captions (≥4.71:1 on `--surface-2` AA) |
+| `--text-muted` (`text-text-muted`) | `#9BA1A6` | `#6C7883` | Timestamps, disabled hints, subtle icons only |
+| `--success` / `--success-ink` / `--success-solid` + `--success-fg` | `#31B545` / `#1D7A2C` / `#1D7A2C` + `#FFFFFF` | `#4CC764` / `#5FD475` / `#4CC764` + `#0E1621` | Approved, published, healthy job & solid action button |
 | `--warning` / `--warning-ink` | `#D9820B` / `#9A5A04` | `#F0B429` / `#F2C14E` | Paused, overdue, scheduled warnings |
-| `--danger` / `--danger-ink` / `--danger-solid` + `--danger-fg` | `#E53935` / `#C62828` / `#C62828` + `#FFFFFF` (5.62:1) | `#EC5B56` / `#F27671` / `#EC5B56` + `#0E1621` (5.36:1) | Reject, delete forever, failed job & solid danger button |
+| `--danger` / `--danger-ink` / `--danger-solid` + `--danger-fg` | `#E53935` / `#C62828` / `#C62828` + `#FFFFFF` | `#EC5B56` / `#F27671` / `#EC5B56` + `#0E1621` | Reject, delete forever, failed job & solid danger button |
 | `--scheduled` / `--scheduled-ink` | `#6C5CE7` / `#5544D1` | `#9B8AFA` / `#ADA0FC` | Queued/scheduled state badge & series |
+
+### Reusable Telegram CSS Utility Classes
+- `.tg-wallpaper` — Subtle inline-SVG Telegram vector wallpaper (`180×180` repeating tile, ~6.5% Day / ~4.2% Night opacity, zero network requests).
+- `.tg-bubble` — Incoming Telegram message bubble (`rounded-[15px] rounded-bl-[4px]`, crisp shadow/border).
+- `.tg-bubble-out` — Outgoing Telegram message bubble (`rounded-[15px] rounded-br-[4px]`, Day `#EFFDDE` / Night `#2B5278`).
+- `.tg-inline-kb` — Attached inline keyboard grid directly beneath a bubble (`mt-1.5 grid gap-1.5`).
+- `.tg-inline-btn` — Frosted inline keyboard button (`h-9`, `rounded-[10px]`, tactile `scale(0.97)` press, semantic hover tints via `data-tone="accent|success|danger|scheduled"` or `.tg-inline-btn-{tone}`).
+- `.tg-date-pill` — Centered floating translucent wallpaper pill (`rounded-full`, `12px`, WCAG AA contrast).
 
 ---
 
@@ -56,31 +69,29 @@ All semantic colors are exposed as Tailwind v4 `@theme inline` tokens (`bg-bg`, 
 
 - **Primary Sans:** `"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`
 - **Monospace (paths, IDs, Valkey keys, timestamps, keycaps):** `ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace`
-- **Weights:** `400` (body), `500` (labels, buttons, nav items), `600` (page titles, section headings, KPI values). Never use `700–900`.
+- **Weights:** `400` (body), `500` (labels, buttons, inline keys), `600` (chat titles, peer names, KPI values). Never use `700–900`.
 - **Scale:**
-  - Page title (`PageHeader`): `text-xl sm:text-2xl font-semibold tracking-[-0.02em] leading-tight`
-  - Section title (`CardTitle`): `text-base font-semibold tracking-[-0.01em]`
-  - Body / row label: `text-sm leading-5` (`14px`)
-  - Metadata / helper text: `text-xs leading-4 text-text-secondary` (`12px`)
-  - Never apply negative tracking to text smaller than `16px`.
-- **Numbers:** Apply `tabular-nums` (`font-variant-numeric: tabular-nums`) on ALL KPI figures, counts, badges, timestamps, percentages, and table numeric columns.
+  - Chat header title (`PageHeader`): `text-[15px] sm:text-[16px] font-semibold leading-tight`
+  - Chat list peer name: `text-[14px] font-semibold leading-5`
+  - Message caption / body: `text-[14px] leading-[1.4]`
+  - Chat subtitle / metadata: `text-[12.5px] leading-4 text-text-secondary`
+  - Bubble timestamp / pill: `text-[11.5px] leading-4 tabular-nums`
+- **Numbers:** Apply `tabular-nums` on ALL KPI figures, unread pills, counts, timestamps, percentages, and table numeric columns.
 
 ---
 
 ## 4. Spacing, Layout & Radii
 
-- **Grid:** Strict 4px rhythm (`gap-2`, `gap-3`, `gap-4`, `gap-6`; `p-3`, `p-4`, `p-5`, `p-6`). No arbitrary pixel nudges (`mt-[13px]`).
+- **Grid:** Strict 4px rhythm (`gap-2`, `gap-3`, `gap-4`, `gap-6`; `p-3`, `p-4`, `p-5`, `p-6`).
 - **App Shell Proportions:**
-  - Desktop (`lg:` ≥ 1024px): Fixed `256px` left Telegram sidebar (`w-64`), fluid main viewport capped at `max-w-[1440px] mx-auto px-6 py-6`.
-  - Mobile (`< 1024px`): Compact `56px` sticky top header + slide-over drawer + `60px` Telegram bottom tab bar (`pb-[calc(60px+env(safe-area-inset-bottom))]`).
-- **Radii (nested radii add up: `inner = outer - padding`):**
-  - Controls (buttons, inputs, selects, keycaps): `rounded-[10px]` (`--radius-md`)
+  - Desktop (`lg:` ≥ 1024px): Fixed `292px` left Telegram chat-list column (`lg:w-[292px]`) with `56px` (`h-14`) top hamburger + pill search bar; right main canvas applies `.tg-wallpaper` with full-bleed sticky `56px` `PageHeader` top chat bar aligning the `y = 56px` hairline seamlessly across both columns.
+  - Mobile (`< 1024px`): Compact `56px` sticky Telegram mobile top bar (drawer trigger + current peer avatar + title/subtitle + search/theme icons) + slide-over Telegram drawer (profile banner + Night Mode switch + chat list) + `56px` 5-tab Telegram bottom bar.
+- **Radii:**
+  - Message bubble: `15px 15px 15px 4px` (`.tg-bubble`) / `15px 15px 4px 15px` (`.tg-bubble-out`)
+  - Inline keyboard buttons & standard controls: `rounded-[10px]` (`--radius-md`)
+  - Chat list rows: `rounded-[12px]`
   - Cards & dialogs: `rounded-[14px]` (`--radius-lg`)
-  - Inner media inside padded cards (`p-3` = 12px → min `8px` inner): `rounded-[10px]`
-  - Badges / unread counters: `rounded-full` (small pills only)
-- **Elevation (Declare Once — Border OR Shadow, Never Both Ghost-Card Style):**
-  - Standard cards on Day & Night: `bg-surface border border-border` (flat hairline, zero heavy shadow).
-  - Floating overlays (popovers, select dropdowns, dialogs, lightbox controls, command palette): `shadow-lg` on Day, subtle `shadow-xl ring-1 ring-border-strong` on Night.
+  - Search pill, peer avatars, unread pills, date pills: `rounded-full`
 
 ---
 
@@ -92,21 +103,22 @@ All semantic colors are exposed as Tailwind v4 `@theme inline` tokens (`bg-bg`, 
   - `--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)` — mobile sidebar drawer.
 - **Durations:**
   - Press feedback (`:active` → `scale(0.97)`): `150ms var(--ease-out)`.
-  - Tooltips & small popovers: `140ms var(--ease-out)`, origin-aware via `transform-origin: var(--transform-origin)`.
-  - Subsequent tooltips when a tooltip is already open: `0ms` (`[data-instant]`).
-  - Dialogs & lightbox: `200ms var(--ease-out)` enter from `scale(0.95); opacity: 0`, `150ms` exit.
+  - Tooltips & small popovers: `140–160ms var(--ease-out)`, origin-aware via `transform-origin: var(--transform-origin)`.
   - **Command Palette (`Cmd+K`) & keyboard actions: `0ms` — ZERO animation.**
-- **Hover Gating:** Hover lifts or subtle visual transforms MUST be gated by `@media (hover: hover) and (pointer: fine)` (via `.hover-surface` / CSS rules) so touch taps never stick.
-- **Reduced Motion:** Respect `@media (prefers-reduced-motion: reduce)` in CSS and `useReducedMotion()` in Motion components (keep opacity fades, drop positional movement).
-- **Property Discipline:** Transition only `transform`, `opacity`, `background-color`, `border-color`, `color`, `box-shadow`. Never `transition-all`.
+  - **Theme switching (`.tap-theme-switching`):** `0ms` — zero transition flash across Day ↔ Night.
+- **Hover Gating:** Hover states on `.tg-inline-btn` and `.tap-hover-*` are gated by `@media (hover: hover) and (pointer: fine)`.
+- **Reduced Motion:** Respect `@media (prefers-reduced-motion: reduce)` and `useReducedMotion()`.
 
 ---
 
 ## 6. Component & Export Conventions for Wave 2
 
-- **UI Primitives (`@/components/ui/*`):** `Button`, `Card` (`CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`), `Badge`, `Input`, `Textarea`, `Select`, `Dialog`, `AlertDialog`, `Popover`, `Tabs`, `Tooltip`, `Switch`, `Skeleton`, `PageHeader`, `PageState` (`LoadingState`, `EmptyState`, `ErrorState`), `Pagination`, `DateTimePicker`.
-- **Media (`@/components/media/*`):** `MediaGroupCard`, `MediaLightbox`.
+- **Telegram Primitives (`@/components/ui/*`):**
+  - `TelegramAvatar` (`@/components/ui/TelegramAvatar`): circular Telegram peer avatar (`xs | sm | md | lg | xl`, 10 authentic single-hue peer colors).
+  - `TelegramInlineKeyboard`, `TelegramInlineRow`, `TelegramInlineButton`, `TelegramDatePill` (`@/components/ui/TelegramInlineKeyboard`), `telegramInlineButtonClasses` (`@/components/ui/telegram-inline-styles`); `TelegramInlineKeyboard`, `TelegramInlineRow`, and `TelegramInlineButton` are also re-exported from `@/components/media/MediaGroupCard`.
+  - `PageHeader` (`@/components/ui/PageHeader`): authentic `56px` sticky Telegram top chat bar with auto-derived peer avatar from current route (overridable via `avatar`, `icon`, `peerColor`).
+- **Standard UI Primitives (`@/components/ui/*`):** `Button`, `Card`, `Badge`, `Input`, `Textarea`, `Select`, `Dialog`, `AlertDialog`, `Popover`, `Tabs`, `Tooltip`, `Switch`, `Skeleton`, `PageState` (`LoadingState`, `EmptyState`, `ErrorState`), `Pagination`, `DateTimePicker`.
+- **Media (`@/components/media/*`):** `MediaGroupCard` (Telegram media bubble + attached inline keyboard), `MediaLightbox`, `SwipeDeck`.
+- **Navigation (`@/components/layout/navigation`):** `NAV_ITEMS`, `NAV_GROUPS`, `MOBILE_TAB_ITEMS`, `getNavItemByPath`.
 - **Charts (`@/components/charts/EChart`):** `EChart`, `getChartPalette(resolvedTheme)`.
-- **Providers (`@/providers/*`):** `useSession` (`@/providers/SessionProvider`), `useTheme` (`@/providers/ThemeProvider`).
-- **Router (`@/router`):** Type-safe search params on `/posts`, `/suggestions`, `/batch`, `/queue`, `/trash`, `/events` — read via `Route.useSearch()` or `useSearch({ from: "..." })` and update via `useNavigate()`.
-- **React 19:** No `forwardRef` boilerplate — pass `ref` as a regular prop. Keep components composable with explicit variants rather than boolean prop flags.
+- **Providers (`@/providers/*`):** `useSession`, `useTheme`, `ThemedToaster` (`richColors` preserved).

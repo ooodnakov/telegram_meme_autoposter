@@ -195,7 +195,7 @@ export function SwipeReviewPage() {
   const headerDescription = `${t("swipeLeft")}: ${t("reject")} · ${t("swipeRight")}: ${t("sendToBatch")} · ${t("swipeUp")}: ${t("pushNow")} · ${t("swipeDown")}: ${t("schedule")}`;
 
   return (
-    <div className="space-y-2.5 lg:space-y-5">
+    <div>
       <PageHeader
         title={t("swipeReview")}
         description={headerDescription}
@@ -219,117 +219,134 @@ export function SwipeReviewPage() {
         }
       />
 
-      {/* Source switcher tabs + non-blocking sync indicator (+ compact mobile refresh) */}
-      <div className="flex min-h-9 items-center justify-between gap-2">
-        <Tabs
-          value={sourceTab}
-          onValueChange={(nextValue) => {
-            if (nextValue === "posts" || nextValue === "suggestions") {
-              setSourceTab(nextValue);
-            }
-          }}
-        >
-          <TabsList aria-label={t("reviewDeck")}>
-            <TabsTrigger value="posts">
-              <FileText className="h-4 w-4" />
-              <span>{t("posts")}</span>
-              <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
-                {postsCount}
-              </span>
-            </TabsTrigger>
-            <TabsTrigger value="suggestions">
-              <Lightbulb className="h-4 w-4" />
-              <span>{t("suggestions")}</span>
-              <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
-                {suggestionsCount}
-              </span>
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        <div className="flex items-center gap-2">
-          {pendingCount > 0 ? (
-            <span
-              data-testid="swipe-sync-pill"
-              role="status"
-              aria-live="polite"
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface-2 px-2.5 text-xs font-medium text-text-secondary tabular-nums"
-            >
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent motion-reduce:animate-none" />
-              <span>{t("syncingCount", { count: pendingCount })}</span>
-            </span>
-          ) : null}
-
-          <Button
-            variant="outline"
-            size="icon"
-            disabled={isRefreshing}
-            onClick={handleRefresh}
-            aria-label={t("refresh")}
-            className="h-9 w-9 shrink-0 lg:hidden"
+      {/* Full-bleed Telegram pinned source switcher bar */}
+      <div className="-mx-4 border-b border-border bg-surface/95 px-4 py-2 backdrop-blur-sm lg:-mx-6 lg:px-6">
+        <div className="mx-auto flex min-h-9 w-full max-w-2xl items-center justify-between gap-2">
+          <Tabs
+            value={sourceTab}
+            onValueChange={(nextValue) => {
+              if (nextValue === "posts" || nextValue === "suggestions") {
+                setSourceTab(nextValue);
+              }
+            }}
           >
-            <RefreshCw
-              className={cn(
-                "h-4 w-4",
-                isRefreshing && "animate-spin motion-reduce:animate-none",
-              )}
-            />
-          </Button>
+            <TabsList aria-label={t("reviewDeck")}>
+              <TabsTrigger value="posts">
+                <FileText className="h-4 w-4" />
+                <span>{t("posts")}</span>
+                <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
+                  {postsCount}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="suggestions">
+                <Lightbulb className="h-4 w-4" />
+                <span>{t("suggestions")}</span>
+                <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
+                  {suggestionsCount}
+                </span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <div className="flex items-center gap-2">
+            {pendingCount > 0 ? (
+              <span
+                data-testid="swipe-sync-pill"
+                role="status"
+                aria-live="polite"
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface-2 px-2.5 text-xs font-medium text-text-secondary tabular-nums"
+              >
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-tg-link motion-reduce:animate-none" />
+                <span>{t("syncingCount", { count: pendingCount })}</span>
+              </span>
+            ) : null}
+
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={isRefreshing}
+              onClick={handleRefresh}
+              aria-label={t("refresh")}
+              className="h-9 w-9 shrink-0 lg:hidden"
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  isRefreshing && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+            </Button>
+          </div>
         </div>
       </div>
 
-      {/* Main deck viewport */}
-      {activeQuery.isLoading && !activeData ? (
-        <LoadingState label={t("loading")} />
-      ) : activeQuery.isError && !activeData ? (
-        <ErrorState
-          message={t("errorPrefix", {
-            message: activeQuery.error?.message ?? t("unexpectedError"),
-          })}
-          retryLabel={t("retry")}
-          onRetry={() => void activeQuery.refetch()}
-        />
-      ) : isWaitingForRefill ? (
-        <LoadingState label={t("loading")} />
-      ) : (
-        <SwipeDeck
-          key={sourceTab}
-          groups={visibleGroups}
-          totalItems={activeCount}
-          onAction={handleAction}
-          isRefreshing={isRefreshing}
-          onRefresh={handleRefresh}
-          emptyTitle={sourceTab === "posts" ? t("noPosts") : t("noSuggestions")}
-          emptyDescription={
-            sourceTab === "posts" && suggestionsCount > 0
-              ? t("swipeSuggestionsHint", { count: suggestionsCount })
-              : sourceTab === "suggestions" && postsCount > 0
-                ? t("swipePostsHint", { count: postsCount })
-                : undefined
-          }
-          emptyAction={
-            sourceTab === "posts" && suggestionsCount > 0 ? (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setSourceTab("suggestions")}
-              >
-                <Lightbulb className="h-4 w-4" />
-                <span>{t("suggestions")}</span>
-              </Button>
-            ) : sourceTab === "suggestions" && postsCount > 0 ? (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setSourceTab("posts")}
-              >
-                <FileText className="h-4 w-4" />
-                <span>{t("posts")}</span>
-              </Button>
-            ) : undefined
-          }
-        />
-      )}
+      {/* Main Telegram swipe bubble viewport over wallpaper */}
+      <div className="pt-2.5 lg:pt-4">
+        {activeQuery.isLoading && !activeData ? (
+          <div className="mx-auto w-full max-w-2xl">
+            <LoadingState
+              label={t("loading")}
+              className="shadow-[var(--tg-bubble-shadow)]"
+            />
+          </div>
+        ) : activeQuery.isError && !activeData ? (
+          <div className="mx-auto w-full max-w-2xl">
+            <ErrorState
+              message={t("errorPrefix", {
+                message: activeQuery.error?.message ?? t("unexpectedError"),
+              })}
+              retryLabel={t("retry")}
+              onRetry={() => void activeQuery.refetch()}
+              className="shadow-[var(--tg-bubble-shadow)]"
+            />
+          </div>
+        ) : isWaitingForRefill ? (
+          <div className="mx-auto w-full max-w-2xl">
+            <LoadingState
+              label={t("loading")}
+              className="shadow-[var(--tg-bubble-shadow)]"
+            />
+          </div>
+        ) : (
+          <SwipeDeck
+            key={sourceTab}
+            groups={visibleGroups}
+            totalItems={activeCount}
+            onAction={handleAction}
+            isRefreshing={isRefreshing}
+            onRefresh={handleRefresh}
+            emptyTitle={sourceTab === "posts" ? t("noPosts") : t("noSuggestions")}
+            emptyDescription={
+              sourceTab === "posts" && suggestionsCount > 0
+                ? t("swipeSuggestionsHint", { count: suggestionsCount })
+                : sourceTab === "suggestions" && postsCount > 0
+                  ? t("swipePostsHint", { count: postsCount })
+                  : undefined
+            }
+            emptyAction={
+              sourceTab === "posts" && suggestionsCount > 0 ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setSourceTab("suggestions")}
+                >
+                  <Lightbulb className="h-4 w-4" />
+                  <span>{t("suggestions")}</span>
+                </Button>
+              ) : sourceTab === "suggestions" && postsCount > 0 ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setSourceTab("posts")}
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>{t("posts")}</span>
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
+      </div>
     </div>
   );
 }

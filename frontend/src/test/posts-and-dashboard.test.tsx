@@ -219,6 +219,8 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     expect(screen.getByText("42")).toBeInTheDocument();
     expect(screen.getByText("2026")).toBeInTheDocument();
     expect(screen.getByText("queued")).toBeInTheDocument();
+    expect(document.querySelector(".tg-bubble-out")).not.toBeNull();
+    expect(document.querySelector(".tg-date-pill")).not.toBeNull();
   });
 
   it("syncs PostsPage URL filters, toggles density, removes cards optimistically without blocking next card, and restores on failure", async () => {
@@ -281,6 +283,7 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     const batchButtons = within(grid).getAllByRole("button", {
       name: "Send to batch",
     });
+    expect(batchButtons[0]).toHaveClass("tg-inline-btn");
     fireEvent.click(batchButtons[0]);
 
     expect(screen.queryByText("Filtered video meme")).not.toBeInTheDocument();

@@ -190,11 +190,15 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     renderSwipeReviewApp();
 
     expect(await screen.findByText("Card One Meme")).toBeInTheDocument();
+    expect(screen.getByText("Forwarded from @source_one")).toBeInTheDocument();
+    expect(screen.getByTestId("swipe-active-card")).toHaveClass("tg-bubble");
     expect(screen.queryByTestId("swipe-sync-pill")).not.toBeInTheDocument();
 
     const dock = screen.getByTestId("swipe-action-dock");
     const batchBtn = within(dock).getByRole("button", { name: "Send to batch" });
     const rejectBtn = within(dock).getByRole("button", { name: "Reject" });
+    expect(batchBtn).toHaveClass("tg-inline-btn");
+    expect(rejectBtn).toHaveClass("tg-inline-btn");
 
     // Swipe Card 1 -> Card 2 MUST appear immediately BEFORE postAction resolves!
     fireEvent.click(batchBtn);

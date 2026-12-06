@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { MediaGroupCard } from "@/components/media/MediaGroupCard";
+import {
+  MediaGroupCard,
+  TelegramInlineButton,
+} from "@/components/media/MediaGroupCard";
+import { TelegramDatePill } from "@/components/ui/TelegramInlineKeyboard";
 
 vi.mock("@/providers/SessionProvider", () => ({
   useSession: () => ({
@@ -11,6 +15,8 @@ vi.mock("@/providers/SessionProvider", () => ({
         userId: `User #${params?.id}`,
         totalItems: `${params?.count} items`,
         submittedVia: `Source: ${params?.source}`,
+        forwardedFrom: `Forwarded from ${params?.source}`,
+        video: "Video",
         trashedAt: `Trashed at ${params?.time}`,
         expiresAt: `Expires at ${params?.time}`,
         unknown: "Unknown",
@@ -61,7 +67,8 @@ describe("MediaGroupCard", () => {
 
     expect(screen.getByText("Album caption")).toBeInTheDocument();
     expect(screen.getByText("2 items")).toBeInTheDocument();
-    expect(screen.getByText("Source: @source")).toBeInTheDocument();
+    expect(screen.getByText("1/2")).toBeInTheDocument();
+    expect(screen.getByText("Forwarded from @source")).toBeInTheDocument();
     expect(screen.getByText(/User #42/)).toBeInTheDocument();
 
     // Open fullscreen lightbox from image preview
@@ -106,7 +113,56 @@ describe("MediaGroupCard", () => {
       />,
     );
 
-    expect(screen.getByText("Source: @channel_source")).toBeInTheDocument();
+    expect(screen.getByText("Forwarded from @channel_source")).toBeInTheDocument();
     expect(screen.queryByText(/Suggested by/)).not.toBeInTheDocument();
+  });
+
+  it("renders Telegram message bubble with attached inline keyboard and date pill", () => {
+    const onApprove = vi.fn();
+    const { container } = render(
+      <div>
+        <TelegramDatePill>Today</TelegramDatePill>
+        <MediaGroupCard
+          group={{
+            items: [
+              {
+                path: "photos/meme.jpg",
+                name: "meme.jpg",
+                url: "https://example.com/meme.jpg",
+                kind: "image",
+                caption: "Bubble caption",
+              },
+            ],
+            count: 1,
+            is_group: false,
+            caption: "Bubble caption",
+            source: "@memes",
+          }}
+          actions={
+            <>
+              <TelegramInlineButton tone="success" onClick={onApprove}>
+                Approve
+              </TelegramInlineButton>
+              <TelegramInlineButton tone="accent" externalGlyph>
+                Open
+              </TelegramInlineButton>
+            </>
+          }
+        />
+      </div>,
+    );
+
+    expect(container.querySelector(".tg-date-pill")).toHaveTextContent("Today");
+    expect(container.querySelector(".tg-bubble")).not.toBeNull();
+    expect(container.querySelector(".tg-inline-kb")).not.toBeNull();
+
+    const approveBtn = screen.getByRole("button", { name: "Approve" });
+    expect(approveBtn).toHaveAttribute("data-tone", "success");
+    fireEvent.click(approveBtn);
+    expect(onApprove).toHaveBeenCalledTimes(1);
+
+    const openBtn = screen.getByRole("button", { name: "Open" });
+    expect(openBtn).toHaveAttribute("data-tone", "accent");
+    expect(openBtn.querySelector("svg")).not.toBeNull();
   });
 });

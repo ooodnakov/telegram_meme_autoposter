@@ -5,7 +5,8 @@ import {
   Clock3,
   Expand,
   Film,
-  Image as ImageIcon,
+  Forward,
+  Images,
   RefreshCw,
   RotateCcw,
   Save,
@@ -17,6 +18,11 @@ import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
+import {
+  TelegramDatePill,
+  TelegramInlineButton,
+  TelegramInlineKeyboard,
+} from "@/components/ui/TelegramInlineKeyboard";
 import { api, type MediaAsset, type QueueItem } from "@/lib/api";
 import {
   formatDisplayDate,
@@ -24,7 +30,11 @@ import {
   normalizeScheduledAtForApi,
   parseDateTimeValue,
 } from "@/lib/datetime";
-import { formatItemCount, type SupportedLanguage } from "@/lib/i18n";
+import {
+  formatItemCount,
+  type SupportedLanguage,
+  type TranslationKey,
+} from "@/lib/i18n";
 import {
   formatQueueItemToastDescription,
   getVisibleQueueItems,
@@ -86,6 +96,110 @@ function formatRelativeTime(
   }
 }
 
+function toLocalDayKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatShortClockTime(value: string): string {
+  const parsed = parseDateTimeValue(value);
+  if (!parsed) {
+    return formatDisplayDate(value);
+  }
+  const hours = String(parsed.getHours()).padStart(2, "0");
+  const minutes = String(parsed.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
+function formatTomorrowLabel(language: SupportedLanguage): string {
+  const locale = language === "ru" ? "ru-RU" : "en-US";
+  try {
+    const raw = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(
+      1,
+      "day",
+    );
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  } catch {
+    return language === "ru" ? "Завтра" : "Tomorrow";
+  }
+}
+
+function formatDayDividerLabel(
+  date: Date,
+  language: SupportedLanguage,
+  t: (key: TranslationKey) => string,
+): string {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const targetStart = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  );
+  const diffDays = Math.round(
+    (targetStart.getTime() - todayStart.getTime()) / 86_400_000,
+  );
+
+  if (diffDays === 0) {
+    return t("today");
+  }
+  if (diffDays === 1) {
+    return formatTomorrowLabel(language);
+  }
+  if (diffDays === -1) {
+    return t("yesterday");
+  }
+
+  const locale = language === "ru" ? "ru-RU" : "en-US";
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "long",
+    ...(sameYear ? {} : { year: "numeric" }),
+  }).format(date);
+}
+
+interface QueueDayGroup {
+  dayKey: string;
+  label: string;
+  items: QueueItem[];
+}
+
+function groupQueueItemsByDay(
+  items: ReadonlyArray<QueueItem>,
+  language: SupportedLanguage,
+  t: (key: TranslationKey) => string,
+): QueueDayGroup[] {
+  const sorted = [...items].sort((a, b) => {
+    const tsA = parseDateTimeValue(a.scheduled_at)?.getTime() ?? Number.POSITIVE_INFINITY;
+    const tsB = parseDateTimeValue(b.scheduled_at)?.getTime() ?? Number.POSITIVE_INFINITY;
+    return tsA - tsB;
+  });
+
+  const groups: QueueDayGroup[] = [];
+  const byKey = new Map<string, QueueDayGroup>();
+
+  for (const item of sorted) {
+    const parsed = parseDateTimeValue(item.scheduled_at);
+    const dayKey = parsed ? toLocalDayKey(parsed) : "unscheduled";
+    let group = byKey.get(dayKey);
+    if (!group) {
+      group = {
+        dayKey,
+        label: parsed ? formatDayDividerLabel(parsed, language, t) : t("scheduledMessages"),
+        items: [],
+      };
+      byKey.set(dayKey, group);
+      groups.push(group);
+    }
+    group.items.push(item);
+  }
+
+  return groups;
+}
+
 function queueItemToAsset(item: QueueItem): MediaAsset {
   return {
     path: item.path,
@@ -122,125 +236,132 @@ function QueueRow({
   const relative = formatRelativeTime(item.scheduled_at, language);
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-[14px] border border-border bg-surface text-text sm:flex-row">
-      {/* Media preview */}
-      <div className="p-3 sm:w-52 sm:shrink-0 md:w-60">
-        <div className="group relative aspect-[4/3] overflow-hidden rounded-[10px] bg-surface-2">
-          {item.kind === "image" ? (
-            item.url?.trim() ? (
-              <button
-                type="button"
-                onClick={onOpenPreview}
-                aria-label={t("openFullscreen")}
-                className="relative block h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-              >
-                <img
-                  src={item.url}
-                  alt={item.caption ?? item.name}
-                  loading="lazy"
-                  className="h-full w-full object-cover"
-                />
-                <span className="pointer-events-none absolute right-2 bottom-2 inline-flex h-7 w-7 items-center justify-center rounded-[8px] bg-black/55 text-white transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100">
-                  <Expand className="h-3.5 w-3.5" />
-                </span>
-              </button>
-            ) : null
-          ) : (
-            <div className="relative h-full w-full bg-black">
-              <video
-                src={item.url}
-                controls
-                preload="metadata"
-                playsInline
-                className="h-full w-full object-contain"
-              />
-              <button
-                type="button"
-                onClick={onOpenPreview}
-                aria-label={t("openFullscreen")}
-                className="tap-pressable absolute top-2 left-2 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] bg-black/60 text-white hover:bg-black/80"
-              >
-                <Expand className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Details & scheduling controls */}
-      <div className="flex min-w-0 flex-1 flex-col justify-between gap-3 px-4 pt-1 pb-4 sm:py-4 sm:pl-1">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="scheduled" className="tabular-nums">
-              <Clock3 className="h-3.5 w-3.5" />
-              <span>{formatDisplayDate(item.scheduled_at)}</span>
-            </Badge>
-
-            {relative ? (
-              <Badge
-                variant={relative.isOverdue ? "warning" : "muted"}
-                className="tabular-nums"
-              >
-                {relative.label}
-              </Badge>
-            ) : null}
-
-            {item.source ? (
-              <Badge variant="primary" className="max-w-full truncate">
-                {t("submittedVia", { source: item.source })}
-              </Badge>
-            ) : null}
-
-            <Badge variant="muted">
-              {item.kind === "video" ? (
-                <Film className="h-3.5 w-3.5" />
+    <article className="flex flex-col">
+      {/* Authentic Telegram Scheduled Media Message Bubble */}
+      <div className="tg-bubble flex flex-1 flex-col overflow-hidden">
+        {/* Flush edge-to-edge media preview */}
+        <div className="w-full bg-black/5 dark:bg-black/25">
+          <div className="group relative aspect-[4/3] overflow-hidden">
+            {item.kind === "image" ? (
+              item.url?.trim() ? (
+                <button
+                  type="button"
+                  onClick={onOpenPreview}
+                  aria-label={t("openFullscreen")}
+                  className="relative block h-full w-full cursor-pointer focus-visible:outline-none"
+                >
+                  <img
+                    src={item.url}
+                    alt={item.caption ?? item.name}
+                    loading="lazy"
+                    className="h-full w-full object-cover"
+                  />
+                  <span className="pointer-events-none absolute right-2 bottom-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100">
+                    <Expand className="h-3.5 w-3.5" />
+                  </span>
+                </button>
               ) : (
-                <ImageIcon className="h-3.5 w-3.5" />
-              )}
-              <span>{item.kind === "video" ? t("videoOnly") : t("imageOnly")}</span>
-            </Badge>
+                <div className="flex h-full w-full items-center justify-center bg-surface-2 text-text-muted">
+                  <Images className="h-7 w-7" />
+                </div>
+              )
+            ) : (
+              <div className="relative h-full w-full bg-black">
+                <video
+                  src={item.url}
+                  controls
+                  preload="metadata"
+                  playsInline
+                  className="h-full w-full object-contain"
+                />
+                <div className="absolute top-2 left-2 flex items-center gap-1.5">
+                  <span className="pointer-events-none inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                    <Film className="h-3 w-3" />
+                    <span>{t("video")}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenPreview}
+                    aria-label={t("openFullscreen")}
+                    className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
+                  >
+                    <Expand className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-
-          <p className="line-clamp-2 break-words text-sm leading-5 font-medium text-text">
-            {hasCaption ? item.caption : item.name}
-          </p>
-
-          <p className="truncate font-mono text-xs text-text-secondary" title={item.path}>
-            {item.path}
-          </p>
         </div>
 
-        {/* Inline reschedule + unschedule controls */}
-        <div className="flex flex-col gap-2 border-t border-border pt-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
-            <DateTimePicker
-              value={draftValue}
-              onChange={onDraftChange}
-              className="sm:max-w-xs"
-            />
-            <Button
-              variant="primary"
-              size="sm"
-              className="h-9 shrink-0"
-              disabled={!canSave}
-              onClick={onSave}
-            >
-              <Save className="h-4 w-4" />
-              <span>{t("save")}</span>
-            </Button>
+        {/* Message Bubble Body */}
+        <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5 px-3.5 py-2.5">
+          <div className="space-y-2">
+            {item.source || relative ? (
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12.5px] leading-4">
+                {item.source ? (
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-semibold text-tg-link">
+                    <Forward className="h-3.5 w-3.5 shrink-0 opacity-85" />
+                    <span className="truncate">
+                      {t("forwardedFrom", { source: item.source })}
+                    </span>
+                  </span>
+                ) : null}
+                {relative ? (
+                  <Badge
+                    variant={relative.isOverdue ? "warning" : "scheduled"}
+                    className="ml-auto shrink-0 tabular-nums"
+                  >
+                    {relative.label}
+                  </Badge>
+                ) : null}
+              </div>
+            ) : null}
+
+            <p className="line-clamp-3 break-words text-[14px] leading-[1.4] text-text">
+              {hasCaption ? item.caption : item.name}
+            </p>
+
+            {/* Tidy inline reschedule sub-strip */}
+            <div className="rounded-[10px] border border-border bg-surface-2/80 p-2">
+              <DateTimePicker
+                value={draftValue}
+                onChange={onDraftChange}
+                className="bg-surface"
+              />
+            </div>
           </div>
 
-          <Button
-            variant="secondary"
-            size="sm"
-            className="h-9 shrink-0"
-            onClick={onUnschedule}
-          >
-            <RotateCcw className="h-4 w-4" />
-            <span>{t("unschedule")}</span>
-          </Button>
+          {/* Bottom-right Telegram scheduled timestamp stamp */}
+          <div className="mt-auto flex items-center justify-between gap-3 pt-0.5 text-[11.5px] leading-4 text-text-secondary tabular-nums">
+            <span className="min-w-0 truncate font-mono text-[11px]" title={item.path}>
+              {item.path}
+            </span>
+            <span
+              className="ml-auto inline-flex shrink-0 items-center gap-1 font-medium text-text-secondary"
+              title={formatDisplayDate(item.scheduled_at)}
+            >
+              <Clock3 className="h-3.5 w-3.5 shrink-0 text-scheduled-ink" />
+              <span>{formatShortClockTime(item.scheduled_at)}</span>
+            </span>
+          </div>
         </div>
       </div>
+
+      {/* Attached Telegram Inline Bot Keyboard */}
+      <TelegramInlineKeyboard columns={2}>
+        <TelegramInlineButton
+          tone="accent"
+          disabled={!canSave}
+          onClick={onSave}
+        >
+          <Save />
+          <span className="truncate">{t("save")}</span>
+        </TelegramInlineButton>
+        <TelegramInlineButton tone="danger" onClick={onUnschedule}>
+          <RotateCcw />
+          <span className="truncate">{t("unschedule")}</span>
+        </TelegramInlineButton>
+      </TelegramInlineKeyboard>
     </article>
   );
 }
@@ -398,17 +519,38 @@ export function QueuePage() {
     });
   };
 
+  const dayGroups = useMemo(
+    () => groupQueueItemsByDay(visible.items, language, t),
+    [visible.items, language, t],
+  );
+
   if (query.isLoading) {
-    return <LoadingState label={t("loading")} />;
+    return (
+      <div>
+        <PageHeader title={t("scheduledMessages")} />
+        <div className="mx-auto w-full max-w-[1040px] pt-5">
+          <LoadingState
+            label={t("loading")}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        </div>
+      </div>
+    );
   }
 
   if (query.isError || !query.data) {
     return (
-      <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
-        retryLabel={t("retry")}
-        onRetry={() => void query.refetch()}
-      />
+      <div>
+        <PageHeader title={t("scheduledMessages")} />
+        <div className="mx-auto w-full max-w-[1040px] pt-5">
+          <ErrorState
+            message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
+            retryLabel={t("retry")}
+            onRetry={() => void query.refetch()}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        </div>
+      </div>
     );
   }
 
@@ -423,9 +565,9 @@ export function QueuePage() {
   )}`;
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
-        title={t("scheduledPosts")}
+        title={t("scheduledMessages")}
         count={visible.totalItems}
         description={description}
         actions={
@@ -446,53 +588,76 @@ export function QueuePage() {
         }
       />
 
-      {isWaitingForRefill ? (
-        <LoadingState label={t("loading")} />
-      ) : visible.items.length === 0 ? (
-        <EmptyState
-          title={t("noQueue")}
-          icon={<Clock3 className="h-5 w-5" />}
+      {/* Real Telegram Scheduled Messages stream over wallpaper */}
+      <div className="mx-auto w-full max-w-[1040px] space-y-6 pt-4 sm:pt-5">
+        {isWaitingForRefill ? (
+          <LoadingState
+            label={t("loading")}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        ) : visible.items.length === 0 ? (
+          <EmptyState
+            title={t("noQueue")}
+            icon={<Clock3 className="h-5 w-5" />}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            {dayGroups.flatMap((dayGroup, groupIndex) => [
+              <div
+                key={`day:${dayGroup.dayKey}`}
+                data-testid="queue-day-divider"
+                className={cn("col-span-full", groupIndex > 0 && "pt-2")}
+              >
+                <TelegramDatePill>{dayGroup.label}</TelegramDatePill>
+              </div>,
+              ...dayGroup.items.map((item) => {
+                const draftValue = drafts[item.path] ?? item.scheduled_at;
+                const normalizedDraft = normalizeScheduledAtForApi(draftValue);
+                const normalizedOriginal = normalizeScheduledAtForApi(
+                  item.scheduled_at,
+                );
+                const canSave =
+                  Boolean(normalizedDraft) &&
+                  normalizedDraft !== normalizedOriginal;
+
+                return (
+                  <QueueRow
+                    key={item.path}
+                    item={item}
+                    draftValue={draftValue}
+                    canSave={canSave}
+                    onDraftChange={(nextIso) =>
+                      setDrafts((current) => ({
+                        ...current,
+                        [item.path]: nextIso,
+                      }))
+                    }
+                    onSave={() => {
+                      if (
+                        !normalizedDraft ||
+                        normalizedDraft === normalizedOriginal
+                      ) {
+                        return;
+                      }
+                      handleSave(item, normalizedDraft);
+                    }}
+                    onUnschedule={() => handleUnschedule(item)}
+                    onOpenPreview={() => setPreviewItem(item)}
+                  />
+                );
+              }),
+            ])}
+          </div>
+        )}
+
+        <Pagination
+          page={query.data.page}
+          totalPages={query.data.total_pages}
+          onPageChange={handlePageChange}
+          className="rounded-[14px] border border-border bg-surface/95 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm"
         />
-      ) : (
-        <div className="space-y-3">
-          {visible.items.map((item) => {
-            const draftValue = drafts[item.path] ?? item.scheduled_at;
-            const normalizedDraft = normalizeScheduledAtForApi(draftValue);
-            const normalizedOriginal = normalizeScheduledAtForApi(item.scheduled_at);
-            const canSave =
-              Boolean(normalizedDraft) && normalizedDraft !== normalizedOriginal;
-
-            return (
-              <QueueRow
-                key={item.path}
-                item={item}
-                draftValue={draftValue}
-                canSave={canSave}
-                onDraftChange={(nextIso) =>
-                  setDrafts((current) => ({
-                    ...current,
-                    [item.path]: nextIso,
-                  }))
-                }
-                onSave={() => {
-                  if (!normalizedDraft || normalizedDraft === normalizedOriginal) {
-                    return;
-                  }
-                  handleSave(item, normalizedDraft);
-                }}
-                onUnschedule={() => handleUnschedule(item)}
-                onOpenPreview={() => setPreviewItem(item)}
-              />
-            );
-          })}
-        </div>
-      )}
-
-      <Pagination
-        page={query.data.page}
-        totalPages={query.data.total_pages}
-        onPageChange={handlePageChange}
-      />
+      </div>
 
       <MediaLightbox
         items={previewItem ? [queueItemToAsset(previewItem)] : []}

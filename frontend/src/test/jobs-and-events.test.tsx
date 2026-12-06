@@ -303,9 +303,26 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
     expect(apiMock.getJobs).toHaveBeenCalledTimes(2);
   });
 
-  it("renders EventFeed extra metadata safely without misparsing numbers as dates (FE-12)", () => {
+  it("renders EventFeed date pills, Telegram bubbles, and extra metadata safely without misparsing numbers as dates (FE-12)", () => {
     const isoTimestamp = "2026-08-15T14:30:00Z";
+    const todayIso = new Date().toISOString();
     const events: EventEntry[] = [
+      {
+        timestamp: todayIso,
+        action: "push",
+        origin: "queue",
+        actor: "moderator_2",
+        items: [],
+        extra: {},
+      },
+      {
+        timestamp: "2026-08-15T11:30:00Z",
+        action: "ok_post",
+        origin: "posts",
+        actor: "moderator_1",
+        items: [],
+        extra: {},
+      },
       {
         timestamp: "2026-08-15T10:00:00Z",
         action: "manual_schedule",
@@ -333,7 +350,7 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
     ];
 
     const queryClient = createAppQueryClient();
-    render(
+    const { container } = render(
       <ThemeProvider>
         <QueryClientProvider client={queryClient}>
           <SessionProvider>
@@ -343,9 +360,12 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
       </ThemeProvider>,
     );
 
+    expect(screen.getByText("Today")).toBeInTheDocument();
+    expect(container.querySelectorAll(".tg-date-pill")).toHaveLength(2);
+    expect(container.querySelectorAll(".tg-bubble")).toHaveLength(3);
     expect(screen.getByText("Manual Schedule")).toBeInTheDocument();
     expect(screen.getByText("batch")).toBeInTheDocument();
-    expect(screen.getByText("moderator_1")).toBeInTheDocument();
+    expect(screen.getAllByText("moderator_1").length).toBeGreaterThan(0);
     expect(screen.getByText("funny.jpg")).toBeInTheDocument();
 
     // Strict regex guard: "42" and "batch 2" remain literal, ISO datetime is formatted
@@ -454,7 +474,14 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
     renderAtRoute("/settings");
 
     expect(await screen.findByText("@memes_alpha")).toBeInTheDocument();
+    expect(screen.getByText("Channel")).toBeInTheDocument();
+    expect(screen.getByText("Chat ID")).toBeInTheDocument();
     expect(screen.getByText("tap:selected_chats")).toBeInTheDocument();
+
+    // PageHeader spans full-bleed (not nested inside max-w-3xl container)
+    const settingsHeader = screen.getByRole("heading", { name: "Settings" }).closest("header");
+    expect(settingsHeader).not.toBeNull();
+    expect(settingsHeader?.closest(".max-w-3xl")).toBeNull();
 
     // Switch theme live to Night
     fireEvent.click(screen.getByRole("radio", { name: "Night" }));

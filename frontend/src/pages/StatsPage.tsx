@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   ExternalLink,
+  Radio,
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
@@ -43,23 +44,44 @@ import {
 } from "@/components/ui/AlertDialog";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
+import {
+  TelegramAvatar,
+  type TelegramPeerColor,
+} from "@/components/ui/TelegramAvatar";
 import { api } from "@/lib/api";
 import { formatDisplayDate } from "@/lib/datetime";
-import { translations, type SupportedLanguage, type TranslationKey } from "@/lib/i18n";
+import {
+  translations,
+  type SupportedLanguage,
+  type TranslationKey,
+} from "@/lib/i18n";
 import type { ResolvedTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { useTheme } from "@/providers/ThemeProvider";
+
+const CHANNEL_PEER_COLORS: readonly TelegramPeerColor[] = [
+  "blue",
+  "green",
+  "orange",
+  "violet",
+  "teal",
+  "rose",
+  "sky",
+  "indigo",
+  "amber",
+];
+
+function getDeterministicPeerColor(seed: string): TelegramPeerColor {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  }
+  return CHANNEL_PEER_COLORS[hash % CHANNEL_PEER_COLORS.length];
+}
 
 const TELEGRAM_CHANNEL_KIND_KEYS: Record<string, TranslationKey> = {
   broadcast: "telegramChannelBroadcast",
@@ -225,7 +247,7 @@ function getDeltaVariant(value: number): BadgeVariant {
   return value > 0 ? "success" : "danger";
 }
 
-function KpiTile({
+function KpiCell({
   label,
   value,
   subtext,
@@ -241,9 +263,9 @@ function KpiTile({
   deltaPeriodLabel?: string;
 }) {
   return (
-    <Card className="p-4">
+    <div className="bg-surface p-4">
       <div className="flex items-start justify-between gap-2">
-        <p className="text-xs font-medium text-text-secondary">{label}</p>
+        <p className="text-[12.5px] font-medium text-text-secondary">{label}</p>
         {delta !== undefined ? (
           <Badge variant={getDeltaVariant(delta)} className="shrink-0">
             {formatSignedDelta(delta, deltaSuffix)}
@@ -253,28 +275,30 @@ function KpiTile({
       <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums">
         {value}
       </p>
-      <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs text-text-secondary">
+      <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[12px] text-text-secondary">
         <span className="min-w-0 tabular-nums">{subtext}</span>
         {delta !== undefined && deltaPeriodLabel ? (
-          <span className="shrink-0 text-text-secondary">{deltaPeriodLabel}</span>
+          <span className="shrink-0">{deltaPeriodLabel}</span>
         ) : null}
       </div>
-    </Card>
+    </div>
   );
 }
 
 function RecessedMetricCell({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-[10px] bg-surface-2 px-3 py-2.5">
-      <span className="text-xs text-text-secondary">{label}</span>
-      <span className="text-sm font-medium text-text tabular-nums">{value}</span>
+      <span className="text-[12.5px] text-text-secondary">{label}</span>
+      <span className="text-[13.5px] font-medium text-text tabular-nums">
+        {value}
+      </span>
     </div>
   );
 }
 
 function OperationalKpiRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-2.5 text-sm">
+    <div className="flex items-center justify-between gap-4 py-2.5 text-[13.5px]">
       <dt className="text-text-secondary">{label}</dt>
       <dd className="font-medium text-text tabular-nums">{value}</dd>
     </div>
@@ -315,88 +339,100 @@ function TelegramChannelPanel({
   );
 
   return (
-    <Card>
-      <CardHeader className="border-b border-border pb-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0 space-y-1">
+    <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
+      {/* Telegram Channel Header */}
+      <div className="flex flex-col gap-3 border-b border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <TelegramAvatar
+            icon={Radio}
+            color={getDeterministicPeerColor(channel.peer)}
+            size="md"
+          />
+          <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
-              <CardTitle className="truncate">{channel.title}</CardTitle>
+              <h3 className="truncate text-[16px] font-semibold tracking-[-0.01em] text-text">
+                {channel.title}
+              </h3>
               <Badge variant="muted">
                 {resolveTelegramChannelKind(channel.kind, t)}
               </Badge>
             </div>
-            <p className="font-mono text-xs text-text-secondary">
+            <p className="truncate font-mono text-[12.5px] text-tg-link">
               {channel.username ? `@${channel.username}` : channel.peer}
             </p>
           </div>
-          {channel.period?.start || channel.period?.end ? (
-            <p className="text-xs text-text-secondary tabular-nums">
-              {t("telegramPeriod")}: {formatDisplayDate(channel.period?.start)} –{" "}
-              {formatDisplayDate(channel.period?.end)}
-            </p>
-          ) : null}
         </div>
-      </CardHeader>
 
-      <CardContent className="space-y-6">
-        {channel.error ? (
+        {channel.period?.start || channel.period?.end ? (
+          <p className="shrink-0 text-[12px] text-text-secondary tabular-nums">
+            {t("telegramPeriod")}: {formatDisplayDate(channel.period?.start)} –{" "}
+            {formatDisplayDate(channel.period?.end)}
+          </p>
+        ) : null}
+      </div>
+
+      {channel.error ? (
+        <div className="p-4 sm:p-5">
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-[10px] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-ink"
+            className="flex items-start gap-2.5 rounded-[12px] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-ink"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               {t("telegramFetchError")}: {channel.error}
             </span>
           </div>
-        ) : (
-          <>
-            {channel.summary_metrics.length > 0 ? (
-              <div
-                className={cn(
-                  "grid gap-3",
-                  channel.summary_metrics.length === 1
-                    ? "grid-cols-1"
-                    : channel.summary_metrics.length === 2
-                      ? "grid-cols-1 sm:grid-cols-2"
+        </div>
+      ) : (
+        <div className="divide-y divide-border">
+          {/* Overview summary metrics */}
+          {channel.summary_metrics.length > 0 ? (
+            <div
+              className={cn(
+                "grid gap-px bg-border",
+                channel.summary_metrics.length === 1
+                  ? "grid-cols-1"
+                  : channel.summary_metrics.length === 2
+                    ? "grid-cols-1 sm:grid-cols-2"
+                    : channel.summary_metrics.length === 3
+                      ? "grid-cols-1 sm:grid-cols-3"
                       : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
-                )}
-              >
-                {channel.summary_metrics.map((metric) => {
-                  const label = resolveTelegramMetricLabel(metric.key, t);
-                  const deltaVariant = getDeltaVariant(metric.delta);
-                  const signedCount =
-                    metric.delta > 0
-                      ? `+${formatMetricValue(metric.delta, locale)}`
-                      : formatMetricValue(metric.delta, locale);
+              )}
+            >
+              {channel.summary_metrics.map((metric) => {
+                const label = resolveTelegramMetricLabel(metric.key, t);
+                const deltaVariant = getDeltaVariant(metric.delta);
+                const signedCount =
+                  metric.delta > 0
+                    ? `+${formatMetricValue(metric.delta, locale)}`
+                    : formatMetricValue(metric.delta, locale);
 
-                  return (
-                    <div
-                      key={metric.key}
-                      className="rounded-[10px] bg-surface-2 p-3.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="text-xs font-medium text-text-secondary">
-                          {label}
-                        </p>
-                        <Badge variant={deltaVariant} className="shrink-0">
-                          {formatSignedDelta(metric.delta_pct)}
-                        </Badge>
-                      </div>
-                      <p className="mt-2 text-xl font-semibold tracking-[-0.02em] text-text tabular-nums">
-                        {formatMetricValue(metric.current, locale)}
+                return (
+                  <div key={metric.key} className="bg-surface p-4 sm:px-5">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-[12.5px] font-medium text-text-secondary">
+                        {label}
                       </p>
-                      <p className="mt-1 text-xs text-text-secondary tabular-nums">
-                        {t("previous")}: {formatMetricValue(metric.previous, locale)} ·{" "}
-                        {signedCount}
-                      </p>
+                      <Badge variant={deltaVariant} className="shrink-0">
+                        {formatSignedDelta(metric.delta_pct)}
+                      </Badge>
                     </div>
-                  );
-                })}
-              </div>
-            ) : null}
+                    <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums">
+                      {formatMetricValue(metric.current, locale)}
+                    </p>
+                    <p className="mt-1 text-[12px] text-text-secondary tabular-nums">
+                      {t("previous")}: {formatMetricValue(metric.previous, locale)} ·{" "}
+                      {signedCount}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
 
-            {channel.ratio_metrics.length > 0 ? (
+          {/* Ratio metrics with GPU scaleX bars */}
+          {channel.ratio_metrics.length > 0 ? (
+            <div className="p-4 sm:p-5">
               <div
                 className={cn(
                   "grid gap-3",
@@ -414,13 +450,13 @@ function TelegramChannelPanel({
                   return (
                     <div
                       key={metric.key}
-                      className="rounded-[10px] bg-surface-2 p-3.5"
+                      className="rounded-[12px] bg-surface-2 p-3.5"
                     >
                       <div className="flex items-baseline justify-between gap-2">
-                        <p className="text-xs font-medium text-text-secondary">
+                        <p className="text-[12.5px] font-medium text-text-secondary">
                           {label}
                         </p>
-                        <span className="text-sm font-semibold text-text tabular-nums">
+                        <span className="text-[14px] font-semibold text-text tabular-nums">
                           {formatPercent(pct)}
                         </span>
                       </div>
@@ -437,7 +473,7 @@ function TelegramChannelPanel({
                           style={{ transform: `scaleX(${pct / 100})` }}
                         />
                       </div>
-                      <p className="mt-1.5 text-xs text-text-secondary tabular-nums">
+                      <p className="mt-1.5 text-[12px] text-text-secondary tabular-nums">
                         {formatMetricValue(metric.part, locale)} /{" "}
                         {formatMetricValue(metric.total, locale)}
                       </p>
@@ -445,152 +481,163 @@ function TelegramChannelPanel({
                   );
                 })}
               </div>
-            ) : null}
-
-            {channel.graphs.length > 0 ? (
-              <div
-                className={cn(
-                  "grid gap-4",
-                  channel.graphs.length === 1
-                    ? "grid-cols-1"
-                    : "grid-cols-1 lg:grid-cols-2",
-                )}
-              >
-                {channel.graphs.map((graph) => {
-                  const title = resolveTelegramGraphTitle(
-                    graph.title_key,
-                    graph.key,
-                    t,
-                  );
-                  const hasData =
-                    (graph.points?.length ?? 0) > 0 &&
-                    (graph.series?.length ?? 0) > 0;
-                  const option = hasData
-                    ? buildTelegramGraphOption(graph, resolvedTheme, {
-                        locale,
-                        reducedMotion,
-                      })
-                    : null;
-
-                  return (
-                    <div
-                      key={graph.key}
-                      className="rounded-[10px] border border-border bg-surface p-4"
-                    >
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <h4 className="text-sm font-semibold text-text">{title}</h4>
-                        {graph.percentage ? (
-                          <Badge variant="muted">%</Badge>
-                        ) : null}
-                      </div>
-
-                      {graph.error ? (
-                        <div
-                          role="status"
-                          className="mb-3 flex items-start gap-2 rounded-[8px] border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning-ink"
-                        >
-                          <AlertCircle
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span>{graph.error}</span>
-                        </div>
-                      ) : null}
-
-                      {option ? (
-                        <EChart option={option} height={250} ariaLabel={title} />
-                      ) : (
-                        <p className="py-10 text-center text-xs text-text-secondary">
-                          {graph.error ?? t("noResultsFound")}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-
-            <div className="border-t border-border pt-5">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h4 className="text-sm font-semibold text-text">
-                  {t("recentTopPosts")}
-                </h4>
-                <Badge variant="muted">{channel.recent_posts.length}</Badge>
-              </div>
-
-              {channel.recent_posts.length === 0 ? (
-                <p className="text-sm text-text-secondary">
-                  {t("noRecentTopPosts")}
-                </p>
-              ) : (
-                <div className="overflow-x-auto rounded-[10px] border border-border">
-                  <table className="w-full border-collapse text-left text-sm">
-                    <thead>
-                      <tr className="border-b border-border bg-surface-2/70 text-xs font-medium text-text-secondary">
-                        <th scope="col" className="px-3.5 py-2.5 font-medium">
-                          {postColumnLabels.post}
-                        </th>
-                        <th
-                          scope="col"
-                          className="px-3.5 py-2.5 text-right font-medium"
-                        >
-                          {postColumnLabels.views}
-                        </th>
-                        <th
-                          scope="col"
-                          className="px-3.5 py-2.5 text-right font-medium"
-                        >
-                          {postColumnLabels.forwards}
-                        </th>
-                        <th
-                          scope="col"
-                          className="px-3.5 py-2.5 text-right font-medium"
-                        >
-                          {postColumnLabels.reactions}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border">
-                      {channel.recent_posts.map((post) => (
-                        <tr key={post.message_id} className="tap-hover-surface">
-                          <td className="px-3.5 py-2.5 font-mono text-xs text-text">
-                            {post.link ? (
-                              <a
-                                href={post.link}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1.5 font-medium text-accent hover:underline"
-                              >
-                                <span>#{post.message_id}</span>
-                                <ExternalLink
-                                  className="h-3.5 w-3.5 shrink-0"
-                                  aria-hidden="true"
-                                />
-                              </a>
-                            ) : (
-                              <span>#{post.message_id}</span>
-                            )}
-                          </td>
-                          <td className="px-3.5 py-2.5 text-right font-medium text-text tabular-nums">
-                            {formatNumber(post.views, locale)}
-                          </td>
-                          <td className="px-3.5 py-2.5 text-right text-text-secondary tabular-nums">
-                            {formatNumber(post.forwards, locale)}
-                          </td>
-                          <td className="px-3.5 py-2.5 text-right text-text-secondary tabular-nums">
-                            {formatNumber(post.reactions, locale)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
             </div>
-          </>
-        )}
-      </CardContent>
-    </Card>
+          ) : null}
+
+          {/* Dynamic Telegram channel graphs */}
+          {channel.graphs.length > 0 ? (
+            <div
+              className={cn(
+                "grid gap-px bg-border",
+                channel.graphs.length === 1
+                  ? "grid-cols-1"
+                  : "grid-cols-1 lg:grid-cols-2",
+              )}
+            >
+              {channel.graphs.map((graph, index) => {
+                const title = resolveTelegramGraphTitle(
+                  graph.title_key,
+                  graph.key,
+                  t,
+                );
+                const hasData =
+                  (graph.points?.length ?? 0) > 0 &&
+                  (graph.series?.length ?? 0) > 0;
+                const option = hasData
+                  ? buildTelegramGraphOption(graph, resolvedTheme, {
+                      locale,
+                      reducedMotion,
+                    })
+                  : null;
+                const spanFullRow =
+                  channel.graphs.length > 1 &&
+                  channel.graphs.length % 2 === 1 &&
+                  index === channel.graphs.length - 1;
+
+                return (
+                  <div
+                    key={graph.key}
+                    className={cn(
+                      "bg-surface p-4 sm:p-5",
+                      spanFullRow && "lg:col-span-2",
+                    )}
+                  >
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-[13px] font-semibold text-tg-link">
+                        {title}
+                      </h4>
+                      {graph.percentage ? (
+                        <Badge variant="muted">%</Badge>
+                      ) : null}
+                    </div>
+
+                    {graph.error ? (
+                      <div
+                        role="status"
+                        className="mb-3 flex items-start gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning-ink"
+                      >
+                        <AlertCircle
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{graph.error}</span>
+                      </div>
+                    ) : null}
+
+                    {option ? (
+                      <EChart option={option} height={250} ariaLabel={title} />
+                    ) : (
+                      <p className="py-10 text-center text-xs text-text-secondary">
+                        {graph.error ?? t("noResultsFound")}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* Recent Top Posts */}
+          <div className="p-4 sm:p-5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h4 className="text-[13px] font-semibold text-tg-link">
+                {t("recentTopPosts")}
+              </h4>
+              <Badge variant="muted">{channel.recent_posts.length}</Badge>
+            </div>
+
+            {channel.recent_posts.length === 0 ? (
+              <p className="text-sm text-text-secondary">
+                {t("noRecentTopPosts")}
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-[12px] border border-border">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border bg-surface-2/70 text-[12px] font-medium text-text-secondary">
+                      <th scope="col" className="px-3.5 py-2.5 font-medium">
+                        {postColumnLabels.post}
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-3.5 py-2.5 text-right font-medium"
+                      >
+                        {postColumnLabels.views}
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-3.5 py-2.5 text-right font-medium"
+                      >
+                        {postColumnLabels.forwards}
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-3.5 py-2.5 text-right font-medium"
+                      >
+                        {postColumnLabels.reactions}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {channel.recent_posts.map((post) => (
+                      <tr key={post.message_id} className="tap-hover-surface">
+                        <td className="px-3.5 py-2.5 font-mono text-xs text-text">
+                          {post.link ? (
+                            <a
+                              href={post.link}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 font-medium text-tg-link hover:underline"
+                            >
+                              <span>#{post.message_id}</span>
+                              <ExternalLink
+                                className="h-3.5 w-3.5 shrink-0"
+                                aria-hidden="true"
+                              />
+                            </a>
+                          ) : (
+                            <span>#{post.message_id}</span>
+                          )}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-medium text-text tabular-nums">
+                          {formatNumber(post.views, locale)}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right text-text-secondary tabular-nums">
+                          {formatNumber(post.forwards, locale)}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right text-text-secondary tabular-nums">
+                          {formatNumber(post.reactions, locale)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -599,7 +646,9 @@ export function StatsPage() {
   const { language, t } = useSession();
   const { resolvedTheme } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
-  const [selectedChannelPeer, setSelectedChannelPeer] = useState<string | null>(null);
+  const [selectedChannelPeer, setSelectedChannelPeer] = useState<string | null>(
+    null,
+  );
 
   const locale = language === "ru" ? "ru-RU" : "en-US";
 
@@ -722,18 +771,28 @@ export function StatsPage() {
   );
 
   if (query.isLoading) {
-    return <LoadingState label={t("loading")} />;
+    return (
+      <div className="py-5">
+        <LoadingState
+          label={t("loading")}
+          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+        />
+      </div>
+    );
   }
 
   if (query.isError || !data) {
     return (
-      <ErrorState
-        message={t("errorPrefix", {
-          message: query.error?.message ?? t("unknown"),
-        })}
-        retryLabel={t("retry")}
-        onRetry={() => void query.refetch()}
-      />
+      <div className="py-5">
+        <ErrorState
+          message={t("errorPrefix", {
+            message: query.error?.message ?? t("unknown"),
+          })}
+          retryLabel={t("retry")}
+          onRetry={() => void query.refetch()}
+          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+        />
+      </div>
     );
   }
 
@@ -818,7 +877,7 @@ export function StatsPage() {
       : (telegramChannels[0]?.peer ?? "");
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title={t("analytics")}
         description={t("operationalKpis")}
@@ -873,374 +932,412 @@ export function StatsPage() {
         }
       />
 
-      <section aria-label={t("operationalKpis")}>
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          <KpiTile
-            label={t("mediaReceived")}
-            value={formatNumber(Number(daily.media_received ?? 0), locale)}
-            subtext={`${t("decisions")}: ${formatNumber(decisionTotal24h, locale)}`}
-            delta={receivedTrend}
-            deltaPeriodLabel={t("trendVsPrev7d")}
-          />
-          <KpiTile
-            label={t("approved")}
-            value={formatNumber(dailyApproved, locale)}
-            subtext={`${t("rejected")}: ${formatNumber(dailyRejected, locale)}`}
-            delta={approvedTrend}
-            deltaPeriodLabel={t("trendVsPrev7d")}
-          />
-          <KpiTile
-            label={t("publishEvents")}
-            value={formatNumber(Number(daily.publish_events ?? 0), locale)}
-            subtext={`${t("channelDeliveries")}: ${formatNumber(Number(daily.channel_deliveries ?? 0), locale)}`}
-            delta={publishedTrend}
-            deltaPeriodLabel={t("trendVsPrev7d")}
-          />
-          <KpiTile
-            label={t("approvalRate24h")}
-            value={formatPercent(approval24h)}
-            subtext={`${t("allTimeShort")}: ${formatPercent(approvalTotal)}`}
-            delta={approvalRateDelta}
-            deltaPeriodLabel={t("trendVsPrev7d")}
-          />
-          <KpiTile
-            label={t("successRate24h")}
-            value={formatPercent(success24h)}
-            subtext={`${t("errors")}: ${formatPercent(errorRate24h)}`}
-            delta={successRateDelta}
-            deltaPeriodLabel={t("trendVsPrev7d")}
-          />
-          <KpiTile
-            label={t("queuePressure")}
-            value={formatNumber(queuePressure, locale)}
-            subtext={`${t("batchQueue")}: ${formatNumber(currentBatchCount, locale)} · ${t("scheduledQueue")}: ${formatNumber(currentScheduledCount, locale)}`}
-          />
-          <KpiTile
-            label={t("busiestHour")}
-            value={busiestHourLabel}
-            subtext={`${t("decisions")}: ${formatNumber(busiestCount, locale)}`}
-          />
-          <KpiTile
-            label={t("onTimePublishRate")}
-            value={formatPercent(scheduleHealth.on_time_publish_rate)}
-            subtext={`${t("avgScheduleDelay")}: ${formatMinutes(scheduleHealth.avg_schedule_delay_minutes)}`}
-          />
-        </div>
-      </section>
-
-      <section
-        aria-label={t("activityTrend")}
-        className="grid gap-4 xl:grid-cols-3"
-      >
-        <Card className="xl:col-span-2">
-          <CardHeader className="flex-row items-start justify-between gap-4">
-            <div className="space-y-1">
-              <CardTitle>{t("activityTrend")}</CardTitle>
-              <CardDescription>
-                {t("mediaReceived")} · {t("approved")} · {t("rejected")} ·{" "}
-                {t("publications")}
-              </CardDescription>
-            </div>
-            <Badge variant="muted">
-              {t("posts14d")}: {formatNumber(published14d, locale)}
-            </Badge>
-          </CardHeader>
-          <CardContent className="pt-3">
-            {activitySeries.length > 0 && activityTrendOption ? (
-              <EChart
-                option={activityTrendOption}
-                height={310}
-                ariaLabel={t("activityTrend")}
-              />
-            ) : (
-              <p className="py-12 text-center text-sm text-text-secondary">
-                {t("noResultsFound")}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex-row items-start justify-between gap-4">
-            <div className="space-y-1">
-              <CardTitle>{t("hourlyRhythm")}</CardTitle>
-              <CardDescription>
-                {t("busiestHour")}: {busiestHourLabel}
-              </CardDescription>
-            </div>
-            <Badge variant="primary">{busiestHourLabel}</Badge>
-          </CardHeader>
-          <CardContent className="pt-3">
-            {hourlyActivity.length > 0 && hourlyRhythmOption ? (
-              <EChart
-                option={hourlyRhythmOption}
-                height={310}
-                ariaLabel={t("hourlyRhythm")}
-              />
-            ) : (
-              <p className="py-12 text-center text-sm text-text-secondary">
-                {t("noResultsFound")}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-      </section>
-
-      <section
-        aria-label={t("processingSpeed")}
-        className="grid gap-4 lg:grid-cols-2"
-      >
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("processingSpeed")}</CardTitle>
-            <CardDescription>
-              {t("photosProcessed")} / {t("videosProcessed")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4 pt-3">
-            {hasHistogramData && processingHistogramOption ? (
-              <EChart
-                option={processingHistogramOption}
-                height={220}
-                ariaLabel={t("processingSpeed")}
-              />
-            ) : (
-              <p className="py-8 text-center text-sm text-text-secondary">
-                {t("noResultsFound")}
-              </p>
-            )}
-            <div className="grid gap-2.5 border-t border-border pt-4 sm:grid-cols-2">
-              <RecessedMetricCell
-                label={t("avgPhotoProcessing")}
-                value={formatSeconds(performance.avg_photo_processing_time ?? 0)}
-              />
-              <RecessedMetricCell
-                label={t("avgVideoProcessing")}
-                value={formatSeconds(performance.avg_video_processing_time ?? 0)}
-              />
-              <RecessedMetricCell
-                label={t("avgUploadTime")}
-                value={formatSeconds(performance.avg_upload_time ?? 0)}
-              />
-              <RecessedMetricCell
-                label={t("avgDownloadTime")}
-                value={formatSeconds(performance.avg_download_time ?? 0)}
-              />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex-row items-start justify-between gap-4">
-            <div className="space-y-1">
-              <CardTitle>{t("scheduleHealth")}</CardTitle>
-              <CardDescription>
-                {t("trackedScheduledPublishes")}:{" "}
-                {formatNumber(scheduleHealth.scheduled_publish_count, locale)}
-              </CardDescription>
-            </div>
-            <Badge variant="success">
-              {formatPercent(scheduleHealth.on_time_publish_rate)}
-            </Badge>
-          </CardHeader>
-          <CardContent className="space-y-4 pt-3">
-            {scheduleDelayDistribution.length > 0 && scheduleDelayOption ? (
-              <EChart
-                option={scheduleDelayOption}
-                height={220}
-                ariaLabel={t("scheduleHealth")}
-              />
-            ) : (
-              <p className="py-8 text-center text-sm text-text-secondary">
-                {t("noResultsFound")}
-              </p>
-            )}
-            <div className="grid gap-2.5 border-t border-border pt-4 sm:grid-cols-2">
-              <RecessedMetricCell
-                label={t("avgScheduleLead")}
-                value={formatHours(scheduleHealth.avg_schedule_lead_hours)}
-              />
-              <RecessedMetricCell
-                label={t("avgScheduleDelay")}
-                value={formatMinutes(scheduleHealth.avg_schedule_delay_minutes)}
-              />
-              <RecessedMetricCell
-                label={t("onTimePublishRate")}
-                value={formatPercent(scheduleHealth.on_time_publish_rate)}
-              />
-              <RecessedMetricCell
-                label={t("trackedScheduledPublishes")}
-                value={formatNumber(scheduleHealth.scheduled_publish_count, locale)}
-              />
-              <RecessedMetricCell
-                label={t("scheduledToday")}
-                value={formatNumber(Number(daily.scheduled_posts ?? 0), locale)}
-              />
-              <RecessedMetricCell
-                label={t("rescheduledToday")}
-                value={formatNumber(Number(daily.rescheduled_posts ?? 0), locale)}
-              />
-              <RecessedMetricCell
-                label={t("unscheduledToday")}
-                value={formatNumber(Number(daily.unscheduled_posts ?? 0), locale)}
-              />
-              <RecessedMetricCell
-                label={t("scheduledQueue")}
-                value={formatNumber(currentScheduledCount, locale)}
-              />
-            </div>
-          </CardContent>
-        </Card>
-      </section>
-
-      <section
-        aria-label={t("sourceQuality")}
-        className="grid gap-4 lg:grid-cols-12"
-      >
-        <Card className="lg:col-span-7">
-          <CardHeader>
-            <CardTitle>{t("sourceQuality")}</CardTitle>
-            <CardDescription>{t("topSourcesByAcceptance")}</CardDescription>
-          </CardHeader>
-          <CardContent className="pt-3">
-            {sourceAcceptanceOption ? (
-              <EChart
-                option={sourceAcceptanceOption}
-                height={Math.max(260, Math.min(440, sourceAcceptance.length * 36 + 56))}
-                ariaLabel={t("sourceQuality")}
-              />
-            ) : (
-              <p className="py-10 text-center text-sm text-text-secondary">
-                {t("noSourceData")}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className="lg:col-span-5">
-          <CardHeader>
-            <CardTitle>{t("operationalKpis")}</CardTitle>
-            <CardDescription>{t("dashboard")}</CardDescription>
-          </CardHeader>
-          <CardContent className="pt-2">
-            <dl className="divide-y divide-border">
-              <OperationalKpiRow
-                label={t("approvalRate24h")}
-                value={formatPercent(approval24h)}
-              />
-              <OperationalKpiRow
-                label={t("approvalTotal")}
-                value={formatPercent(approvalTotal)}
-              />
-              <OperationalKpiRow
-                label={t("rejectionRate24h")}
-                value={formatPercent(rejectionRate24h)}
-              />
-              <OperationalKpiRow
-                label={t("errorRate24h")}
-                value={formatPercent(errorRate24h)}
-              />
-              <OperationalKpiRow
-                label={t("publishPerApproval")}
-                value={formatPercent(publishPerApproval)}
-              />
-              <OperationalKpiRow
-                label={t("deliveriesPerPost")}
-                value={deliveriesPerPost.toFixed(2)}
-              />
-              <OperationalKpiRow
-                label={t("channelDeliveries")}
-                value={formatNumber(Number(daily.channel_deliveries ?? 0), locale)}
-              />
-              <OperationalKpiRow
-                label={t("publishEvents")}
-                value={formatNumber(Number(daily.publish_events ?? 0), locale)}
-              />
-              <OperationalKpiRow
-                label={`${t("photosProcessed")} / ${t("videosProcessed")}`}
-                value={`${formatNumber(Number(daily.photos_processed ?? 0), locale)} / ${formatNumber(Number(daily.videos_processed ?? 0), locale)}`}
-              />
-              <OperationalKpiRow
-                label={t("errors")}
-                value={`${formatNumber(dailyErrors, locale)} (${t("errorsTotal")}: ${formatNumber(totalErrors, locale)})`}
-              />
-              <OperationalKpiRow
-                label={t("posts14d")}
-                value={formatNumber(published14d, locale)}
-              />
-            </dl>
-          </CardContent>
-        </Card>
-      </section>
-
-      <section aria-label={t("telegramAnalytics")} className="space-y-4">
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 className="text-lg font-semibold tracking-[-0.015em] text-text">
-              {t("telegramAnalytics")}
+      <div className="space-y-5 py-5">
+        {/* Telegram Statistics Overview Block */}
+        <section
+          aria-label={t("operationalKpis")}
+          className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
+            <h2 className="text-[13px] font-semibold text-tg-link">
+              {t("operationalKpis")}
             </h2>
-            <p className="text-xs text-text-secondary tabular-nums">
-              {telegramAnalytics
-                ? `${t("telegramAnalyticsCached")} · ${formatDisplayDate(telegramAnalytics.fetched_at)}`
-                : t("telegramAnalyticsCached")}
-            </p>
+            <span className="text-[12px] text-text-secondary tabular-nums">
+              {t("posts14d")}: {formatNumber(published14d, locale)}
+            </span>
           </div>
-          {telegramAnalytics?.expires_at ? (
-            <p className="text-xs text-text-secondary tabular-nums">
-              {t("cacheExpiresAt")}: {formatDisplayDate(telegramAnalytics.expires_at)}
-            </p>
-          ) : null}
-        </div>
 
-        {!telegramAnalytics || telegramChannels.length === 0 ? (
-          <Card>
-            <CardContent className="py-10 text-center text-sm text-text-secondary">
-              {t("telegramAnalyticsUnavailable")}
-            </CardContent>
-          </Card>
-        ) : telegramChannels.length === 1 ? (
-          <TelegramChannelPanel
-            channel={telegramChannels[0]}
-            resolvedTheme={resolvedTheme}
-            locale={locale}
-            reducedMotion={reducedMotion}
-            language={language}
-            t={t}
-          />
-        ) : (
-          <Tabs
-            value={activeChannelPeer}
-            onValueChange={(value) => setSelectedChannelPeer(String(value))}
-          >
-            <TabsList className="max-w-full overflow-x-auto">
-              {telegramChannels.map((channel) => (
-                <TabsTrigger key={channel.peer} value={channel.peer}>
-                  <span className="truncate max-w-[14rem]">{channel.title}</span>
-                  {channel.error ? (
-                    <span
-                      className="h-2 w-2 rounded-full bg-danger"
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+          <div className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4">
+            <KpiCell
+              label={t("mediaReceived")}
+              value={formatNumber(Number(daily.media_received ?? 0), locale)}
+              subtext={`${t("decisions")}: ${formatNumber(decisionTotal24h, locale)}`}
+              delta={receivedTrend}
+              deltaPeriodLabel={t("trendVsPrev7d")}
+            />
+            <KpiCell
+              label={t("approved")}
+              value={formatNumber(dailyApproved, locale)}
+              subtext={`${t("rejected")}: ${formatNumber(dailyRejected, locale)}`}
+              delta={approvedTrend}
+              deltaPeriodLabel={t("trendVsPrev7d")}
+            />
+            <KpiCell
+              label={t("publishEvents")}
+              value={formatNumber(Number(daily.publish_events ?? 0), locale)}
+              subtext={`${t("channelDeliveries")}: ${formatNumber(Number(daily.channel_deliveries ?? 0), locale)}`}
+              delta={publishedTrend}
+              deltaPeriodLabel={t("trendVsPrev7d")}
+            />
+            <KpiCell
+              label={t("approvalRate24h")}
+              value={formatPercent(approval24h)}
+              subtext={`${t("allTimeShort")}: ${formatPercent(approvalTotal)}`}
+              delta={approvalRateDelta}
+              deltaPeriodLabel={t("trendVsPrev7d")}
+            />
+            <KpiCell
+              label={t("successRate24h")}
+              value={formatPercent(success24h)}
+              subtext={`${t("errors")}: ${formatPercent(errorRate24h)}`}
+              delta={successRateDelta}
+              deltaPeriodLabel={t("trendVsPrev7d")}
+            />
+            <KpiCell
+              label={t("queuePressure")}
+              value={formatNumber(queuePressure, locale)}
+              subtext={`${t("batchQueue")}: ${formatNumber(currentBatchCount, locale)} · ${t("scheduledQueue")}: ${formatNumber(currentScheduledCount, locale)}`}
+            />
+            <KpiCell
+              label={t("busiestHour")}
+              value={busiestHourLabel}
+              subtext={`${t("decisions")}: ${formatNumber(busiestCount, locale)}`}
+            />
+            <KpiCell
+              label={t("onTimePublishRate")}
+              value={formatPercent(scheduleHealth.on_time_publish_rate)}
+              subtext={`${t("avgScheduleDelay")}: ${formatMinutes(scheduleHealth.avg_schedule_delay_minutes)}`}
+            />
+          </div>
+        </section>
 
-            {telegramChannels.map((channel) => (
-              <TabsContent key={channel.peer} value={channel.peer}>
-                <TelegramChannelPanel
-                  channel={channel}
-                  resolvedTheme={resolvedTheme}
-                  locale={locale}
-                  reducedMotion={reducedMotion}
-                  language={language}
-                  t={t}
+        {/* Activity Trend + Hourly Rhythm */}
+        <section
+          aria-label={t("activityTrend")}
+          className="grid gap-4 xl:grid-cols-3"
+        >
+          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)] xl:col-span-2">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+              <div className="space-y-0.5">
+                <h3 className="text-[13px] font-semibold text-tg-link">
+                  {t("activityTrend")}
+                </h3>
+                <p className="text-[12.5px] text-text-secondary">
+                  {t("mediaReceived")} · {t("approved")} · {t("rejected")} ·{" "}
+                  {t("publications")}
+                </p>
+              </div>
+              <Badge variant="muted">
+                {t("posts14d")}: {formatNumber(published14d, locale)}
+              </Badge>
+            </div>
+            <div className="p-4 sm:p-5">
+              {activitySeries.length > 0 && activityTrendOption ? (
+                <EChart
+                  option={activityTrendOption}
+                  height={310}
+                  ariaLabel={t("activityTrend")}
                 />
-              </TabsContent>
-            ))}
-          </Tabs>
-        )}
-      </section>
+              ) : (
+                <p className="py-12 text-center text-sm text-text-secondary">
+                  {t("noResultsFound")}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
+            <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+              <div className="space-y-0.5">
+                <h3 className="text-[13px] font-semibold text-tg-link">
+                  {t("hourlyRhythm")}
+                </h3>
+                <p className="text-[12.5px] text-text-secondary">
+                  {t("busiestHour")}: {busiestHourLabel}
+                </p>
+              </div>
+              <Badge variant="primary" className="text-tg-link">
+                {busiestHourLabel}
+              </Badge>
+            </div>
+            <div className="p-4 sm:p-5">
+              {hourlyActivity.length > 0 && hourlyRhythmOption ? (
+                <EChart
+                  option={hourlyRhythmOption}
+                  height={310}
+                  ariaLabel={t("hourlyRhythm")}
+                />
+              ) : (
+                <p className="py-12 text-center text-sm text-text-secondary">
+                  {t("noResultsFound")}
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Processing Speed + Schedule Health */}
+        <section
+          aria-label={t("processingSpeed")}
+          className="grid gap-4 lg:grid-cols-2"
+        >
+          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
+            <div className="border-b border-border px-4 py-3.5 sm:px-5">
+              <h3 className="text-[13px] font-semibold text-tg-link">
+                {t("processingSpeed")}
+              </h3>
+              <p className="mt-0.5 text-[12.5px] text-text-secondary">
+                {t("photosProcessed")} / {t("videosProcessed")}
+              </p>
+            </div>
+            <div className="space-y-4 p-4 sm:p-5">
+              {hasHistogramData && processingHistogramOption ? (
+                <EChart
+                  option={processingHistogramOption}
+                  height={220}
+                  ariaLabel={t("processingSpeed")}
+                />
+              ) : (
+                <p className="py-8 text-center text-sm text-text-secondary">
+                  {t("noResultsFound")}
+                </p>
+              )}
+              <div className="grid gap-2.5 border-t border-border pt-4 sm:grid-cols-2">
+                <RecessedMetricCell
+                  label={t("avgPhotoProcessing")}
+                  value={formatSeconds(performance.avg_photo_processing_time ?? 0)}
+                />
+                <RecessedMetricCell
+                  label={t("avgVideoProcessing")}
+                  value={formatSeconds(performance.avg_video_processing_time ?? 0)}
+                />
+                <RecessedMetricCell
+                  label={t("avgUploadTime")}
+                  value={formatSeconds(performance.avg_upload_time ?? 0)}
+                />
+                <RecessedMetricCell
+                  label={t("avgDownloadTime")}
+                  value={formatSeconds(performance.avg_download_time ?? 0)}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
+            <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+              <div className="space-y-0.5">
+                <h3 className="text-[13px] font-semibold text-tg-link">
+                  {t("scheduleHealth")}
+                </h3>
+                <p className="text-[12.5px] text-text-secondary tabular-nums">
+                  {t("trackedScheduledPublishes")}:{" "}
+                  {formatNumber(scheduleHealth.scheduled_publish_count, locale)}
+                </p>
+              </div>
+              <Badge variant="success">
+                {formatPercent(scheduleHealth.on_time_publish_rate)}
+              </Badge>
+            </div>
+            <div className="space-y-4 p-4 sm:p-5">
+              {scheduleDelayDistribution.length > 0 && scheduleDelayOption ? (
+                <EChart
+                  option={scheduleDelayOption}
+                  height={220}
+                  ariaLabel={t("scheduleHealth")}
+                />
+              ) : (
+                <p className="py-8 text-center text-sm text-text-secondary">
+                  {t("noResultsFound")}
+                </p>
+              )}
+              <div className="grid gap-2.5 border-t border-border pt-4 sm:grid-cols-2">
+                <RecessedMetricCell
+                  label={t("avgScheduleLead")}
+                  value={formatHours(scheduleHealth.avg_schedule_lead_hours)}
+                />
+                <RecessedMetricCell
+                  label={t("avgScheduleDelay")}
+                  value={formatMinutes(scheduleHealth.avg_schedule_delay_minutes)}
+                />
+                <RecessedMetricCell
+                  label={t("onTimePublishRate")}
+                  value={formatPercent(scheduleHealth.on_time_publish_rate)}
+                />
+                <RecessedMetricCell
+                  label={t("trackedScheduledPublishes")}
+                  value={formatNumber(scheduleHealth.scheduled_publish_count, locale)}
+                />
+                <RecessedMetricCell
+                  label={t("scheduledToday")}
+                  value={formatNumber(Number(daily.scheduled_posts ?? 0), locale)}
+                />
+                <RecessedMetricCell
+                  label={t("rescheduledToday")}
+                  value={formatNumber(Number(daily.rescheduled_posts ?? 0), locale)}
+                />
+                <RecessedMetricCell
+                  label={t("unscheduledToday")}
+                  value={formatNumber(Number(daily.unscheduled_posts ?? 0), locale)}
+                />
+                <RecessedMetricCell
+                  label={t("scheduledQueue")}
+                  value={formatNumber(currentScheduledCount, locale)}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Source Quality + Operational Metrics */}
+        <section
+          aria-label={t("sourceQuality")}
+          className="grid gap-4 lg:grid-cols-12"
+        >
+          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)] lg:col-span-7">
+            <div className="border-b border-border px-4 py-3.5 sm:px-5">
+              <h3 className="text-[13px] font-semibold text-tg-link">
+                {t("sourceQuality")}
+              </h3>
+              <p className="mt-0.5 text-[12.5px] text-text-secondary">
+                {t("topSourcesByAcceptance")}
+              </p>
+            </div>
+            <div className="p-4 sm:p-5">
+              {sourceAcceptanceOption ? (
+                <EChart
+                  option={sourceAcceptanceOption}
+                  height={Math.max(
+                    260,
+                    Math.min(440, sourceAcceptance.length * 36 + 56),
+                  )}
+                  ariaLabel={t("sourceQuality")}
+                />
+              ) : (
+                <p className="py-10 text-center text-sm text-text-secondary">
+                  {t("noSourceData")}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)] lg:col-span-5">
+            <div className="border-b border-border px-4 py-3.5 sm:px-5">
+              <h3 className="text-[13px] font-semibold text-tg-link">
+                {t("operationalKpis")}
+              </h3>
+              <p className="mt-0.5 text-[12.5px] text-text-secondary">
+                {t("dashboard")}
+              </p>
+            </div>
+            <div className="px-4 py-2 sm:px-5">
+              <dl className="divide-y divide-border">
+                <OperationalKpiRow
+                  label={t("approvalRate24h")}
+                  value={formatPercent(approval24h)}
+                />
+                <OperationalKpiRow
+                  label={t("approvalTotal")}
+                  value={formatPercent(approvalTotal)}
+                />
+                <OperationalKpiRow
+                  label={t("rejectionRate24h")}
+                  value={formatPercent(rejectionRate24h)}
+                />
+                <OperationalKpiRow
+                  label={t("errorRate24h")}
+                  value={formatPercent(errorRate24h)}
+                />
+                <OperationalKpiRow
+                  label={t("publishPerApproval")}
+                  value={formatPercent(publishPerApproval)}
+                />
+                <OperationalKpiRow
+                  label={t("deliveriesPerPost")}
+                  value={deliveriesPerPost.toFixed(2)}
+                />
+                <OperationalKpiRow
+                  label={t("channelDeliveries")}
+                  value={formatNumber(Number(daily.channel_deliveries ?? 0), locale)}
+                />
+                <OperationalKpiRow
+                  label={t("publishEvents")}
+                  value={formatNumber(Number(daily.publish_events ?? 0), locale)}
+                />
+                <OperationalKpiRow
+                  label={`${t("photosProcessed")} / ${t("videosProcessed")}`}
+                  value={`${formatNumber(Number(daily.photos_processed ?? 0), locale)} / ${formatNumber(Number(daily.videos_processed ?? 0), locale)}`}
+                />
+                <OperationalKpiRow
+                  label={t("errors")}
+                  value={`${formatNumber(dailyErrors, locale)} (${t("errorsTotal")}: ${formatNumber(totalErrors, locale)})`}
+                />
+                <OperationalKpiRow
+                  label={t("posts14d")}
+                  value={formatNumber(published14d, locale)}
+                />
+              </dl>
+            </div>
+          </div>
+        </section>
+
+        {/* Telegram Channel Analytics */}
+        <section aria-label={t("telegramAnalytics")} className="space-y-4">
+          <div className="flex flex-col gap-1 rounded-[16px] border border-border bg-surface px-4 py-3.5 shadow-[var(--tg-bubble-shadow)] sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <div>
+              <h2 className="text-[13px] font-semibold text-tg-link">
+                {t("telegramAnalytics")}
+              </h2>
+              <p className="mt-0.5 text-[12px] text-text-secondary tabular-nums">
+                {telegramAnalytics
+                  ? `${t("telegramAnalyticsCached")} · ${formatDisplayDate(telegramAnalytics.fetched_at)}`
+                  : t("telegramAnalyticsCached")}
+              </p>
+            </div>
+            {telegramAnalytics?.expires_at ? (
+              <p className="text-[12px] text-text-secondary tabular-nums">
+                {t("cacheExpiresAt")}: {formatDisplayDate(telegramAnalytics.expires_at)}
+              </p>
+            ) : null}
+          </div>
+
+          {!telegramAnalytics || telegramChannels.length === 0 ? (
+            <div className="rounded-[16px] border border-border bg-surface px-4 py-10 text-center text-sm text-text-secondary shadow-[var(--tg-bubble-shadow)] sm:px-5">
+              {t("telegramAnalyticsUnavailable")}
+            </div>
+          ) : telegramChannels.length === 1 ? (
+            <TelegramChannelPanel
+              channel={telegramChannels[0]}
+              resolvedTheme={resolvedTheme}
+              locale={locale}
+              reducedMotion={reducedMotion}
+              language={language}
+              t={t}
+            />
+          ) : (
+            <Tabs
+              value={activeChannelPeer}
+              onValueChange={(value) => setSelectedChannelPeer(String(value))}
+            >
+              <TabsList className="max-w-full overflow-x-auto border border-border shadow-[var(--tg-bubble-shadow)]">
+                {telegramChannels.map((channel) => (
+                  <TabsTrigger key={channel.peer} value={channel.peer}>
+                    <span className="max-w-[14rem] truncate">{channel.title}</span>
+                    {channel.error ? (
+                      <span
+                        className="h-2 w-2 rounded-full bg-danger"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+
+              {telegramChannels.map((channel) => (
+                <TabsContent key={channel.peer} value={channel.peer}>
+                  <TelegramChannelPanel
+                    channel={channel}
+                    resolvedTheme={resolvedTheme}
+                    locale={locale}
+                    reducedMotion={reducedMotion}
+                    language={language}
+                    t={t}
+                  />
+                </TabsContent>
+              ))}
+            </Tabs>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

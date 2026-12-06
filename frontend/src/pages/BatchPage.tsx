@@ -3,7 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { CalendarClock, Layers3, RefreshCw, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { MediaGroupCard } from "@/components/media/MediaGroupCard";
+import {
+  MediaGroupCard,
+  TelegramInlineButton,
+  TelegramInlineRow,
+} from "@/components/media/MediaGroupCard";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -215,16 +219,32 @@ export function BatchPage() {
   };
 
   if (query.isLoading) {
-    return <LoadingState label={t("loading")} />;
+    return (
+      <div>
+        <PageHeader title={t("itemsInBatch")} />
+        <div className="mx-auto w-full max-w-[1360px] pt-5">
+          <LoadingState
+            label={t("loading")}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        </div>
+      </div>
+    );
   }
 
   if (query.isError || !query.data) {
     return (
-      <ErrorState
-        message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
-        retryLabel={t("retry")}
-        onRetry={() => void query.refetch()}
-      />
+      <div>
+        <PageHeader title={t("itemsInBatch")} />
+        <div className="mx-auto w-full max-w-[1360px] pt-5">
+          <ErrorState
+            message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
+            retryLabel={t("retry")}
+            onRetry={() => void query.refetch()}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        </div>
+      </div>
     );
   }
 
@@ -243,7 +263,7 @@ export function BatchPage() {
       : formatItemCount(visible.totalItems, language);
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title={t("itemsInBatch")}
         count={visible.totalItems}
@@ -296,31 +316,35 @@ export function BatchPage() {
         }
       />
 
-      {isWaitingForRefill ? (
-        <LoadingState label={t("loading")} />
-      ) : visible.items.length === 0 ? (
-        <EmptyState
-          title={t("noBatch")}
-          icon={<Layers3 className="h-5 w-5" />}
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {visible.items.map((group) => {
-            const paths = group.items.map((item) => item.path);
-            const groupKey = getGroupKey(paths);
-            const scheduleValue = scheduleInputs[groupKey] ?? "";
-            const normalizedScheduledAt = normalizeScheduledAtForApi(scheduleValue);
+      <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+        {isWaitingForRefill ? (
+          <LoadingState
+            label={t("loading")}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        ) : visible.items.length === 0 ? (
+          <EmptyState
+            title={t("noBatch")}
+            icon={<Layers3 className="h-5 w-5" />}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+            {visible.items.map((group) => {
+              const paths = group.items.map((item) => item.path);
+              const groupKey = getGroupKey(paths);
+              const scheduleValue = scheduleInputs[groupKey] ?? "";
+              const normalizedScheduledAt = normalizeScheduledAtForApi(scheduleValue);
 
-            return (
-              <MediaGroupCard
-                key={groupKey}
-                group={group}
-                scheduleInput={
-                  <div className="space-y-1.5 rounded-[10px] bg-surface-2 p-3">
-                    <div className="text-xs font-medium text-text-secondary">
-                      {t("manualSchedule")}
-                    </div>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              return (
+                <MediaGroupCard
+                  key={groupKey}
+                  group={group}
+                  scheduleInput={
+                    <div className="space-y-1.5 rounded-[10px] border border-border bg-surface-2/80 p-2.5">
+                      <div className="text-[11.5px] font-medium text-text-secondary">
+                        {t("manualSchedule")}
+                      </div>
                       <DateTimePicker
                         value={scheduleValue}
                         onChange={(nextIso) =>
@@ -330,65 +354,66 @@ export function BatchPage() {
                           }))
                         }
                         disabled={isGlobalBusy}
-                        className="bg-surface sm:flex-1"
+                        className="bg-surface"
                       />
-                      <Button
-                        variant="outline"
-                        size="md"
-                        className="shrink-0"
-                        disabled={!normalizedScheduledAt || isGlobalBusy}
-                        onClick={() => {
-                          if (!normalizedScheduledAt) {
-                            return;
-                          }
-                          handleManualSchedule(
-                            group,
-                            groupKey,
-                            normalizedScheduledAt,
-                          );
-                        }}
-                      >
-                        <CalendarClock className="h-4 w-4" />
-                        <span>{t("schedule")}</span>
-                      </Button>
                     </div>
-                  </div>
-                }
-                actions={
-                  <>
-                    <Button
-                      variant="success"
-                      size="sm"
-                      disabled={isGlobalBusy}
-                      onClick={() => handleBatchAction(group, "push")}
-                    >
-                      <Send className="h-4 w-4" />
-                      <span>{t("pushNow")}</span>
-                    </Button>
+                  }
+                  actionsColumns={1}
+                  actions={
+                    <>
+                      <TelegramInlineRow columns={1}>
+                        <TelegramInlineButton
+                          tone="scheduled"
+                          disabled={!normalizedScheduledAt || isGlobalBusy}
+                          onClick={() => {
+                            if (!normalizedScheduledAt) {
+                              return;
+                            }
+                            handleManualSchedule(
+                              group,
+                              groupKey,
+                              normalizedScheduledAt,
+                            );
+                          }}
+                        >
+                          <CalendarClock />
+                          <span className="truncate">{t("schedule")}</span>
+                        </TelegramInlineButton>
+                      </TelegramInlineRow>
+                      <TelegramInlineRow columns={2}>
+                        <TelegramInlineButton
+                          tone="accent"
+                          externalGlyph
+                          disabled={isGlobalBusy}
+                          onClick={() => handleBatchAction(group, "push")}
+                        >
+                          <Send />
+                          <span className="truncate">{t("pushNow")}</span>
+                        </TelegramInlineButton>
+                        <TelegramInlineButton
+                          tone="danger"
+                          disabled={isGlobalBusy}
+                          onClick={() => handleBatchAction(group, "remove_batch")}
+                        >
+                          <Trash2 />
+                          <span className="truncate">{t("remove")}</span>
+                        </TelegramInlineButton>
+                      </TelegramInlineRow>
+                    </>
+                  }
+                />
+              );
+            })}
+          </div>
+        )}
 
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="text-danger-ink hover:bg-danger-soft hover:border-transparent"
-                      disabled={isGlobalBusy}
-                      onClick={() => handleBatchAction(group, "remove_batch")}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      <span>{t("remove")}</span>
-                    </Button>
-                  </>
-                }
-              />
-            );
-          })}
-        </div>
-      )}
-
-      <Pagination
-        page={query.data.page}
-        totalPages={query.data.total_pages}
-        onPageChange={handlePageChange}
-      />
+        <Pagination
+          page={query.data.page}
+          totalPages={query.data.total_pages}
+          onPageChange={handlePageChange}
+          className="rounded-[14px] border border-border bg-surface/95 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm"
+        />
+      </div>
     </div>
   );
 }

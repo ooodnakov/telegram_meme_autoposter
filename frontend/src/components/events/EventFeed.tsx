@@ -1,9 +1,26 @@
-import { Activity, Clock3, Files, User2 } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
+import { useMemo } from "react";
+import {
+  Activity,
+  CheckCircle2,
+  Clock3,
+  Files,
+  RotateCcw,
+  Send,
+  Settings2,
+  Trash2,
+  User2,
+  Workflow,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
 import { EmptyState } from "@/components/ui/PageState";
+import {
+  TelegramAvatar,
+  type TelegramPeerColor,
+} from "@/components/ui/TelegramAvatar";
+import { TelegramDatePill } from "@/components/ui/TelegramInlineKeyboard";
 import type { EventEntry } from "@/lib/api";
-import { formatDisplayDate } from "@/lib/datetime";
+import { formatDisplayDate, parseDateTimeValue } from "@/lib/datetime";
 import {
   getEventIntent,
   getEventPrimarySource,
@@ -11,7 +28,7 @@ import {
   humanizeEventKey,
   type EventIntent,
 } from "@/lib/event-log";
-import { formatItemCount } from "@/lib/i18n";
+import { formatItemCount, type SupportedLanguage } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 
@@ -25,12 +42,78 @@ export interface EventFeedProps {
 const ISO_DATETIME_RE =
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?$/;
 
-const INTENT_DOT_CLASS: Record<EventIntent, string> = {
-  success: "bg-success",
-  warning: "bg-warning",
-  destructive: "bg-danger",
-  primary: "bg-accent",
+const INTENT_TITLE_CLASS: Record<EventIntent, string> = {
+  success: "text-success-ink",
+  warning: "text-warning-ink",
+  destructive: "text-danger-ink",
+  primary: "text-tg-link",
 };
+
+const INTENT_AVATAR_COLOR: Record<EventIntent, TelegramPeerColor> = {
+  success: "green",
+  warning: "amber",
+  destructive: "rose",
+  primary: "blue",
+};
+
+function getEventIcon(
+  action: string | null | undefined,
+  origin: string | null | undefined,
+  intent: EventIntent,
+): LucideIcon {
+  const normalizedAction = (action ?? "").toLowerCase();
+  const normalizedOrigin = (origin ?? "").toLowerCase();
+
+  if (normalizedAction.includes("restore")) {
+    return RotateCcw;
+  }
+  if (
+    normalizedAction.includes("delete") ||
+    normalizedAction.includes("reset") ||
+    normalizedAction.includes("remove")
+  ) {
+    return Trash2;
+  }
+  if (
+    normalizedAction.includes("reject") ||
+    normalizedAction.includes("notok") ||
+    normalizedAction.includes("fail")
+  ) {
+    return XCircle;
+  }
+  if (
+    normalizedAction.includes("push") ||
+    normalizedAction.includes("publish") ||
+    normalizedAction.includes("send")
+  ) {
+    return Send;
+  }
+  if (
+    normalizedAction.includes("schedule") ||
+    normalizedAction.includes("queue")
+  ) {
+    return Clock3;
+  }
+  if (normalizedAction.includes("job") || normalizedOrigin === "jobs") {
+    return Workflow;
+  }
+  if (
+    normalizedAction.includes("setting") ||
+    normalizedOrigin === "settings"
+  ) {
+    return Settings2;
+  }
+  if (intent === "success") {
+    return CheckCircle2;
+  }
+  if (intent === "warning") {
+    return Clock3;
+  }
+  if (intent === "destructive") {
+    return XCircle;
+  }
+  return Activity;
+}
 
 function formatActorLabel(
   actor: EventEntry["actor"],
@@ -87,7 +170,61 @@ function formatItemSubmitter(
   return null;
 }
 
-function EventTimelineRow({
+function formatBubbleTime(timestamp?: string | null): string {
+  const parsed = parseDateTimeValue(timestamp);
+  if (!parsed) {
+    return formatDisplayDate(timestamp);
+  }
+  const hours = String(parsed.getHours()).padStart(2, "0");
+  const minutes = String(parsed.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
+function getLocalDayKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatDatePillLabel(
+  date: Date,
+  language: SupportedLanguage,
+  todayLabel: string,
+  yesterdayLabel: string,
+): string {
+  const now = new Date();
+  const targetKey = getLocalDayKey(date);
+  if (targetKey === getLocalDayKey(now)) {
+    return todayLabel;
+  }
+
+  const yesterday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - 1,
+  );
+  if (targetKey === getLocalDayKey(yesterday)) {
+    return yesterdayLabel;
+  }
+
+  const locale = language === "ru" ? "ru-RU" : "en-US";
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "long",
+    ...(sameYear ? {} : { year: "numeric" }),
+  }).format(date);
+}
+
+interface EventDateGroup {
+  key: string;
+  dayKey: string;
+  label: string | null;
+  items: Array<{ event: EventEntry; index: number }>;
+}
+
+function EventBubbleRow({
   event,
   compact,
 }: {
@@ -96,105 +233,136 @@ function EventTimelineRow({
 }) {
   const { language, t } = useSession();
   const intent = getEventIntent(event.action);
+  const avatarIcon = getEventIcon(event.action, event.origin, intent);
   const actor = formatActorLabel(event.actor, t("system"));
   const primarySource = getEventPrimarySource(event);
   const extraEntries = Object.entries(event.extra ?? {});
+  const fullTimestamp = formatDisplayDate(event.timestamp);
+  const shortTime = formatBubbleTime(event.timestamp);
 
   return (
-    <article className="tap-hover-surface flex flex-col gap-2.5 px-4 py-3.5 transition-colors duration-150 sm:px-5">
-      {/* Top timeline row: status dot, action badge, origin, actor, source, timestamp */}
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        <span
-          aria-hidden="true"
-          className={cn("h-2 w-2 shrink-0 rounded-full", INTENT_DOT_CLASS[intent])}
-        />
+    <article className="flex items-end gap-2.5">
+      <TelegramAvatar
+        icon={avatarIcon}
+        color={INTENT_AVATAR_COLOR[intent]}
+        size={compact ? "xs" : "sm"}
+        className="mb-0.5"
+      />
 
-        <Badge variant={intent}>
-          {humanizeEventAction(event.action, language)}
-        </Badge>
-
-        {event.origin ? (
-          <Badge variant="muted">
-            {language === "ru"
-              ? humanizeEventAction(event.origin, language)
-              : event.origin}
-          </Badge>
-        ) : null}
-
-        <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
-          <User2 className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-          <span className="max-w-[200px] truncate text-text">{actor}</span>
-        </span>
-
-        {primarySource ? (
-          <span className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
-            <Files className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-            <span className="max-w-[200px] truncate">{primarySource}</span>
+      <div
+        className={cn(
+          "tg-bubble min-w-0 flex-1",
+          compact ? "px-3 py-2" : "px-3.5 py-2.5 sm:px-4 sm:py-3",
+        )}
+      >
+        {/* Header: bold humanized action title, origin pill, actor, primary source */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span
+            className={cn(
+              "text-[14px] leading-5 font-semibold",
+              INTENT_TITLE_CLASS[intent],
+            )}
+          >
+            {humanizeEventAction(event.action, language)}
           </span>
-        ) : null}
 
-        {compact && event.items.length > 0 ? (
-          <span className="text-xs text-text-secondary tabular-nums">
-            {formatItemCount(event.items.length, language)}
+          {event.origin ? (
+            <span className="inline-flex items-center rounded-full bg-surface-2 px-2 py-0.5 text-[11.5px] leading-4 font-medium text-text-secondary">
+              {language === "ru"
+                ? humanizeEventAction(event.origin, language)
+                : event.origin}
+            </span>
+          ) : null}
+
+          <span className="inline-flex items-center gap-1 text-[12.5px] text-text-secondary">
+            <User2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="max-w-[200px] truncate font-medium text-text">
+              {actor}
+            </span>
           </span>
-        ) : null}
 
-        <time
-          dateTime={event.timestamp ?? undefined}
-          className="ml-auto inline-flex items-center gap-1.5 font-mono text-xs text-text-secondary tabular-nums"
-        >
-          <Clock3 className="h-3.5 w-3.5 shrink-0 text-text-muted" />
-          <span>{formatDisplayDate(event.timestamp)}</span>
-        </time>
-      </div>
-
-      {/* Affected media items */}
-      {!compact ? (
-        event.items.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5 pl-4">
-            {event.items.map((item) => {
-              const submitter = formatItemSubmitter(item);
-              return (
-                <div
-                  key={item.path}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-[8px] bg-surface-2 px-2.5 py-1 text-xs"
-                >
-                  <code className="max-w-[240px] truncate font-mono text-text">
-                    {item.name}
-                  </code>
-                  {item.media_type ? (
-                    <span className="text-text-secondary">{item.media_type}</span>
-                  ) : null}
-                  {submitter && submitter !== primarySource ? (
-                    <span className="text-text-secondary">{submitter}</span>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="pl-4 text-xs text-text-muted">{t("noItemsRecorded")}</p>
-        )
-      ) : null}
-
-      {/* Extra metadata chips */}
-      {!compact && extraEntries.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1.5 pl-4">
-          {extraEntries.map(([key, value]) => (
-            <div
-              key={key}
-              className="inline-flex max-w-full items-baseline gap-1.5 rounded-[8px] border border-border bg-bg px-2.5 py-1 text-xs"
-            >
-              <span className="text-text-secondary">
-                {humanizeEventKey(key, language)}
+          {primarySource ? (
+            <span className="inline-flex items-center gap-1 text-[12.5px] text-tg-link">
+              <Files className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="max-w-[200px] truncate font-medium">
+                {primarySource}
               </span>
-              <span className="truncate font-medium text-text tabular-nums">
-                {formatExtraValue(value)}
-              </span>
-            </div>
-          ))}
+            </span>
+          ) : null}
+
+          {compact && event.items.length > 0 ? (
+            <span className="text-[12px] text-text-secondary tabular-nums">
+              {formatItemCount(event.items.length, language)}
+            </span>
+          ) : null}
         </div>
-      ) : null}
+
+        {/* Affected media items */}
+        {!compact ? (
+          event.items.length > 0 ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {event.items.map((item) => {
+                const submitter = formatItemSubmitter(item);
+                return (
+                  <div
+                    key={item.path}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-[10px] bg-surface-2 px-2.5 py-1 text-[12px]"
+                  >
+                    <code className="max-w-[240px] truncate font-mono text-text">
+                      {item.name}
+                    </code>
+                    {item.media_type ? (
+                      <span className="text-text-secondary">
+                        {item.media_type}
+                      </span>
+                    ) : null}
+                    {submitter && submitter !== primarySource ? (
+                      <span className="font-medium text-tg-link">
+                        {submitter}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-1.5 text-[12.5px] text-text-secondary">
+              {t("noItemsRecorded")}
+            </p>
+          )
+        ) : null}
+
+        {/* Safe regex-gated extra metadata chips + right-aligned Telegram timestamp */}
+        <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
+          {!compact && extraEntries.length > 0 ? (
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              {extraEntries.map(([key, value]) => (
+                <div
+                  key={key}
+                  className="inline-flex max-w-full items-baseline gap-1.5 rounded-[8px] border border-border bg-surface-2/80 px-2.5 py-1 text-[12px]"
+                >
+                  <span className="text-text-secondary">
+                    {humanizeEventKey(key, language)}
+                  </span>
+                  <span className="truncate font-medium text-text tabular-nums">
+                    {formatExtraValue(value)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <span aria-hidden="true" />
+          )}
+
+          <time
+            dateTime={event.timestamp ?? undefined}
+            title={fullTimestamp}
+            className="ml-auto shrink-0 font-mono text-[11.5px] leading-4 text-text-secondary tabular-nums"
+          >
+            {shortTime}
+          </time>
+        </div>
+      </div>
     </article>
   );
 }
@@ -205,28 +373,79 @@ export function EventFeed({
   className,
   variant = "full",
 }: EventFeedProps) {
+  const { language, t } = useSession();
+  const isCompact = variant === "compact";
+
+  const dateGroups = useMemo<EventDateGroup[]>(() => {
+    if (isCompact) {
+      return [
+        {
+          key: "compact",
+          dayKey: "compact",
+          label: null,
+          items: events.map((event, index) => ({ event, index })),
+        },
+      ];
+    }
+
+    const groups: EventDateGroup[] = [];
+    for (let index = 0; index < events.length; index += 1) {
+      const event = events[index];
+      const parsed = parseDateTimeValue(event.timestamp);
+      const dayKey = parsed ? getLocalDayKey(parsed) : "undated";
+      const label = parsed
+        ? formatDatePillLabel(parsed, language, t("today"), t("yesterday"))
+        : null;
+
+      const lastGroup = groups[groups.length - 1];
+      if (lastGroup && lastGroup.dayKey === dayKey) {
+        lastGroup.items.push({ event, index });
+      } else {
+        groups.push({
+          key: `${dayKey}-${index}`,
+          dayKey,
+          label,
+          items: [{ event, index }],
+        });
+      }
+    }
+
+    return groups;
+  }, [events, isCompact, language, t]);
+
   if (events.length === 0) {
     return (
       <EmptyState
         title={emptyMessage}
         icon={<Activity className="h-5 w-5" />}
-        className={className}
+        className={cn(
+          "rounded-[16px] shadow-[var(--tg-bubble-shadow)]",
+          className,
+        )}
       />
     );
   }
 
-  const isCompact = variant === "compact";
-
   return (
-    <Card className={cn("overflow-hidden divide-y divide-border", className)}>
-      {events.map((event, index) => (
-        <EventTimelineRow
-          key={`${event.timestamp ?? "event"}-${event.action ?? "action"}-${index}`}
-          event={event}
-          compact={isCompact}
-        />
+    <div className={cn("space-y-4", className)}>
+      {dateGroups.map((group) => (
+        <div key={group.key} className="space-y-2.5">
+          {group.label ? (
+            <TelegramDatePill>{group.label}</TelegramDatePill>
+          ) : null}
+
+          <div className="space-y-2.5">
+            {group.items.map(({ event, index }) => (
+              <EventBubbleRow
+                key={`${event.timestamp ?? "event"}-${event.action ?? "action"}-${index}`}
+                event={event}
+                compact={isCompact}
+              />
+            ))}
+          </div>
+        </div>
       ))}
-    </Card>
+    </div>
   );
 }
 

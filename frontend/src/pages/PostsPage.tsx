@@ -16,7 +16,11 @@ import {
   Send,
   X,
 } from "lucide-react";
-import { MediaGroupCard } from "@/components/media/MediaGroupCard";
+import {
+  MediaGroupCard,
+  TelegramInlineButton,
+  TelegramInlineRow,
+} from "@/components/media/MediaGroupCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -24,7 +28,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState"
 import { Pagination } from "@/components/ui/Pagination";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { api, type MediaGroup, type PostsFilters } from "@/lib/api";
-import type { TranslationKey } from "@/lib/i18n";
+import { formatItemCount, type TranslationKey } from "@/lib/i18n";
 import {
   formatMediaGroupToastDescription,
   getModerationActionToastKey,
@@ -61,7 +65,7 @@ const LAYOUT_OPTIONS: ReadonlyArray<{
 ];
 
 export function PostsPage() {
-  const { t } = useSession();
+  const { language, t } = useSession();
   const queryClient = useQueryClient();
   const optimistic = useOptimisticModeration();
   const search = postsRoute.useSearch();
@@ -252,24 +256,32 @@ export function PostsPage() {
 
   if (query.isLoading && !query.data) {
     return (
-      <div className="space-y-6">
+      <div>
         <PageHeader title={t("posts")} />
-        <LoadingState label={t("loading")} />
+        <div className="mx-auto w-full max-w-[1360px] pt-5">
+          <LoadingState
+            label={t("loading")}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        </div>
       </div>
     );
   }
 
   if (query.isError && !query.data) {
     return (
-      <div className="space-y-6">
+      <div>
         <PageHeader title={t("posts")} />
-        <ErrorState
-          message={t("errorPrefix", {
-            message: query.error?.message ?? t("unexpectedError"),
-          })}
-          retryLabel={t("retry")}
-          onRetry={() => void query.refetch()}
-        />
+        <div className="mx-auto w-full max-w-[1360px] pt-5">
+          <ErrorState
+            message={t("errorPrefix", {
+              message: query.error?.message ?? t("unexpectedError"),
+            })}
+            retryLabel={t("retry")}
+            onRetry={() => void query.refetch()}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        </div>
       </div>
     );
   }
@@ -281,14 +293,14 @@ export function PostsPage() {
     (query.isFetching || optimistic.scopeCounts.posts > 0);
 
   return (
-    <div className="space-y-5">
+    <div>
       <PageHeader
         title={t("posts")}
         count={visible.totalItems}
         description={
           hasActiveFilters
             ? t("filteredItems", { count: visible.totalItems })
-            : undefined
+            : formatItemCount(visible.totalItems, language)
         }
         actions={
           <>
@@ -305,8 +317,8 @@ export function PostsPage() {
                 className={cn(
                   "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
                   density === "comfortable"
-                    ? "bg-surface text-text border border-border"
-                    : "text-text-secondary hover:text-text border border-transparent",
+                    ? "border border-border bg-surface text-text"
+                    : "border border-transparent text-text-secondary hover:text-text",
                 )}
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
@@ -319,8 +331,8 @@ export function PostsPage() {
                 className={cn(
                   "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
                   density === "compact"
-                    ? "bg-surface text-text border border-border"
-                    : "text-text-secondary hover:text-text border border-transparent",
+                    ? "border border-border bg-surface text-text"
+                    : "border border-transparent text-text-secondary hover:text-text",
                 )}
               >
                 <Grid2x2 className="h-3.5 w-3.5" />
@@ -346,230 +358,243 @@ export function PostsPage() {
         }
       />
 
-      {/* Telegram-style filter toolbar */}
+      {/* Full-bleed Telegram pinned filter bar */}
       <section
         aria-label={t("search")}
-        className="space-y-3 rounded-[14px] border border-border bg-surface p-3.5 sm:p-4"
+        className="-mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
       >
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-          {/* Debounced search input */}
-          <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary" />
-            <Input
-              type="search"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder={t("searchPostsPlaceholder")}
-              aria-label={t("search")}
-              className="pl-9 pr-8"
-            />
-            {searchInput ? (
-              <button
-                type="button"
-                aria-label={t("clear")}
-                onClick={() => {
-                  setSearchInput("");
-                  void navigate({
-                    search: (prev) => ({ ...prev, q: "", page: 1 }),
-                    replace: true,
-                  });
-                }}
-                className="tap-pressable absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[6px] text-text-secondary hover:bg-hover hover:text-text"
+        <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-2.5">
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+            {/* Debounced Telegram rounded-full search input */}
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary" />
+              <Input
+                type="search"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder={t("searchPostsPlaceholder")}
+                aria-label={t("search")}
+                className="h-9 rounded-full border-transparent bg-surface-2 pl-9 pr-8 focus-visible:border-accent focus-visible:bg-surface"
+              />
+              {searchInput ? (
+                <button
+                  type="button"
+                  aria-label={t("clear")}
+                  onClick={() => {
+                    setSearchInput("");
+                    void navigate({
+                      search: (prev) => ({ ...prev, q: "", page: 1 }),
+                      replace: true,
+                    });
+                  }}
+                  className="tap-pressable absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+
+            {/* Media kind pill tabs */}
+            <div
+              role="group"
+              aria-label={t("mediaType")}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-2 p-1"
+            >
+              {KIND_OPTIONS.map((option) => {
+                const active = search.kind === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updateFilter("kind", option.value)}
+                    className={cn(
+                      "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
+                      active
+                        ? "border border-border bg-surface text-text"
+                        : "border border-transparent text-text-secondary hover:text-text",
+                    )}
+                  >
+                    {t(option.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Layout filter pills */}
+            <div
+              role="group"
+              aria-label={t("layout")}
+              className="inline-flex items-center gap-1 rounded-full bg-surface-2 p-1"
+            >
+              {LAYOUT_OPTIONS.map((option) => {
+                const active = search.layout === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updateFilter("layout", option.value)}
+                    className={cn(
+                      "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
+                      active
+                        ? "border border-border bg-surface text-text"
+                        : "border border-transparent text-text-secondary hover:text-text",
+                    )}
+                  >
+                    {t(option.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Source filter dropdown */}
+            <div className="min-w-[180px] flex-1 sm:max-w-[240px]">
+              <Select
+                value={search.source}
+                onValueChange={(value) => updateFilter("source", value)}
+                options={sourceOptions}
+                aria-label={t("source")}
+                placeholder={t("allSources")}
+              />
+            </div>
+
+            {/* Sort dropdown */}
+            <div className="w-[160px]">
+              <Select
+                value={search.sort}
+                onValueChange={(value) => updateFilter("sort", value)}
+                options={sortOptions}
+                aria-label={t("sortOrder")}
+              />
+            </div>
+
+            {hasActiveFilters ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearAllFilters}
+                className="ml-auto text-tg-link hover:bg-accent-soft hover:text-tg-link"
               >
-                <X className="h-3.5 w-3.5" />
-              </button>
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{t("clearFilters")}</span>
+              </Button>
             ) : null}
           </div>
-
-          {/* Media kind pill tabs */}
-          <div
-            role="group"
-            aria-label={t("mediaType")}
-            className="inline-flex shrink-0 items-center gap-1 rounded-[10px] bg-surface-2 p-1"
-          >
-            {KIND_OPTIONS.map((option) => {
-              const active = search.kind === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => updateFilter("kind", option.value)}
-                  className={cn(
-                    "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
-                    active
-                      ? "bg-surface text-text border border-border"
-                      : "text-text-secondary hover:text-text border border-transparent",
-                  )}
-                >
-                  {t(option.labelKey)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 border-t border-border pt-3">
-          {/* Layout filter pills */}
-          <div
-            role="group"
-            aria-label={t("layout")}
-            className="inline-flex items-center gap-1 rounded-[10px] bg-surface-2 p-1"
-          >
-            {LAYOUT_OPTIONS.map((option) => {
-              const active = search.layout === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => updateFilter("layout", option.value)}
-                  className={cn(
-                    "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
-                    active
-                      ? "bg-surface text-text border border-border"
-                      : "text-text-secondary hover:text-text border border-transparent",
-                  )}
-                >
-                  {t(option.labelKey)}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Source filter dropdown */}
-          <div className="min-w-[180px] flex-1 sm:max-w-[240px]">
-            <Select
-              value={search.source}
-              onValueChange={(value) => updateFilter("source", value)}
-              options={sourceOptions}
-              aria-label={t("source")}
-              placeholder={t("allSources")}
-            />
-          </div>
-
-          {/* Sort dropdown */}
-          <div className="w-[160px]">
-            <Select
-              value={search.sort}
-              onValueChange={(value) => updateFilter("sort", value)}
-              options={sortOptions}
-              aria-label={t("sortOrder")}
-            />
-          </div>
-
-          {hasActiveFilters ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={clearAllFilters}
-              className="ml-auto"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>{t("clearFilters")}</span>
-            </Button>
-          ) : null}
         </div>
       </section>
 
-      {/* Posts grid */}
-      {isWaitingForRefill ? (
-        <LoadingState label={t("loading")} />
-      ) : visible.items.length === 0 ? (
-        <EmptyState
-          title={hasActiveFilters ? t("noPostsMatchFilters") : t("noPosts")}
-          icon={<FileText className="h-5 w-5" />}
-          action={
-            hasActiveFilters ? (
-              <Button variant="outline" size="sm" onClick={clearAllFilters}>
-                <RotateCcw className="h-4 w-4" />
-                <span>{t("clearFilters")}</span>
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={query.isFetching}
-                onClick={() => void query.refetch()}
-              >
-                <RefreshCw
-                  className={cn(
-                    "h-4 w-4",
-                    query.isFetching && "animate-spin motion-reduce:animate-none",
-                  )}
+      {/* Posts media bubbles over Telegram wallpaper */}
+      <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+        {isWaitingForRefill ? (
+          <LoadingState
+            label={t("loading")}
+            className="shadow-[var(--tg-bubble-shadow)]"
+          />
+        ) : visible.items.length === 0 ? (
+          <EmptyState
+            title={hasActiveFilters ? t("noPostsMatchFilters") : t("noPosts")}
+            icon={<FileText className="h-5 w-5" />}
+            className="shadow-[var(--tg-bubble-shadow)]"
+            action={
+              hasActiveFilters ? (
+                <Button variant="outline" size="sm" onClick={clearAllFilters}>
+                  <RotateCcw className="h-4 w-4" />
+                  <span>{t("clearFilters")}</span>
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={query.isFetching}
+                  onClick={() => void query.refetch()}
+                >
+                  <RefreshCw
+                    className={cn(
+                      "h-4 w-4",
+                      query.isFetching && "animate-spin motion-reduce:animate-none",
+                    )}
+                  />
+                  <span>{t("refresh")}</span>
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div
+            data-testid="posts-grid"
+            data-density={density}
+            className={cn(
+              "grid grid-cols-1 transition-opacity duration-150",
+              density === "compact"
+                ? "gap-3.5 sm:grid-cols-2 lg:grid-cols-3"
+                : "gap-5 xl:grid-cols-2",
+              query.isPlaceholderData && query.isFetching
+                ? "opacity-65"
+                : "opacity-100",
+            )}
+          >
+            {visible.items.map((group) => {
+              const paths = group.items.map((item) => item.path);
+              const groupKey = group.group_id || paths.join("|");
+              return (
+                <MediaGroupCard
+                  key={groupKey}
+                  group={group}
+                  density={density}
+                  actionsColumns={1}
+                  actions={
+                    <>
+                      <TelegramInlineRow columns={2}>
+                        <TelegramInlineButton
+                          tone="success"
+                          onClick={() => handleModerationAction(group, "ok")}
+                        >
+                          <Layers />
+                          <span className="truncate">{t("sendToBatch")}</span>
+                        </TelegramInlineButton>
+                        <TelegramInlineButton
+                          tone="scheduled"
+                          onClick={() => handleModerationAction(group, "schedule")}
+                        >
+                          <Clock />
+                          <span className="truncate">{t("schedule")}</span>
+                        </TelegramInlineButton>
+                      </TelegramInlineRow>
+                      <TelegramInlineRow columns={2}>
+                        <TelegramInlineButton
+                          tone="accent"
+                          externalGlyph
+                          onClick={() => handleModerationAction(group, "push")}
+                        >
+                          <Send />
+                          <span className="truncate">{t("pushNow")}</span>
+                        </TelegramInlineButton>
+                        <TelegramInlineButton
+                          tone="danger"
+                          onClick={() => handleModerationAction(group, "notok")}
+                        >
+                          <X />
+                          <span className="truncate">{t("reject")}</span>
+                        </TelegramInlineButton>
+                      </TelegramInlineRow>
+                    </>
+                  }
                 />
-                <span>{t("refresh")}</span>
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <div
-          data-testid="posts-grid"
-          data-density={density}
-          className={cn(
-            "grid grid-cols-1 transition-opacity duration-150",
-            density === "compact"
-              ? "gap-3 sm:grid-cols-2 lg:grid-cols-3"
-              : "gap-4 xl:grid-cols-2",
-            query.isPlaceholderData && query.isFetching ? "opacity-65" : "opacity-100",
-          )}
-        >
-          {visible.items.map((group) => {
-            const paths = group.items.map((item) => item.path);
-            const groupKey = group.group_id || paths.join("|");
-            return (
-              <MediaGroupCard
-                key={groupKey}
-                group={group}
-                density={density}
-                actions={
-                  <>
-                    <Button
-                      size="sm"
-                      variant="success"
-                      onClick={() => handleModerationAction(group, "ok")}
-                    >
-                      <Layers className="h-3.5 w-3.5" />
-                      <span>{t("sendToBatch")}</span>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => handleModerationAction(group, "schedule")}
-                    >
-                      <Clock className="h-3.5 w-3.5" />
-                      <span>{t("schedule")}</span>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleModerationAction(group, "push")}
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                      <span>{t("pushNow")}</span>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      onClick={() => handleModerationAction(group, "notok")}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      <span>{t("reject")}</span>
-                    </Button>
-                  </>
-                }
-              />
-            );
-          })}
-        </div>
-      )}
+              );
+            })}
+          </div>
+        )}
 
-      <Pagination
-        page={data.page}
-        totalPages={data.total_pages}
-        onPageChange={handlePageChange}
-      />
+        <Pagination
+          page={data.page}
+          totalPages={data.total_pages}
+          onPageChange={handlePageChange}
+          className="rounded-[14px] border border-border bg-surface/95 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm"
+        />
+      </div>
     </div>
   );
 }
