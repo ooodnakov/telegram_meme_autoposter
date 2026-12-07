@@ -4,7 +4,6 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-
 from telegram_auto_poster.web.app import CONFIG, app
 from telegram_auto_poster.web.auth import sign_telegram_data
 

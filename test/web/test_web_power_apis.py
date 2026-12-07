@@ -856,7 +856,7 @@ async def test_sse_stream_generator_change_detection_heartbeat_and_shutdown(mock
     emitted: list[str] = []
     async for chunk in web_app_module._event_stream_generator(
         fake_request,
-        poll_interval=0.01,
+        poll_interval=0.02,
         heartbeat_interval=0.01,
     ):
         emitted.append(chunk)

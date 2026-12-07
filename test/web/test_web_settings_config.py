@@ -51,6 +51,25 @@ def test_get_settings_config_returns_editable_fields_and_masks_secrets(
     assert body["config"]["schedule"] == {
         "quiet_hours_start": 22,
         "quiet_hours_end": 10,
+        "interval_minutes": 60,
+        "jitter_minutes": 0,
+        "low_queue_threshold": 3,
+        "low_queue_alert_enabled": True,
+    }
+    assert body["config"]["filter"] == {
+        "enabled": False,
+        "stop_words": [],
+        "stop_regex": "",
+        "skip_links": False,
+        "skip_buttons": False,
+        "skip_erid": True,
+    }
+    assert body["config"]["deduplication"] == {
+        "enabled": True,
+        "hamming_threshold": 5,
+    }
+    assert body["config"]["backlog"] == {
+        "auto_trash_days": 0,
     }
 
     raw_text = resp.text
@@ -108,7 +127,14 @@ def test_patch_settings_config_updates_ini_runtime_and_valkey(
     body = resp.json()
     assert body["status"] == "ok"
     assert body["config"]["telegram"]["target_channels"] == ["@chan_one", "-100999"]
-    assert body["config"]["schedule"] == {"quiet_hours_start": 23, "quiet_hours_end": 8}
+    assert body["config"]["schedule"] == {
+        "quiet_hours_start": 23,
+        "quiet_hours_end": 8,
+        "interval_minutes": 60,
+        "jitter_minutes": 0,
+        "low_queue_threshold": 3,
+        "low_queue_alert_enabled": True,
+    }
     assert body["config"]["ocr"] == {"enabled": False, "languages": "eng"}
     assert body["config"]["chats"]["selected_chats"] == ["@src_new"]
     assert web_app.TARGET_CHANNELS == ["@chan_one", "-100999"]

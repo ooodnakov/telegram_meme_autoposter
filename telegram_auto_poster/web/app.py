@@ -25,19 +25,18 @@ from typing import (
 from urllib.parse import urlparse
 from weakref import WeakKeyDictionary
 
-from fastapi import FastAPI, Form, HTTPException, Request, Response, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
     JSONResponse,
     RedirectResponse,
-    StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from miniopy_async.error import MinioException, S3Error
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -55,18 +54,41 @@ from telegram_auto_poster.config import (
     TRASH_PATH,
     VIDEOS_PATH,
     Config,
-    ConfigWriteError,
     get_config,
     get_config_path,
     get_env_overridden_fields,
     is_config_writable,
-    reload_config_if_changed,
-    update_config_ini,
+)
+from telegram_auto_poster.config import (
+    ConfigWriteError as ConfigWriteError,
+)
+from telegram_auto_poster.config import (
+    reload_config_if_changed as reload_config_if_changed,
+)
+from telegram_auto_poster.config import (
+    update_config_ini as update_config_ini,
+)
+from telegram_auto_poster.media.photo import (
+    add_watermark_to_image as add_watermark_to_image,
+)
+from telegram_auto_poster.media.video import (
+    POSTERS_PATH,
+    video_poster_object_name,
+)
+from telegram_auto_poster.media.video import (
+    add_watermark_to_video as add_watermark_to_video,
+)
+from telegram_auto_poster.media.video import (
+    generate_video_poster as generate_video_poster,
 )
 from telegram_auto_poster.utils.channel_analytics import (
     get_cached_channel_analytics,
-    get_channel_analytics_history,
-    get_channel_analytics_history_count,
+)
+from telegram_auto_poster.utils.channel_analytics import (
+    get_channel_analytics_history as get_channel_analytics_history,
+)
+from telegram_auto_poster.utils.channel_analytics import (
+    get_channel_analytics_history_count as get_channel_analytics_history_count,
 )
 from telegram_auto_poster.utils.db import (
     EVENT_HISTORY_LIMIT,
@@ -101,7 +123,18 @@ from telegram_auto_poster.utils.general import (
     send_media_to_telegram,
 )
 from telegram_auto_poster.utils.jobs import job_manager
-from telegram_auto_poster.utils.scheduler import find_next_available_slot
+from telegram_auto_poster.utils.scheduler import (
+    find_next_available_slot,
+)
+from telegram_auto_poster.utils.scheduler import (
+    get_schedule_pause_state as get_schedule_pause_state,
+)
+from telegram_auto_poster.utils.scheduler import (
+    reorder_scheduled_posts as reorder_scheduled_posts,
+)
+from telegram_auto_poster.utils.scheduler import (
+    set_schedule_pause as set_schedule_pause,
+)
 from telegram_auto_poster.utils.stats import stats
 from telegram_auto_poster.utils.storage import build_submission_search_text, storage
 from telegram_auto_poster.utils.timezone import UTC, now_utc, parse_to_utc_timestamp
@@ -111,12 +144,15 @@ from telegram_auto_poster.utils.trash import (
     purge_expired_trash,
     restore_from_trash,
 )
-from telegram_auto_poster.web.auth import validate_telegram_login
+from telegram_auto_poster.web.auth import (
+    validate_telegram_login as validate_telegram_login,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIR = REPO_ROOT / "frontend"
 FRONTEND_DIST_DIR = FRONTEND_DIR / "dist"
 FRONTEND_INDEX = FRONTEND_DIST_DIR / "index.html"
+WATERMARKS_DIR = Path("watermarks")
 
 LANGUAGES: dict[str, str] = {
     "ru": "Русский",
@@ -132,6 +168,7 @@ SPA_PUBLIC_PATHS = {
     "/language",
     "/health",
     "/api/config",
+    "/api/public-config",
     "/favicon.ico",
     "/robots.txt",
     "/placeholder.svg",
@@ -141,7 +178,7 @@ SPA_PUBLIC_PATHS = {
     "/icon-512.png",
 }
 SPA_PUBLIC_PREFIXES = ("/assets",)
-SPA_RESERVED_PREFIXES = ("api/", "assets/", "pydoc/")
+SPA_RESERVED_PREFIXES = ("api/", "assets/", "pydoc/", "media/")
 SPA_RESERVED_PATHS = {
     "auth",
     "logout",
@@ -194,6 +231,15 @@ ALLOWED_PYDOC_MODULES = frozenset(
         "telegram_auto_poster.web",
         "telegram_auto_poster.web.app",
         "telegram_auto_poster.web.auth",
+        "telegram_auto_poster.web.routers",
+        "telegram_auto_poster.web.routers.auth",
+        "telegram_auto_poster.web.routers.events",
+        "telegram_auto_poster.web.routers.jobs",
+        "telegram_auto_poster.web.routers.media",
+        "telegram_auto_poster.web.routers.queue",
+        "telegram_auto_poster.web.routers.settings",
+        "telegram_auto_poster.web.routers.stats",
+        "telegram_auto_poster.web.routers.upload",
     }
 )
 METADATA_LOOKUP_BATCH_SIZE = 50
@@ -259,6 +305,27 @@ class PathListRequest(BaseModel):
     paths: list[str] = Field(default_factory=list)
 
 
+class PurgeStaleRequest(BaseModel):
+    """JSON payload for purging stale pending media items into trash."""
+
+    older_than_days: int = Field(ge=1, le=3650)
+
+
+class QueuePauseRequest(BaseModel):
+    """JSON payload for updating scheduled auto-posting pause state."""
+
+    paused: bool
+    duration_hours: float | None = Field(default=None, gt=0, le=8760)
+    until_tomorrow: bool = False
+    indefinite: bool = False
+
+
+class QueueReorderRequest(BaseModel):
+    """JSON payload for reordering scheduled queue entries."""
+
+    paths: list[str] = Field(default_factory=list)
+
+
 class LanguageRequest(BaseModel):
     """JSON payload for changing dashboard language."""
 
@@ -300,6 +367,28 @@ class BotSettingsPatch(_StrictSettingsModel):
 class ScheduleSettingsPatch(_StrictSettingsModel):
     quiet_hours_start: int | None = Field(default=None, ge=0, le=23)
     quiet_hours_end: int | None = Field(default=None, ge=0, le=23)
+    interval_minutes: int | None = Field(default=None, ge=5, le=1440)
+    jitter_minutes: int | None = Field(default=None, ge=0, le=60)
+    low_queue_threshold: int | None = Field(default=None, ge=0, le=100)
+    low_queue_alert_enabled: bool | None = None
+
+
+class FilterSettingsPatch(_StrictSettingsModel):
+    enabled: bool | None = None
+    stop_words: list[str] | None = None
+    stop_regex: str | None = None
+    skip_links: bool | None = None
+    skip_buttons: bool | None = None
+    skip_erid: bool | None = None
+
+
+class DeduplicationSettingsPatch(_StrictSettingsModel):
+    enabled: bool | None = None
+    hamming_threshold: int | None = Field(default=None, ge=0, le=32)
+
+
+class BacklogSettingsPatch(_StrictSettingsModel):
+    auto_trash_days: int | None = Field(default=None, ge=0, le=3650)
 
 
 class AnalyticsSettingsPatch(_StrictSettingsModel):
@@ -351,6 +440,9 @@ class ConfigSettingsUpdateRequest(_StrictSettingsModel):
     chats: ChatsSettingsPatch | None = None
     bot: BotSettingsPatch | None = None
     schedule: ScheduleSettingsPatch | None = None
+    filter: FilterSettingsPatch | None = None
+    deduplication: DeduplicationSettingsPatch | None = None
+    backlog: BacklogSettingsPatch | None = None
     analytics: AnalyticsSettingsPatch | None = None
     trash: TrashSettingsPatch | None = None
     rate_limit: RateLimitSettingsPatch | None = None
@@ -1041,6 +1133,64 @@ def _sanitize_posts_sort(value: str) -> str:
     return "newest"
 
 
+def _sanitize_posts_age(value: str) -> str:
+    """Return a supported age-bucket filter for posts."""
+
+    if value in {"24h", "7d", "30d", "older_30d"}:
+        return value
+    return "all"
+
+
+def _parse_utc_datetime(value: object) -> datetime.datetime | None:
+    """Parse an ISO timestamp string or datetime into an aware UTC datetime."""
+
+    if isinstance(value, datetime.datetime):
+        dt = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            dt = datetime.datetime.fromisoformat(value.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+async def _stat_object_last_modified(path: str) -> datetime.datetime | None:
+    """Return an object's ``last_modified`` UTC timestamp from MinIO stat."""
+
+    try:
+        stat = await storage.client.stat_object(
+            bucket_name=BUCKET_MAIN, object_name=path
+        )
+    except Exception:
+        return None
+    return _parse_utc_datetime(getattr(stat, "last_modified", None))
+
+
+def _resolve_group_timestamp(
+    group: Mapping[str, object], group_items: Sequence[object]
+) -> datetime.datetime | None:
+    """Resolve the newest UTC timestamp for a post group."""
+
+    for key in ("timestamp", "created_at", "last_modified"):
+        parsed = _parse_utc_datetime(group.get(key))
+        if parsed is not None:
+            return parsed
+    item_dates: list[datetime.datetime] = []
+    for item in group_items:
+        if not isinstance(item, Mapping):
+            continue
+        for key in ("timestamp", "created_at", "last_modified"):
+            parsed = _parse_utc_datetime(item.get(key))
+            if parsed is not None:
+                item_dates.append(parsed)
+                break
+    return max(item_dates) if item_dates else None
+
+
 def _normalize_posts_source(value: str) -> str | None:
     """Return a normalized exact-match source filter."""
 
@@ -1057,6 +1207,7 @@ def _group_matches_posts_filters(
     kind: str,
     layout: str,
     source: str | None,
+    age: str = "all",
 ) -> bool:
     """Return whether ``group`` matches the requested posts filters."""
 
@@ -1076,6 +1227,20 @@ def _group_matches_posts_filters(
         if not any(
             isinstance(item, dict) and item.get("kind") == kind for item in group_items
         ):
+            return False
+
+    if age != "all":
+        group_dt = _resolve_group_timestamp(group, group_items)
+        if group_dt is None:
+            return False
+        now = now_utc()
+        if age == "24h" and group_dt < now - datetime.timedelta(hours=24):
+            return False
+        if age == "7d" and group_dt < now - datetime.timedelta(days=7):
+            return False
+        if age == "30d" and group_dt < now - datetime.timedelta(days=30):
+            return False
+        if age == "older_30d" and group_dt >= now - datetime.timedelta(days=30):
             return False
 
     normalized_query = query.strip().casefold()
@@ -1111,6 +1276,7 @@ def _filter_posts_groups(
     kind: str,
     layout: str,
     source: str | None,
+    age: str = "all",
 ) -> list[dict[str, object]]:
     """Return posts filtered by the dashboard controls."""
 
@@ -1123,6 +1289,7 @@ def _filter_posts_groups(
             kind=kind,
             layout=layout,
             source=source,
+            age=age,
         )
     ]
 
@@ -1410,13 +1577,41 @@ async def _collect_post_summary_groups(
     return filtered
 
 
+async def _list_poster_objects() -> set[str]:
+    """Return all available ``posters/*.webp`` object keys in MinIO."""
+
+    try:
+        poster_paths = await storage.list_files(BUCKET_MAIN, prefix=f"{POSTERS_PATH}/")
+    except Exception:
+        logger.debug("Failed to list video posters from storage", exc_info=True)
+        return set()
+    return {path for path in poster_paths if isinstance(path, str)}
+
+
+def _poster_url_for_item(
+    path: str, kind: str, existing_posters: set[str]
+) -> str | None:
+    """Return ``/media/posters/<stem>.webp`` when ``path`` is a video with a poster."""
+
+    if kind != "video":
+        return None
+    try:
+        poster_key = video_poster_object_name(path)
+    except ValueError:
+        return None
+    if poster_key in existing_posters:
+        return f"/media/{poster_key}"
+    return None
+
+
 async def _hydrate_post_groups(
     groups: Sequence[dict[str, object]],
 ) -> list[dict[str, object]]:
-    """Attach presigned URLs to all selected groups in one concurrent pass."""
+    """Attach presigned URLs and video poster URLs to selected groups concurrently."""
 
     group_valid_items: list[list[dict[str, object]]] = []
     flat_paths: list[str] = []
+    has_video = False
     for group in groups:
         raw_items = group.get("items")
         group_items = raw_items if isinstance(raw_items, list) else []
@@ -1426,13 +1621,27 @@ async def _hydrate_post_groups(
             if isinstance(item, dict) and isinstance(item.get("path"), str)
         ]
         group_valid_items.append(valid_items)
-        flat_paths.extend(str(item["path"]) for item in valid_items)
+        for item in valid_items:
+            flat_paths.append(str(item["path"]))
+            if item.get("kind") == "video":
+                has_video = True
 
-    flat_urls = (
-        await asyncio.gather(*[storage.get_presigned_url(path) for path in flat_paths])
-        if flat_paths
-        else []
-    )
+    if flat_paths:
+        if has_video:
+            flat_urls, existing_posters = await asyncio.gather(
+                asyncio.gather(
+                    *[storage.get_presigned_url(path) for path in flat_paths]
+                ),
+                _list_poster_objects(),
+            )
+        else:
+            flat_urls = await asyncio.gather(
+                *[storage.get_presigned_url(path) for path in flat_paths]
+            )
+            existing_posters = set()
+    else:
+        flat_urls = []
+        existing_posters = set()
 
     hydrated_groups: list[dict[str, object]] = []
     url_cursor = 0
@@ -1444,17 +1653,22 @@ async def _hydrate_post_groups(
         for item, url in zip(valid_items, urls):
             if not url:
                 continue
+            item_kind = str(item["kind"])
             hydrated_item: dict[str, object] = {
                 "path": item["path"],
                 "name": item["name"],
                 "url": url,
                 "mime_type": item.get("mime_type"),
-                "kind": item["kind"],
+                "kind": item_kind,
                 "caption": item.get("caption"),
                 "source": item.get("source"),
                 "group_id": item.get("group_id"),
                 "include_attribution": item.get("include_attribution"),
             }
+            if item_kind == "video":
+                hydrated_item["poster_url"] = _poster_url_for_item(
+                    str(item["path"]), item_kind, existing_posters
+                )
             if "trashed_at" in item or "expires_at" in item:
                 hydrated_item["trashed_at"] = item.get("trashed_at")
                 hydrated_item["expires_at"] = item.get("expires_at")
@@ -1874,33 +2088,45 @@ async def _get_queue_payload(
         get_scheduled_posts, offset=offset, limit=per_page
     )
     paths = [path for path, _ in raw_posts]
-    urls, meta_pairs = (
-        await asyncio.gather(
-            asyncio.gather(*[storage.get_presigned_url(path) for path in paths]),
-            _get_metas_for_paths(paths),
-        )
-        if paths
-        else ([], [])
-    )
+    has_video = any(_media_kind(path) == "video" for path in paths)
+    if paths:
+        if has_video:
+            urls, meta_pairs, existing_posters = await asyncio.gather(
+                asyncio.gather(*[storage.get_presigned_url(path) for path in paths]),
+                _get_metas_for_paths(paths),
+                _list_poster_objects(),
+            )
+        else:
+            urls, meta_pairs = await asyncio.gather(
+                asyncio.gather(*[storage.get_presigned_url(path) for path in paths]),
+                _get_metas_for_paths(paths),
+            )
+            existing_posters = set()
+    else:
+        urls, meta_pairs, existing_posters = [], [], set()
     items: list[dict[str, object]] = []
     for (path, ts), url, (_, meta) in zip(raw_posts, urls, meta_pairs):
         if not url:
             continue
         dt = datetime.datetime.fromtimestamp(ts, tz=UTC)
-        items.append(
-            {
-                "path": path,
-                "name": os.path.basename(path),
-                "url": url,
-                "mime_type": mimetypes.guess_type(path)[0],
-                "kind": _media_kind(path),
-                "caption": meta.get("caption") if meta else None,
-                "source": meta.get("source") if meta else None,
-                "include_attribution": _resolve_include_attribution(meta),
-                "scheduled_at": dt.isoformat(),
-                "scheduled_ts": ts,
-            }
-        )
+        item_kind = _media_kind(path)
+        entry: dict[str, object] = {
+            "path": path,
+            "name": os.path.basename(path),
+            "url": url,
+            "mime_type": mimetypes.guess_type(path)[0],
+            "kind": item_kind,
+            "caption": meta.get("caption") if meta else None,
+            "source": meta.get("source") if meta else None,
+            "include_attribution": _resolve_include_attribution(meta),
+            "scheduled_at": dt.isoformat(),
+            "scheduled_ts": ts,
+        }
+        if item_kind == "video":
+            entry["poster_url"] = _poster_url_for_item(
+                path, item_kind, existing_posters
+            )
+        items.append(entry)
 
     return {
         "items": items,
@@ -2003,6 +2229,9 @@ async def _get_stats_payload() -> dict[str, object]:
         "deliveries_per_post_24h": (deliveries_today / published_today)
         if published_today
         else 0.0,
+        "filtered_ads": int(
+            daily.get("filtered_ads", total.get("filtered_ads", 0)) or 0
+        ),
         "telegram_channel_analytics": telegram_channel_analytics,
     }
 
@@ -2951,8 +3180,16 @@ async def _schedule_post(path: str) -> str:
     """Move a processed post into the next available scheduled slot."""
 
     scheduled_posts = await run_in_threadpool(get_scheduled_posts)
+    sched_cfg = getattr(get_config(), "schedule", None)
+    interval_minutes = int(getattr(sched_cfg, "interval_minutes", 60) or 60)
+    jitter_minutes = int(getattr(sched_cfg, "jitter_minutes", 0) or 0)
     next_slot = find_next_available_slot(
-        now_utc(), scheduled_posts, QUIET_START, QUIET_END
+        now_utc(),
+        scheduled_posts,
+        QUIET_START,
+        QUIET_END,
+        interval_minutes=interval_minutes,
+        jitter_minutes=jitter_minutes,
     )
     return await _schedule_post_at(path, int(next_slot.timestamp()))
 
@@ -3184,397 +3421,6 @@ def _parse_telegram_user_id(data: Mapping[str, object]) -> int | None:
     return _optional_int(data.get("id"))
 
 
-@app.get("/health", response_class=JSONResponse)
-async def health_check() -> JSONResponse:
-    """Fast liveness endpoint with bounded internal dependency check."""
-
-    valkey_status = "ok"
-    try:
-        client = get_async_redis_client()
-        pong = await asyncio.wait_for(
-            client.ping(), timeout=HEALTH_CHECK_TIMEOUT_SECONDS
-        )
-        if not pong:
-            valkey_status = "unavailable"
-    except Exception:
-        valkey_status = "unavailable"
-
-    overall_status = "ok" if valkey_status == "ok" else "degraded"
-    return JSONResponse(
-        {
-            "status": overall_status,
-            "checks": {"valkey": valkey_status},
-        }
-    )
-
-
-@app.get("/api/config", response_class=JSONResponse)
-async def api_config() -> JSONResponse:
-    """Return public frontend bootstrap configuration."""
-
-    return JSONResponse(
-        {
-            "botUsername": CONFIG.bot.bot_username,
-            "defaultLanguage": CONFIG.i18n.default,
-        }
-    )
-
-
-@app.post("/auth", response_class=JSONResponse)
-async def auth_post(request: Request) -> Response:
-    """Validate Telegram login payload and establish a session."""
-
-    try:
-        data = await request.json()
-    except (ValueError, json.JSONDecodeError):
-        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid JSON")
-    if not isinstance(data, dict):
-        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid data")
-    if not validate_telegram_login(data, CONFIG.bot.bot_token.get_secret_value()):
-        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid data")
-    user_id = _parse_telegram_user_id(data)
-    if user_id is None:
-        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid id")
-    if user_id not in (CONFIG.bot.admin_ids or []):
-        return Response(status_code=status.HTTP_403_FORBIDDEN, content="Unauthorized")
-
-    received_hash = str(data.get("hash", ""))
-    try:
-        consumed = await _consume_telegram_auth_hash(received_hash)
-    except ValkeyError:
-        logger.error("Valkey unavailable during Telegram auth replay check")
-        return Response(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content="Authentication service unavailable",
-        )
-    if not consumed:
-        return Response(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content="Auth payload already used",
-        )
-
-    _establish_admin_session(request, user_id, data)
-    return JSONResponse({"status": "ok"})
-
-
-@app.get("/auth", response_class=HTMLResponse)
-async def auth_get(request: Request) -> Response:
-    """Validate Telegram login payload and establish a session."""
-
-    data: dict[str, str | int] = dict(request.query_params)
-    if not data:
-        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Missing data")
-    if not validate_telegram_login(data, CONFIG.bot.bot_token.get_secret_value()):
-        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid data")
-    user_id = _parse_telegram_user_id(data)
-    if user_id is None:
-        return Response(status_code=status.HTTP_400_BAD_REQUEST, content="Invalid id")
-    if user_id not in (CONFIG.bot.admin_ids or []):
-        return Response(status_code=status.HTTP_403_FORBIDDEN, content="Unauthorized")
-
-    received_hash = str(data.get("hash", ""))
-    try:
-        consumed = await _consume_telegram_auth_hash(received_hash)
-    except ValkeyError:
-        logger.error("Valkey unavailable during Telegram auth replay check")
-        return Response(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content="Authentication service unavailable",
-        )
-    if not consumed:
-        return Response(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content="Auth payload already used",
-        )
-
-    _establish_admin_session(request, user_id, data)
-    return HTMLResponse(
-        """
-        <!doctype html>
-        <html>
-          <body>
-            <script>
-              try {
-                if (window.opener) {
-                  window.opener.location.reload();
-                  window.close();
-                } else {
-                  window.location.href = "/";
-                }
-              } catch (err) {
-                window.location.href = "/";
-              }
-            </script>
-            Authentication complete.
-          </body>
-        </html>
-        """.strip()
-    )
-
-
-@app.post("/logout")
-async def logout_post(request: Request) -> Response:
-    """Clear the current session for API callers."""
-
-    request.session.clear()
-    return JSONResponse({"status": "ok"})
-
-
-@app.post("/language")
-async def change_language(
-    request: Request,
-    lang: str = Form(...),
-    next_url: str = Form(alias="next", default="/"),
-) -> Response:
-    """Persist the selected language in the session and redirect back."""
-
-    if lang not in LANGUAGES:
-        return JSONResponse(
-            {"status": "error", "detail": "invalid language"},
-            status_code=400,
-        )
-    request.session["language"] = lang
-    if _is_background_request(request):
-        return JSONResponse({"status": "ok", "language": lang})
-    return RedirectResponse(
-        url=_safe_redirect_target(next_url),
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
-
-
-@app.get("/api/session")
-async def api_session(request: Request) -> JSONResponse:
-    """Return the authenticated admin session."""
-
-    return JSONResponse(_session_payload(request))
-
-
-@app.post("/api/session/language")
-async def api_session_language(
-    request: Request, payload: LanguageRequest
-) -> JSONResponse:
-    """Update the dashboard language."""
-
-    if payload.language not in LANGUAGES:
-        raise HTTPException(status_code=400, detail="invalid language")
-    request.session["language"] = payload.language
-    return JSONResponse({"status": "ok", "language": payload.language})
-
-
-@app.get("/api/dashboard")
-async def api_dashboard() -> JSONResponse:
-    """Return dashboard counts and recent events."""
-
-    return JSONResponse(await _get_dashboard_payload())
-
-
-@app.get("/api/suggestions")
-async def api_suggestions(page: int = 1, sort: str = "newest") -> JSONResponse:
-    """Return paginated suggestions awaiting review."""
-
-    sanitized_sort = _sanitize_posts_sort(sort)
-    suggestions = await _collect_post_summary_groups(True)
-    sorted_suggestions = _sort_posts_groups(suggestions, sanitized_sort)
-    count = len(sorted_suggestions)
-    page, total_pages, offset = _paginate(count, page, ITEMS_PER_PAGE)
-    items = await _hydrate_post_groups(
-        sorted_suggestions[offset : offset + ITEMS_PER_PAGE]
-    )
-    return JSONResponse(
-        {
-            "items": items,
-            "page": page,
-            "per_page": ITEMS_PER_PAGE,
-            "total_pages": total_pages,
-            "total_items": count,
-            "sort": sanitized_sort,
-        }
-    )
-
-
-@app.get("/api/posts")
-async def api_posts(
-    page: int = 1,
-    q: str = "",
-    kind: str = "all",
-    layout: str = "all",
-    source: str = "all",
-    sort: str = "newest",
-) -> JSONResponse:
-    """Return paginated processed posts awaiting publication."""
-
-    sanitized_kind = _sanitize_posts_kind(kind)
-    sanitized_layout = _sanitize_posts_layout(layout)
-    normalized_source = _normalize_posts_source(source)
-    sanitized_sort = _sanitize_posts_sort(sort)
-    normalized_query = q.strip()
-
-    posts = await _collect_post_summary_groups(False)
-    sources = sorted(
-        {
-            source_name
-            for post in posts
-            for source_name in [post.get("source")]
-            if isinstance(source_name, str) and source_name
-        }
-    )
-    filtered_posts = _sort_posts_groups(
-        _filter_posts_groups(
-            posts,
-            query=normalized_query,
-            kind=sanitized_kind,
-            layout=sanitized_layout,
-            source=normalized_source,
-        ),
-        sanitized_sort,
-    )
-    count = len(filtered_posts)
-    page, total_pages, offset = _paginate(count, page, ITEMS_PER_PAGE)
-    items = await _hydrate_post_groups(filtered_posts[offset : offset + ITEMS_PER_PAGE])
-    return JSONResponse(
-        {
-            "items": items,
-            "page": page,
-            "per_page": ITEMS_PER_PAGE,
-            "total_pages": total_pages,
-            "total_items": count,
-            "filters": {
-                "q": normalized_query,
-                "kind": sanitized_kind,
-                "layout": sanitized_layout,
-                "source": normalized_source or "all",
-                "sort": sanitized_sort,
-                "sources": sources,
-            },
-        }
-    )
-
-
-@app.get("/api/batch")
-async def api_batch(page: int = 1) -> JSONResponse:
-    """Return paginated batch groups."""
-
-    groups = await _collect_batch_summary_groups()
-    count = len(groups)
-    page, total_pages, offset = _paginate(count, page, ITEMS_PER_PAGE)
-    items = await _hydrate_post_groups(groups[offset : offset + ITEMS_PER_PAGE])
-    return JSONResponse(
-        {
-            "items": items,
-            "page": page,
-            "per_page": ITEMS_PER_PAGE,
-            "total_pages": total_pages,
-            "total_items": count,
-        }
-    )
-
-
-@app.get("/api/trash")
-async def api_trash(page: int = 1) -> JSONResponse:
-    """Return paginated trash groups."""
-
-    groups = await _collect_trash_summary_groups(purge=True)
-    count = len(groups)
-    page, total_pages, offset = _paginate(count, page, ITEMS_PER_PAGE)
-    items = await _hydrate_post_groups(groups[offset : offset + ITEMS_PER_PAGE])
-    return JSONResponse(
-        {
-            "items": items,
-            "page": page,
-            "per_page": ITEMS_PER_PAGE,
-            "total_pages": total_pages,
-            "total_items": count,
-        }
-    )
-
-
-@app.get("/api/queue")
-async def api_queue(page: int = 1) -> JSONResponse:
-    """Return paginated queue items."""
-
-    return JSONResponse(await _get_queue_payload(page=page))
-
-
-@app.get("/api/events")
-async def api_events(
-    page: int = 1,
-    q: str | None = None,
-    origin: str | None = None,
-) -> JSONResponse:
-    """Return paginated administrative events."""
-
-    return JSONResponse(await _get_events_payload(page=page, q=q, origin=origin))
-
-
-@app.get("/api/stats")
-async def api_stats() -> JSONResponse:
-    """Return analytics and runtime statistics."""
-
-    return JSONResponse(await _get_stats_payload())
-
-
-@app.get("/api/stats/telegram/history")
-async def api_telegram_analytics_history(
-    page: int = 1, per_page: int = 100
-) -> JSONResponse:
-    """Return a paginated history of automatically collected Telegram stats."""
-
-    page = max(page, 1)
-    per_page = min(max(per_page, 1), 500)
-    count, items = await asyncio.gather(
-        get_channel_analytics_history_count(),
-        get_channel_analytics_history(offset=(page - 1) * per_page, limit=per_page),
-    )
-    return JSONResponse(
-        {
-            "items": items,
-            "page": page,
-            "per_page": per_page,
-            "total_items": count,
-            "total_pages": max(1, (count + per_page - 1) // per_page),
-        }
-    )
-
-
-@app.get("/api/stats/telegram/history/export")
-async def api_export_telegram_analytics_history() -> Response:
-    """Download the complete Telegram analytics history as a JSON document."""
-
-    exported_at = now_utc()
-    total = await get_channel_analytics_history_count()
-
-    async def stream_export():
-        yield '{"exported_at":'
-        yield json.dumps(exported_at.isoformat())
-        yield ',"snapshots":['
-        first = True
-        page_size = 100
-        for offset in range(0, total, page_size):
-            items = await get_channel_analytics_history(
-                offset=offset, limit=min(page_size, total - offset)
-            )
-            for item in items:
-                if not first:
-                    yield ","
-                yield json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-                first = False
-        yield "]}"
-
-    filename = f"telegram-analytics-{exported_at:%Y%m%dT%H%M%SZ}.json"
-    return StreamingResponse(
-        stream_export(),
-        media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-@app.get("/api/jobs")
-async def api_jobs() -> JSONResponse:
-    """Return administrative job states."""
-
-    return JSONResponse({"items": await job_manager.list_jobs()})
-
-
 def _sync_web_globals_from_config(cfg: Config) -> None:
     """Keep web module-level publishing/schedule globals synchronized with ``Config``."""
 
@@ -3609,6 +3455,11 @@ def _is_secret_configured(secret: SecretStr | str | None) -> bool:
 def _serialize_editable_config(cfg: Config) -> dict[str, object]:
     """Serialize safe editable config sections without exposing secrets."""
 
+    sched = getattr(cfg, "schedule", None)
+    filt = getattr(cfg, "filter", None)
+    dedup = getattr(cfg, "deduplication", None)
+    backlog = getattr(cfg, "backlog", None)
+
     return {
         "telegram": {
             "target_channels": list(cfg.telegram.target_channels),
@@ -3622,8 +3473,29 @@ def _serialize_editable_config(cfg: Config) -> dict[str, object]:
             "prompt_target_channel": cfg.bot.prompt_target_channel,
         },
         "schedule": {
-            "quiet_hours_start": cfg.schedule.quiet_hours_start,
-            "quiet_hours_end": cfg.schedule.quiet_hours_end,
+            "quiet_hours_start": getattr(sched, "quiet_hours_start", 22),
+            "quiet_hours_end": getattr(sched, "quiet_hours_end", 10),
+            "interval_minutes": int(getattr(sched, "interval_minutes", 60) or 60),
+            "jitter_minutes": int(getattr(sched, "jitter_minutes", 0) or 0),
+            "low_queue_threshold": int(getattr(sched, "low_queue_threshold", 3) or 0),
+            "low_queue_alert_enabled": bool(
+                getattr(sched, "low_queue_alert_enabled", True)
+            ),
+        },
+        "filter": {
+            "enabled": bool(getattr(filt, "enabled", False)),
+            "stop_words": list(getattr(filt, "stop_words", []) or []),
+            "stop_regex": str(getattr(filt, "stop_regex", "") or ""),
+            "skip_links": bool(getattr(filt, "skip_links", False)),
+            "skip_buttons": bool(getattr(filt, "skip_buttons", False)),
+            "skip_erid": bool(getattr(filt, "skip_erid", True)),
+        },
+        "deduplication": {
+            "enabled": bool(getattr(dedup, "enabled", True)),
+            "hamming_threshold": int(getattr(dedup, "hamming_threshold", 5) or 0),
+        },
+        "backlog": {
+            "auto_trash_days": int(getattr(backlog, "auto_trash_days", 0) or 0),
         },
         "analytics": {
             "enabled": cfg.analytics.enabled,
@@ -3682,576 +3554,8 @@ def _build_config_settings_payload(
     return payload
 
 
-@app.get("/api/settings/channels")
-async def api_settings_channels() -> JSONResponse:
-    """Return the monitored source channels from ``config.ini``."""
-
-    changed, cfg = await run_in_threadpool(reload_config_if_changed)
-    if changed:
-        _sync_web_globals_from_config(cfg)
-    writable, writable_error = is_config_writable()
-    return JSONResponse(
-        {
-            "selected_chats": list(cfg.chats.selected_chats),
-            "config_path": get_config_path(),
-            "writable": writable,
-            "writable_error": writable_error,
-        }
-    )
-
-
-@app.post("/api/settings/channels")
-async def api_settings_channels_update(
-    request: Request, payload: ChannelSettingsRequest
-) -> JSONResponse:
-    """Persist the monitored source channel list directly to ``config.ini``."""
-
-    normalized = _normalize_string_tokens(payload.selected_chats)
-    try:
-        updated_cfg = await run_in_threadpool(
-            update_config_ini,
-            {"Chats": {"selected_chats": ", ".join(normalized)}},
-        )
-    except ConfigWriteError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=str(exc),
-        ) from exc
-    except (ValidationError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
-
-    _sync_web_globals_from_config(updated_cfg)
-    selected_chats = list(updated_cfg.chats.selected_chats)
-    writable, writable_error = is_config_writable()
-
-    await _record_event(
-        "settings_update_channels",
-        origin="settings",
-        request=request,
-        extra={"selected_chats": selected_chats},
-    )
-    return JSONResponse(
-        {
-            "status": "ok",
-            "selected_chats": selected_chats,
-            "config_path": get_config_path(),
-            "writable": writable,
-            "writable_error": writable_error,
-        }
-    )
-
-
-@app.get("/api/settings/config")
-async def api_settings_config() -> JSONResponse:
-    """Return editable operational settings from ``config.ini`` without secrets."""
-
-    changed, cfg = await run_in_threadpool(reload_config_if_changed)
-    if changed:
-        _sync_web_globals_from_config(cfg)
-    return JSONResponse(_build_config_settings_payload(cfg))
-
-
 def _format_bool_ini(value: bool) -> str:
     return "true" if value else "false"
-
-
-@app.patch("/api/settings/config")
-async def api_settings_config_update(
-    request: Request, payload: ConfigSettingsUpdateRequest
-) -> JSONResponse:
-    """Validate and persist editable settings into ``config.ini`` and live runtime."""
-
-    ini_updates: dict[str, dict[str, str]] = {}
-    audit_fields: list[str] = []
-
-    def _set(section: str, key: str, value: str, *, audit_key: str) -> None:
-        ini_updates.setdefault(section, {})[key] = value
-        audit_fields.append(audit_key)
-
-    if payload.telegram is not None:
-        if payload.telegram.target_channels is not None:
-            channels = _normalize_string_tokens(payload.telegram.target_channels)
-            if not channels:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="At least one target channel is required",
-                )
-            _set(
-                "Telegram",
-                "target_channels",
-                ", ".join(channels),
-                audit_key="telegram.target_channels",
-            )
-
-    if payload.chats is not None:
-        if payload.chats.selected_chats is not None:
-            selected_chats = _normalize_string_tokens(payload.chats.selected_chats)
-            _set(
-                "Chats",
-                "selected_chats",
-                ", ".join(selected_chats),
-                audit_key="chats.selected_chats",
-            )
-        if payload.chats.luba_chat is not None:
-            luba = payload.chats.luba_chat.strip()
-            if not luba:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="luba_chat cannot be empty",
-                )
-            _set("Chats", "luba_chat", luba, audit_key="chats.luba_chat")
-
-    if payload.bot is not None:
-        if payload.bot.admin_ids is not None:
-            deduped_admins: list[int] = []
-            seen_admins: set[int] = set()
-            for uid in payload.bot.admin_ids:
-                if uid <= 0:
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                        detail="Admin IDs must be positive integers",
-                    )
-                if uid not in seen_admins:
-                    seen_admins.add(uid)
-                    deduped_admins.append(uid)
-            if not deduped_admins:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="At least one admin ID is required",
-                )
-            current_uid = request.session.get("user_id")
-            if isinstance(current_uid, int) and current_uid not in seen_admins:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="Cannot remove your own admin ID from admin_ids",
-                )
-            _set(
-                "Bot",
-                "admin_ids",
-                ", ".join(str(uid) for uid in deduped_admins),
-                audit_key="bot.admin_ids",
-            )
-        if payload.bot.prompt_target_channel is not None:
-            _set(
-                "Bot",
-                "prompt_target_channel",
-                _format_bool_ini(payload.bot.prompt_target_channel),
-                audit_key="bot.prompt_target_channel",
-            )
-
-    if payload.schedule is not None:
-        if payload.schedule.quiet_hours_start is not None:
-            _set(
-                "Schedule",
-                "quiet_hours_start",
-                str(payload.schedule.quiet_hours_start),
-                audit_key="schedule.quiet_hours_start",
-            )
-        if payload.schedule.quiet_hours_end is not None:
-            _set(
-                "Schedule",
-                "quiet_hours_end",
-                str(payload.schedule.quiet_hours_end),
-                audit_key="schedule.quiet_hours_end",
-            )
-
-    if payload.analytics is not None:
-        if payload.analytics.enabled is not None:
-            _set(
-                "Analytics",
-                "enabled",
-                _format_bool_ini(payload.analytics.enabled),
-                audit_key="analytics.enabled",
-            )
-        if payload.analytics.refresh_interval_minutes is not None:
-            _set(
-                "Analytics",
-                "refresh_interval_minutes",
-                str(payload.analytics.refresh_interval_minutes),
-                audit_key="analytics.refresh_interval_minutes",
-            )
-
-    if payload.trash is not None and payload.trash.retention_hours is not None:
-        _set(
-            "Trash",
-            "retention_hours",
-            str(payload.trash.retention_hours),
-            audit_key="trash.retention_hours",
-        )
-
-    if payload.rate_limit is not None:
-        if payload.rate_limit.rate is not None:
-            _set(
-                "RateLimit",
-                "rate",
-                f"{payload.rate_limit.rate:g}",
-                audit_key="rate_limit.rate",
-            )
-        if payload.rate_limit.capacity is not None:
-            _set(
-                "RateLimit",
-                "capacity",
-                str(payload.rate_limit.capacity),
-                audit_key="rate_limit.capacity",
-            )
-
-    if payload.branding is not None:
-        if payload.branding.attribution is not None:
-            _set(
-                "Branding",
-                "attribution",
-                payload.branding.attribution.strip(),
-                audit_key="branding.attribution",
-            )
-        if payload.branding.suggestion_caption is not None:
-            _set(
-                "Branding",
-                "suggestion_caption",
-                payload.branding.suggestion_caption.strip(),
-                audit_key="branding.suggestion_caption",
-            )
-
-    if payload.ocr is not None:
-        if payload.ocr.enabled is not None:
-            _set(
-                "OCR",
-                "enabled",
-                _format_bool_ini(payload.ocr.enabled),
-                audit_key="ocr.enabled",
-            )
-        if payload.ocr.languages is not None:
-            langs = payload.ocr.languages.strip()
-            if not langs:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="ocr.languages cannot be empty",
-                )
-            _set("OCR", "languages", langs, audit_key="ocr.languages")
-
-    if payload.watermark_image is not None:
-        if payload.watermark_image.path is not None:
-            wm_path = payload.watermark_image.path.strip()
-            if not wm_path:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="watermark_image.path cannot be empty",
-                )
-            _set(
-                "WatermarkImage",
-                "path",
-                wm_path,
-                audit_key="watermark_image.path",
-            )
-        if payload.watermark_image.size_ratio is not None:
-            _set(
-                "WatermarkImage",
-                "size_ratio",
-                f"{payload.watermark_image.size_ratio:g}",
-                audit_key="watermark_image.size_ratio",
-            )
-        if payload.watermark_image.opacity is not None:
-            _set(
-                "WatermarkImage",
-                "opacity",
-                str(payload.watermark_image.opacity),
-                audit_key="watermark_image.opacity",
-            )
-
-    if payload.watermark_video is not None:
-        if payload.watermark_video.path is not None:
-            wm_video_path = payload.watermark_video.path.strip()
-            if not wm_video_path:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="watermark_video.path cannot be empty",
-                )
-            _set(
-                "WatermarkVideo",
-                "path",
-                wm_video_path,
-                audit_key="watermark_video.path",
-            )
-        if payload.watermark_video.min_size_percent is not None:
-            _set(
-                "WatermarkVideo",
-                "min_size_percent",
-                str(payload.watermark_video.min_size_percent),
-                audit_key="watermark_video.min_size_percent",
-            )
-        if payload.watermark_video.max_size_percent is not None:
-            _set(
-                "WatermarkVideo",
-                "max_size_percent",
-                str(payload.watermark_video.max_size_percent),
-                audit_key="watermark_video.max_size_percent",
-            )
-        if payload.watermark_video.min_speed is not None:
-            _set(
-                "WatermarkVideo",
-                "min_speed",
-                str(payload.watermark_video.min_speed),
-                audit_key="watermark_video.min_speed",
-            )
-        if payload.watermark_video.max_speed is not None:
-            _set(
-                "WatermarkVideo",
-                "max_speed",
-                str(payload.watermark_video.max_speed),
-                audit_key="watermark_video.max_speed",
-            )
-
-    if payload.i18n is not None and payload.i18n.default is not None:
-        default_lang = payload.i18n.default.strip().lower()
-        if default_lang not in LANGUAGES:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"Unsupported default language: {default_lang}",
-            )
-        _set("I18n", "default", default_lang, audit_key="i18n.default")
-
-    if not ini_updates:
-        cfg = await run_in_threadpool(get_config)
-        return JSONResponse(_build_config_settings_payload(cfg, updated_sections=[]))
-
-    try:
-        updated_cfg = await run_in_threadpool(update_config_ini, ini_updates)
-    except ConfigWriteError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=str(exc),
-        ) from exc
-    except (ValidationError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
-
-    _sync_web_globals_from_config(updated_cfg)
-
-    updated_sections = sorted(ini_updates.keys())
-    await _record_event(
-        "settings_update_config",
-        origin="settings",
-        request=request,
-        extra={
-            "sections": updated_sections,
-            "fields": sorted(set(audit_fields)),
-        },
-    )
-    return JSONResponse(
-        _build_config_settings_payload(
-            updated_cfg,
-            updated_sections=updated_sections,
-        )
-    )
-
-
-@app.post("/api/jobs/{job_name}/run")
-async def api_jobs_run(request: Request, job_name: str) -> JSONResponse:
-    """Start a background administrative job."""
-
-    try:
-        job = await job_manager.run_job(job_name)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Unknown job") from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    await _record_event(
-        "job_run",
-        origin="jobs",
-        request=request,
-        extra={"job_name": job_name},
-    )
-    return JSONResponse(job, status_code=status.HTTP_202_ACCEPTED)
-
-
-@app.post("/api/jobs/{job_name}/pause")
-async def api_jobs_pause(request: Request, job_name: str) -> JSONResponse:
-    """Pause a running administrative job."""
-
-    try:
-        job = await job_manager.pause_job(job_name)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Unknown job") from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    await _record_event(
-        "job_pause",
-        origin="jobs",
-        request=request,
-        extra={"job_name": job_name},
-    )
-    return JSONResponse(job)
-
-
-@app.post("/api/jobs/{job_name}/resume")
-async def api_jobs_resume(request: Request, job_name: str) -> JSONResponse:
-    """Resume a paused administrative job."""
-
-    try:
-        job = await job_manager.resume_job(job_name)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Unknown job") from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    await _record_event(
-        "job_resume",
-        origin="jobs",
-        request=request,
-        extra={"job_name": job_name},
-    )
-    return JSONResponse(job)
-
-
-@app.get("/api/leaderboard")
-async def api_leaderboard() -> JSONResponse:
-    """Return submission leaderboards."""
-
-    return JSONResponse(await stats.get_leaderboard())
-
-
-@app.get("/api/stream")
-async def api_stream(request: Request, once: bool = False) -> StreamingResponse:
-    """Stream live dashboard count snapshots over Server-Sent Events."""
-
-    return StreamingResponse(
-        _event_stream_generator(request, once=once),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
-
-
-@app.post("/api/actions")
-async def api_actions(request: Request, payload: ActionRequest) -> JSONResponse:
-    """Execute one moderation action."""
-
-    result = await _perform_action(
-        request,
-        action=payload.action,
-        path=payload.path,
-        paths=payload.paths,
-        origin=payload.origin,
-    )
-    return JSONResponse(result)
-
-
-@app.post("/api/actions/bulk")
-async def api_actions_bulk(
-    request: Request, payload: BulkActionRequest
-) -> JSONResponse:
-    """Execute one moderation action across multiple media groups."""
-
-    return JSONResponse(await _perform_bulk_actions(request, payload))
-
-
-@app.post("/api/batch/undo")
-async def api_batch_undo(request: Request, payload: PathListRequest) -> JSONResponse:
-    """Restore batch items back to processed media."""
-
-    return JSONResponse(
-        await _undo_batch_items(request, path=payload.path, paths=payload.paths)
-    )
-
-
-@app.post("/api/media/caption")
-async def api_media_caption(
-    request: Request, payload: MediaCaptionRequest
-) -> JSONResponse:
-    """Update media caption and submitter attribution metadata."""
-
-    return JSONResponse(await _update_media_caption(request, payload))
-
-
-@app.post("/api/batch/send")
-async def api_batch_send(request: Request) -> JSONResponse:
-    """Send all batch items immediately."""
-
-    return JSONResponse(await _send_batch_now(request))
-
-
-@app.post("/api/batch/manual-schedule")
-async def api_batch_manual_schedule(
-    request: Request, payload: ManualScheduleRequest
-) -> JSONResponse:
-    """Schedule one or more batch items manually."""
-
-    return JSONResponse(
-        await _manual_schedule_batch(
-            request,
-            scheduled_at=payload.scheduled_at,
-            path=payload.path,
-            paths=payload.paths,
-            origin=payload.origin,
-        )
-    )
-
-
-@app.post("/api/queue/schedule")
-async def api_queue_schedule(payload: QueueScheduleRequest) -> JSONResponse:
-    """Reschedule a queued item."""
-
-    return JSONResponse(await _schedule_queue_item(payload.path, payload.scheduled_at))
-
-
-@app.post("/api/queue/unschedule")
-async def api_queue_unschedule(payload: PathListRequest) -> JSONResponse:
-    """Unschedule and remove one queued item."""
-
-    all_paths = _normalize_paths(payload.path, payload.paths)
-    if len(all_paths) != 1:
-        raise HTTPException(status_code=400, detail="Exactly one path is required")
-    return JSONResponse(await _unschedule_queue_item(all_paths[0]))
-
-
-@app.post("/api/trash/restore")
-async def api_trash_restore(payload: PathListRequest) -> JSONResponse:
-    """Restore trashed items."""
-
-    return JSONResponse(await _restore_trash_items(payload.path, payload.paths))
-
-
-@app.post("/api/trash/delete")
-async def api_trash_delete(payload: PathListRequest) -> JSONResponse:
-    """Delete trashed items permanently."""
-
-    return JSONResponse(await _delete_trash_items(payload.path, payload.paths))
-
-
-@app.post("/api/events/reset")
-async def api_events_reset(
-    request: Request, _payload: ResetRequest | None = None
-) -> JSONResponse:
-    """Clear event history."""
-
-    return JSONResponse(await _reset_events_history(request))
-
-
-@app.post("/api/stats/reset")
-async def api_stats_reset(
-    request: Request, _payload: ResetRequest | None = None
-) -> JSONResponse:
-    """Reset daily statistics."""
-
-    return JSONResponse(await _reset_stats_data(request))
-
-
-@app.post("/api/leaderboard/reset")
-async def api_leaderboard_reset(
-    request: Request, _payload: ResetRequest | None = None
-) -> JSONResponse:
-    """Reset leaderboard metrics."""
-
-    return JSONResponse(await _reset_leaderboard_data(request))
 
 
 def _render_pydoc_module(module: str) -> str | None:
@@ -4349,11 +3653,13 @@ async def render_pydoc(module: str = "") -> HTMLResponse:
     return HTMLResponse(content=html)
 
 
-@app.get("/login", response_class=HTMLResponse)
-async def login_view() -> HTMLResponse:
-    """Serve the React login route."""
+# Import routers after shared helpers and `app` exist to avoid circular imports.
+from telegram_auto_poster.web.routers import (  # noqa: E402
+    ALL_ROUTERS as _WEB_ROUTERS,
+)
 
-    return _render_spa_shell()
+for _web_router in _WEB_ROUTERS:
+    app.include_router(_web_router)
 
 
 @app.get("/", response_class=HTMLResponse)

@@ -11,7 +11,6 @@ import pytest
 from fastapi.testclient import TestClient
 from loguru import logger
 from pydantic import SecretStr
-
 from telegram_auto_poster.web.app import (
     CONFIG,
     _check_session_secret_strength,

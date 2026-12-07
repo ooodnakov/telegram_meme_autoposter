@@ -3,7 +3,6 @@ from __future__ import annotations
 from unittest.mock import call
 
 from fastapi.testclient import TestClient
-
 from telegram_auto_poster.config import PHOTOS_PATH
 from telegram_auto_poster.utils.timezone import parse_to_utc_timestamp
 from telegram_auto_poster.web.app import MANUAL_SCHEDULE_INTERVAL_SECONDS
@@ -410,6 +409,7 @@ def test_posts_api_filters_items_and_returns_filter_metadata(
         "layout": "group",
         "source": "@dogs",
         "sort": "newest",
+        "age": "all",
         "sources": ["@cats", "@dogs"],
     }
 

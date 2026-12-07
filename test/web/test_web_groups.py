@@ -1,6 +1,5 @@
 import pytest
 from pytest_mock import MockerFixture
-
 from telegram_auto_poster.config import PHOTOS_PATH, TRASH_PATH
 from telegram_auto_poster.web.app import (
     _collect_post_summary_groups,
