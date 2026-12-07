@@ -354,10 +354,10 @@ export function JobsPage() {
 
   if (query.isLoading) {
     return (
-      <div className="py-5">
+      <div className="mx-auto w-full max-w-[1360px] py-5">
         <LoadingState
           label={t("loading")}
-          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+          className="weba-glass-island rounded-[24px] border-transparent"
         />
       </div>
     );
@@ -365,14 +365,14 @@ export function JobsPage() {
 
   if (query.isError || !query.data) {
     return (
-      <div className="py-5">
+      <div className="mx-auto w-full max-w-[1360px] py-5">
         <ErrorState
           message={t("errorPrefix", {
             message: query.error?.message ?? t("unknown"),
           })}
           retryLabel={t("retry")}
           onRetry={() => void query.refetch()}
-          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+          className="weba-glass-island rounded-[24px] border-transparent"
         />
       </div>
     );
@@ -387,6 +387,7 @@ export function JobsPage() {
         title={t("jobs")}
         count={query.data.items.length}
         description={t("jobsLiveHint")}
+        className="max-w-[1360px]"
         actions={
           <Button
             variant="outline"
@@ -406,12 +407,12 @@ export function JobsPage() {
         }
       />
 
-      <div className="py-5">
+      <div className="mx-auto w-full max-w-[1360px] py-5">
         {query.data.items.length === 0 ? (
           <EmptyState
             title={t("noJobs")}
             icon={<Workflow className="h-5 w-5" />}
-            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent"
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -442,11 +443,11 @@ export function JobsPage() {
               return (
                 <article
                   key={job.name}
-                  className="flex flex-col overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
+                  className="weba-glass-island flex flex-col overflow-hidden rounded-[24px]"
                 >
                   {/* Bot service header: Telegram Web A 40px status avatar, title/status, control */}
-                  <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
-                    <div className="flex min-w-0 items-start gap-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/60 px-4 py-3.5 sm:px-5">
+                    <div className="flex min-w-0 flex-1 items-start gap-3.5">
                       <TelegramAvatar
                         icon={avatarMeta.icon}
                         color={avatarMeta.color}
@@ -534,7 +535,7 @@ export function JobsPage() {
                   <div className="flex flex-1 flex-col gap-4 p-4 sm:p-5">
                     {/* Runtime reason notice */}
                     {job.runtime.reason ? (
-                      <div className="flex items-start gap-2 rounded-[12px] bg-warning-soft px-3.5 py-2.5 text-[12.5px] leading-5 text-warning-ink">
+                      <div className="flex items-start gap-2 rounded-[16px] border border-warning/25 bg-warning-soft/90 px-3.5 py-2.5 text-[12.5px] leading-5 text-warning-ink">
                         <AlertTriangle
                           className="mt-0.5 h-3.5 w-3.5 shrink-0"
                           aria-hidden="true"
@@ -545,7 +546,7 @@ export function JobsPage() {
 
                     {/* Live GPU scaleX progress bar */}
                     {isActiveRun && progress ? (
-                      <div className="space-y-1.5 rounded-[12px] bg-surface-2 p-3.5">
+                      <div className="space-y-2 rounded-[16px] border border-border/60 bg-surface-2/55 p-3.5 dark:bg-white/[0.05]">
                         <div className="flex items-center justify-between gap-2 text-[12.5px]">
                           <span className="font-medium text-text-secondary">
                             {runtimeLabel(progress.labelKey, progress.label, t)}
@@ -566,7 +567,7 @@ export function JobsPage() {
                           aria-valuenow={progress.percent}
                           aria-valuemin={0}
                           aria-valuemax={100}
-                          className="h-2 w-full overflow-hidden rounded-full bg-border-strong"
+                          className="h-2 w-full overflow-hidden rounded-full bg-border-strong/70"
                         >
                           <div
                             className={cn(
@@ -583,13 +584,13 @@ export function JobsPage() {
 
                     {/* Status detail */}
                     {job.status_detail ? (
-                      <div className="rounded-[12px] bg-surface-2 px-3.5 py-2.5 font-mono text-[12px] leading-5 text-text">
+                      <div className="rounded-[16px] border border-border/60 bg-surface-2/55 px-3.5 py-2.5 font-mono text-[12px] leading-5 text-text dark:bg-white/[0.05]">
                         {job.status_detail}
                       </div>
                     ) : null}
 
                     {/* Run timing & OCR/Tesseract runtime diagnostics */}
-                    <div className="divide-y divide-border/70 rounded-[12px] border border-border/50 bg-surface-2/80 px-3.5 py-1">
+                    <div className="divide-y divide-border/60 rounded-[16px] border border-border/60 bg-surface-2/45 px-3.5 py-1 dark:bg-white/[0.04]">
                       <MetadataRow
                         label={t("currentRun")}
                         value={
@@ -633,7 +634,7 @@ export function JobsPage() {
                           {statEntries.map(([key, value]) => (
                             <div
                               key={key}
-                              className="rounded-[12px] border border-border/50 bg-surface-2/80 px-3 py-2.5"
+                              className="rounded-[16px] border border-border/60 bg-surface-2/50 px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
                             >
                               <div className="truncate text-[12px] text-text-secondary">
                                 {metricLabel(key, t)}
@@ -651,7 +652,7 @@ export function JobsPage() {
                     {job.last_error ? (
                       <div
                         role="alert"
-                        className="rounded-[12px] border border-danger/25 bg-danger-soft px-3.5 py-3 text-xs text-danger-ink"
+                        className="rounded-[16px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-xs text-danger-ink"
                       >
                         <div className="font-semibold">{t("lastError")}</div>
                         <p className="mt-1 font-mono leading-5 break-words">

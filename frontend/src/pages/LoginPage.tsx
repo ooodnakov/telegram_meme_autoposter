@@ -15,11 +15,11 @@ function TelegramPaperPlaneLogo() {
   return (
     <div
       aria-hidden="true"
-      className="flex h-[120px] w-[120px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#4AA5F5] to-[#3390EC] shadow-[0_14px_32px_-10px_rgba(51,144,236,0.48)] dark:from-[#9D8CF0] dark:to-[#8774E1] dark:shadow-[0_14px_32px_-10px_rgba(135,116,225,0.45)]"
+      className="flex h-[132px] w-[132px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#4AA8F5] via-[#3390EC] to-[#2782DD] ring-1 ring-inset ring-white/35 shadow-[0_18px_38px_-12px_rgba(51,144,236,0.52)] dark:from-[#9F8DF0] dark:via-[#8774E1] dark:to-[#766AC8] dark:ring-white/20 dark:shadow-[0_18px_38px_-12px_rgba(135,116,225,0.48)]"
     >
       <svg
         viewBox="0 0 240 240"
-        className="h-[120px] w-[120px]"
+        className="h-[132px] w-[132px]"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
       >
@@ -82,15 +82,15 @@ export function LoginPage() {
   const isNight = resolvedTheme === "dark";
 
   return (
-    <div className="flex min-h-dvh flex-col bg-white text-text dark:bg-[#212121]">
+    <div className="relative flex min-h-dvh flex-col bg-white bg-[radial-gradient(circle_at_50%_18%,rgba(51,144,236,0.08),transparent_52%)] text-text dark:bg-[#212121] dark:bg-[radial-gradient(circle_at_50%_18%,rgba(135,116,225,0.13),transparent_52%)]">
       <header className="flex items-center justify-end gap-2 p-4 sm:p-6">
         <button
           type="button"
           onClick={() => setLocalLanguage(nextLanguage)}
           aria-label={`${tLocal("language")}: ${nextLanguage.toUpperCase()}`}
-          className="tap-pressable inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface-2 px-3.5 text-xs font-medium text-text transition-colors duration-150 hover:bg-hover"
+          className="weba-glass-pill tap-pressable inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-4 text-xs font-semibold tracking-[0.01em] text-text transition-colors duration-150 hover:bg-hover/70"
         >
-          <Languages className="h-3.5 w-3.5 shrink-0 text-text-secondary" aria-hidden="true" />
+          <Languages className="h-3.5 w-3.5 shrink-0 text-tg-link" aria-hidden="true" />
           <span>{activeLanguage.toUpperCase()}</span>
         </button>
 
@@ -98,12 +98,12 @@ export function LoginPage() {
           type="button"
           onClick={toggleTheme}
           aria-label={isNight ? tLocal("switchToLight") : tLocal("switchToDark")}
-          className="tap-pressable inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2 text-text transition-colors duration-150 hover:bg-hover"
+          className="weba-glass-pill tap-pressable inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-transparent text-text transition-colors duration-150 hover:bg-hover/70"
         >
           {isNight ? (
-            <Sun className="h-4 w-4" aria-hidden="true" />
+            <Sun className="h-4 w-4 text-tg-link" aria-hidden="true" />
           ) : (
-            <Moon className="h-4 w-4" aria-hidden="true" />
+            <Moon className="h-4 w-4 text-tg-link" aria-hidden="true" />
           )}
         </button>
       </header>
@@ -111,7 +111,7 @@ export function LoginPage() {
       <main className="mx-auto flex w-full max-w-[408px] flex-1 flex-col items-center justify-center px-6 pb-20 text-center">
         <TelegramPaperPlaneLogo />
 
-        <h1 className="mt-8 text-[28px] leading-[1.2] font-semibold tracking-[-0.02em] text-text sm:text-[32px]">
+        <h1 className="mt-9 text-[28px] leading-[1.18] font-semibold tracking-[-0.025em] text-text sm:text-[32px]">
           {tLocal("loginTitle")}
         </h1>
 
@@ -131,7 +131,7 @@ export function LoginPage() {
           ) : !botUsername ? (
             <p
               role="alert"
-              className="rounded-[14px] border border-danger/25 bg-danger-soft px-4 py-3 text-center text-[13.5px] font-medium text-danger-ink"
+              className="rounded-[16px] border border-danger/25 bg-danger-soft px-4 py-3 text-center text-[13.5px] font-medium text-danger-ink"
             >
               {tLocal("botUsernameNotConfigured")}
             </p>

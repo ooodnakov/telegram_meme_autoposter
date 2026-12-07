@@ -263,7 +263,7 @@ function KpiCell({
   deltaPeriodLabel?: string;
 }) {
   return (
-    <div className="bg-surface p-4">
+    <div className="border-t border-l border-border/60 p-4 sm:px-5">
       <div className="flex items-start justify-between gap-2">
         <p className="text-[12.5px] font-medium text-text-secondary">{label}</p>
         {delta !== undefined ? (
@@ -287,7 +287,7 @@ function KpiCell({
 
 function RecessedMetricCell({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-[12px] border border-border/50 bg-surface-2/80 px-3 py-2.5">
+    <div className="flex items-center justify-between gap-3 rounded-[16px] border border-border/60 bg-surface-2/50 px-3.5 py-2.5 dark:bg-white/[0.04]">
       <span className="text-[12.5px] text-text-secondary">{label}</span>
       <span className="text-[13.5px] font-medium text-text tabular-nums">
         {value}
@@ -298,7 +298,7 @@ function RecessedMetricCell({ label, value }: { label: string; value: string }) 
 
 function OperationalKpiRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-2.5 text-[13.5px]">
+    <div className="flex items-center justify-between gap-4 rounded-[16px] px-3 py-2.5 text-[13.5px] transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]">
       <dt className="text-text-secondary">{label}</dt>
       <dd className="font-medium text-text tabular-nums">{value}</dd>
     </div>
@@ -339,9 +339,9 @@ function TelegramChannelPanel({
   );
 
   return (
-    <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
+    <div className="weba-glass-island overflow-hidden rounded-[24px]">
       {/* Telegram Channel Header */}
-      <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div className="flex flex-col gap-3 border-b border-border/60 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div className="flex min-w-0 items-center gap-3.5">
           <TelegramAvatar
             icon={Radio}
@@ -376,7 +376,7 @@ function TelegramChannelPanel({
         <div className="p-4 sm:p-5">
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-[12px] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-ink"
+            className="flex items-start gap-2.5 rounded-[16px] border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger-ink"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
@@ -385,49 +385,54 @@ function TelegramChannelPanel({
           </div>
         </div>
       ) : (
-        <div className="divide-y divide-border/70">
+        <div className="divide-y divide-border/60">
           {/* Overview summary metrics */}
           {channel.summary_metrics.length > 0 ? (
-            <div
-              className={cn(
-                "grid gap-px bg-border/70",
-                channel.summary_metrics.length === 1
-                  ? "grid-cols-1"
-                  : channel.summary_metrics.length === 2
-                    ? "grid-cols-1 sm:grid-cols-2"
-                    : channel.summary_metrics.length === 3
-                      ? "grid-cols-1 sm:grid-cols-3"
-                      : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
-              )}
-            >
-              {channel.summary_metrics.map((metric) => {
-                const label = resolveTelegramMetricLabel(metric.key, t);
-                const deltaVariant = getDeltaVariant(metric.delta);
-                const signedCount =
-                  metric.delta > 0
-                    ? `+${formatMetricValue(metric.delta, locale)}`
-                    : formatMetricValue(metric.delta, locale);
+            <div className="overflow-hidden">
+              <div
+                className={cn(
+                  "-mt-px -ml-px grid",
+                  channel.summary_metrics.length === 1
+                    ? "grid-cols-1"
+                    : channel.summary_metrics.length === 2
+                      ? "grid-cols-1 sm:grid-cols-2"
+                      : channel.summary_metrics.length === 3
+                        ? "grid-cols-1 sm:grid-cols-3"
+                        : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
+                )}
+              >
+                {channel.summary_metrics.map((metric) => {
+                  const label = resolveTelegramMetricLabel(metric.key, t);
+                  const deltaVariant = getDeltaVariant(metric.delta);
+                  const signedCount =
+                    metric.delta > 0
+                      ? `+${formatMetricValue(metric.delta, locale)}`
+                      : formatMetricValue(metric.delta, locale);
 
-                return (
-                  <div key={metric.key} className="bg-surface p-4 sm:px-5">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-[12.5px] font-medium text-text-secondary">
-                        {label}
+                  return (
+                    <div
+                      key={metric.key}
+                      className="border-t border-l border-border/60 p-4 sm:px-5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-[12.5px] font-medium text-text-secondary">
+                          {label}
+                        </p>
+                        <Badge variant={deltaVariant} className="shrink-0">
+                          {formatSignedDelta(metric.delta_pct)}
+                        </Badge>
+                      </div>
+                      <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums">
+                        {formatMetricValue(metric.current, locale)}
                       </p>
-                      <Badge variant={deltaVariant} className="shrink-0">
-                        {formatSignedDelta(metric.delta_pct)}
-                      </Badge>
+                      <p className="mt-1 text-[12px] text-text-secondary tabular-nums">
+                        {t("previous")}: {formatMetricValue(metric.previous, locale)} ·{" "}
+                        {signedCount}
+                      </p>
                     </div>
-                    <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums">
-                      {formatMetricValue(metric.current, locale)}
-                    </p>
-                    <p className="mt-1 text-[12px] text-text-secondary tabular-nums">
-                      {t("previous")}: {formatMetricValue(metric.previous, locale)} ·{" "}
-                      {signedCount}
-                    </p>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           ) : null}
 
@@ -451,7 +456,7 @@ function TelegramChannelPanel({
                   return (
                     <div
                       key={metric.key}
-                      className="rounded-[12px] bg-surface-2 p-3.5"
+                      className="rounded-[16px] border border-border/60 bg-surface-2/55 p-3.5 dark:bg-white/[0.05]"
                     >
                       <div className="flex items-baseline justify-between gap-2">
                         <p className="text-[12.5px] font-medium text-text-secondary">
@@ -462,7 +467,7 @@ function TelegramChannelPanel({
                         </span>
                       </div>
                       <div
-                        className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-border-strong"
+                        className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-border-strong/70"
                         role="progressbar"
                         aria-label={label}
                         aria-valuenow={Math.round(pct)}
@@ -487,74 +492,76 @@ function TelegramChannelPanel({
 
           {/* Dynamic Telegram channel graphs */}
           {channel.graphs.length > 0 ? (
-            <div
-              className={cn(
-                "grid gap-px bg-border/70",
-                channel.graphs.length === 1
-                  ? "grid-cols-1"
-                  : "grid-cols-1 lg:grid-cols-2",
-              )}
-            >
-              {channel.graphs.map((graph, index) => {
-                const title = resolveTelegramGraphTitle(
-                  graph.title_key,
-                  graph.key,
-                  t,
-                );
-                const hasData =
-                  (graph.points?.length ?? 0) > 0 &&
-                  (graph.series?.length ?? 0) > 0;
-                const option = hasData
-                  ? buildTelegramGraphOption(graph, resolvedTheme, {
-                      locale,
-                      reducedMotion,
-                    })
-                  : null;
-                const spanFullRow =
-                  channel.graphs.length > 1 &&
-                  channel.graphs.length % 2 === 1 &&
-                  index === channel.graphs.length - 1;
+            <div className="overflow-hidden">
+              <div
+                className={cn(
+                  "-mt-px -ml-px grid",
+                  channel.graphs.length === 1
+                    ? "grid-cols-1"
+                    : "grid-cols-1 lg:grid-cols-2",
+                )}
+              >
+                {channel.graphs.map((graph, index) => {
+                  const title = resolveTelegramGraphTitle(
+                    graph.title_key,
+                    graph.key,
+                    t,
+                  );
+                  const hasData =
+                    (graph.points?.length ?? 0) > 0 &&
+                    (graph.series?.length ?? 0) > 0;
+                  const option = hasData
+                    ? buildTelegramGraphOption(graph, resolvedTheme, {
+                        locale,
+                        reducedMotion,
+                      })
+                    : null;
+                  const spanFullRow =
+                    channel.graphs.length > 1 &&
+                    channel.graphs.length % 2 === 1 &&
+                    index === channel.graphs.length - 1;
 
-                return (
-                  <div
-                    key={graph.key}
-                    className={cn(
-                      "bg-surface p-4 sm:p-5",
-                      spanFullRow && "lg:col-span-2",
-                    )}
-                  >
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-[13.5px] font-semibold text-tg-link">
-                        {title}
-                      </h4>
-                      {graph.percentage ? (
-                        <Badge variant="muted">%</Badge>
-                      ) : null}
-                    </div>
-
-                    {graph.error ? (
-                      <div
-                        role="status"
-                        className="mb-3 flex items-start gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning-ink"
-                      >
-                        <AlertCircle
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span>{graph.error}</span>
+                  return (
+                    <div
+                      key={graph.key}
+                      className={cn(
+                        "border-t border-l border-border/60 p-4 sm:p-5",
+                        spanFullRow && "lg:col-span-2",
+                      )}
+                    >
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-[13.5px] font-semibold text-tg-link">
+                          {title}
+                        </h4>
+                        {graph.percentage ? (
+                          <Badge variant="muted">%</Badge>
+                        ) : null}
                       </div>
-                    ) : null}
 
-                    {option ? (
-                      <EChart option={option} height={250} ariaLabel={title} />
-                    ) : (
-                      <p className="py-10 text-center text-xs text-text-secondary">
-                        {graph.error ?? t("noResultsFound")}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
+                      {graph.error ? (
+                        <div
+                          role="status"
+                          className="mb-3 flex items-start gap-2 rounded-[12px] border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning-ink"
+                        >
+                          <AlertCircle
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>{graph.error}</span>
+                        </div>
+                      ) : null}
+
+                      {option ? (
+                        <EChart option={option} height={250} ariaLabel={title} />
+                      ) : (
+                        <p className="py-10 text-center text-xs text-text-secondary">
+                          {graph.error ?? t("noResultsFound")}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           ) : null}
 
@@ -572,10 +579,10 @@ function TelegramChannelPanel({
                 {t("noRecentTopPosts")}
               </p>
             ) : (
-              <div className="overflow-x-auto rounded-[12px] border border-border/70">
+              <div className="overflow-x-auto rounded-[16px] border border-border/60 bg-surface-2/30 dark:bg-white/[0.03]">
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
-                    <tr className="border-b border-border/70 bg-surface-2/70 text-[12px] font-medium text-text-secondary">
+                    <tr className="border-b border-border/60 bg-surface-2/45 text-[12px] font-medium text-text-secondary dark:bg-white/[0.04]">
                       <th scope="col" className="px-3.5 py-2.5 font-medium">
                         {postColumnLabels.post}
                       </th>
@@ -599,9 +606,12 @@ function TelegramChannelPanel({
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border/70">
+                  <tbody className="divide-y divide-border/60">
                     {channel.recent_posts.map((post) => (
-                      <tr key={post.message_id} className="tap-hover-surface">
+                      <tr
+                        key={post.message_id}
+                        className="transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]"
+                      >
                         <td className="px-3.5 py-2.5 font-mono text-xs text-text">
                           {post.link ? (
                             <a
@@ -773,10 +783,10 @@ export function StatsPage() {
 
   if (query.isLoading) {
     return (
-      <div className="py-5">
+      <div className="mx-auto w-full max-w-[1360px] py-5">
         <LoadingState
           label={t("loading")}
-          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+          className="weba-glass-island rounded-[24px] border-transparent"
         />
       </div>
     );
@@ -784,14 +794,14 @@ export function StatsPage() {
 
   if (query.isError || !data) {
     return (
-      <div className="py-5">
+      <div className="mx-auto w-full max-w-[1360px] py-5">
         <ErrorState
           message={t("errorPrefix", {
             message: query.error?.message ?? t("unknown"),
           })}
           retryLabel={t("retry")}
           onRetry={() => void query.refetch()}
-          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+          className="weba-glass-island rounded-[24px] border-transparent"
         />
       </div>
     );
@@ -882,6 +892,7 @@ export function StatsPage() {
       <PageHeader
         title={t("analytics")}
         description={t("operationalKpis")}
+        className="max-w-[1360px]"
         actions={
           <>
             <Button
@@ -933,13 +944,13 @@ export function StatsPage() {
         }
       />
 
-      <div className="space-y-5 py-5">
-        {/* Telegram Statistics Overview Block */}
+      <div className="mx-auto w-full max-w-[1360px] space-y-5 py-5">
+        {/* Telegram Statistics Overview Glass Island */}
         <section
           aria-label={t("operationalKpis")}
-          className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
+          className="weba-glass-island overflow-hidden rounded-[24px]"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-3 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
             <h2 className="text-[13.5px] font-semibold text-tg-link">
               {t("operationalKpis")}
             </h2>
@@ -948,57 +959,59 @@ export function StatsPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-px bg-border/70 lg:grid-cols-4">
-            <KpiCell
-              label={t("mediaReceived")}
-              value={formatNumber(Number(daily.media_received ?? 0), locale)}
-              subtext={`${t("decisions")}: ${formatNumber(decisionTotal24h, locale)}`}
-              delta={receivedTrend}
-              deltaPeriodLabel={t("trendVsPrev7d")}
-            />
-            <KpiCell
-              label={t("approved")}
-              value={formatNumber(dailyApproved, locale)}
-              subtext={`${t("rejected")}: ${formatNumber(dailyRejected, locale)}`}
-              delta={approvedTrend}
-              deltaPeriodLabel={t("trendVsPrev7d")}
-            />
-            <KpiCell
-              label={t("publishEvents")}
-              value={formatNumber(Number(daily.publish_events ?? 0), locale)}
-              subtext={`${t("channelDeliveries")}: ${formatNumber(Number(daily.channel_deliveries ?? 0), locale)}`}
-              delta={publishedTrend}
-              deltaPeriodLabel={t("trendVsPrev7d")}
-            />
-            <KpiCell
-              label={t("approvalRate24h")}
-              value={formatPercent(approval24h)}
-              subtext={`${t("allTimeShort")}: ${formatPercent(approvalTotal)}`}
-              delta={approvalRateDelta}
-              deltaPeriodLabel={t("trendVsPrev7d")}
-            />
-            <KpiCell
-              label={t("successRate24h")}
-              value={formatPercent(success24h)}
-              subtext={`${t("errors")}: ${formatPercent(errorRate24h)}`}
-              delta={successRateDelta}
-              deltaPeriodLabel={t("trendVsPrev7d")}
-            />
-            <KpiCell
-              label={t("queuePressure")}
-              value={formatNumber(queuePressure, locale)}
-              subtext={`${t("batchQueue")}: ${formatNumber(currentBatchCount, locale)} · ${t("scheduledQueue")}: ${formatNumber(currentScheduledCount, locale)}`}
-            />
-            <KpiCell
-              label={t("busiestHour")}
-              value={busiestHourLabel}
-              subtext={`${t("decisions")}: ${formatNumber(busiestCount, locale)}`}
-            />
-            <KpiCell
-              label={t("onTimePublishRate")}
-              value={formatPercent(scheduleHealth.on_time_publish_rate)}
-              subtext={`${t("avgScheduleDelay")}: ${formatMinutes(scheduleHealth.avg_schedule_delay_minutes)}`}
-            />
+          <div className="overflow-hidden">
+            <div className="-mt-px -ml-px grid grid-cols-2 lg:grid-cols-4">
+              <KpiCell
+                label={t("mediaReceived")}
+                value={formatNumber(Number(daily.media_received ?? 0), locale)}
+                subtext={`${t("decisions")}: ${formatNumber(decisionTotal24h, locale)}`}
+                delta={receivedTrend}
+                deltaPeriodLabel={t("trendVsPrev7d")}
+              />
+              <KpiCell
+                label={t("approved")}
+                value={formatNumber(dailyApproved, locale)}
+                subtext={`${t("rejected")}: ${formatNumber(dailyRejected, locale)}`}
+                delta={approvedTrend}
+                deltaPeriodLabel={t("trendVsPrev7d")}
+              />
+              <KpiCell
+                label={t("publishEvents")}
+                value={formatNumber(Number(daily.publish_events ?? 0), locale)}
+                subtext={`${t("channelDeliveries")}: ${formatNumber(Number(daily.channel_deliveries ?? 0), locale)}`}
+                delta={publishedTrend}
+                deltaPeriodLabel={t("trendVsPrev7d")}
+              />
+              <KpiCell
+                label={t("approvalRate24h")}
+                value={formatPercent(approval24h)}
+                subtext={`${t("allTimeShort")}: ${formatPercent(approvalTotal)}`}
+                delta={approvalRateDelta}
+                deltaPeriodLabel={t("trendVsPrev7d")}
+              />
+              <KpiCell
+                label={t("successRate24h")}
+                value={formatPercent(success24h)}
+                subtext={`${t("errors")}: ${formatPercent(errorRate24h)}`}
+                delta={successRateDelta}
+                deltaPeriodLabel={t("trendVsPrev7d")}
+              />
+              <KpiCell
+                label={t("queuePressure")}
+                value={formatNumber(queuePressure, locale)}
+                subtext={`${t("batchQueue")}: ${formatNumber(currentBatchCount, locale)} · ${t("scheduledQueue")}: ${formatNumber(currentScheduledCount, locale)}`}
+              />
+              <KpiCell
+                label={t("busiestHour")}
+                value={busiestHourLabel}
+                subtext={`${t("decisions")}: ${formatNumber(busiestCount, locale)}`}
+              />
+              <KpiCell
+                label={t("onTimePublishRate")}
+                value={formatPercent(scheduleHealth.on_time_publish_rate)}
+                subtext={`${t("avgScheduleDelay")}: ${formatMinutes(scheduleHealth.avg_schedule_delay_minutes)}`}
+              />
+            </div>
           </div>
         </section>
 
@@ -1007,8 +1020,8 @@ export function StatsPage() {
           aria-label={t("activityTrend")}
           className="grid gap-4 xl:grid-cols-3"
         >
-          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)] xl:col-span-2">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
+          <div className="weba-glass-island overflow-hidden rounded-[24px] xl:col-span-2">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/60 px-4 py-3.5 sm:px-5">
               <div className="space-y-0.5">
                 <h3 className="text-[13.5px] font-semibold text-tg-link">
                   {t("activityTrend")}
@@ -1037,8 +1050,8 @@ export function StatsPage() {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
-            <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
+          <div className="weba-glass-island overflow-hidden rounded-[24px]">
+            <div className="flex items-start justify-between gap-3 border-b border-border/60 px-4 py-3.5 sm:px-5">
               <div className="space-y-0.5">
                 <h3 className="text-[13.5px] font-semibold text-tg-link">
                   {t("hourlyRhythm")}
@@ -1072,8 +1085,8 @@ export function StatsPage() {
           aria-label={t("processingSpeed")}
           className="grid gap-4 lg:grid-cols-2"
         >
-          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
-            <div className="border-b border-border/70 px-4 py-3.5 sm:px-5">
+          <div className="weba-glass-island overflow-hidden rounded-[24px]">
+            <div className="border-b border-border/60 px-4 py-3.5 sm:px-5">
               <h3 className="text-[13.5px] font-semibold text-tg-link">
                 {t("processingSpeed")}
               </h3>
@@ -1093,7 +1106,7 @@ export function StatsPage() {
                   {t("noResultsFound")}
                 </p>
               )}
-              <div className="grid gap-2.5 border-t border-border/70 pt-4 sm:grid-cols-2">
+              <div className="grid gap-2.5 border-t border-border/60 pt-4 sm:grid-cols-2">
                 <RecessedMetricCell
                   label={t("avgPhotoProcessing")}
                   value={formatSeconds(performance.avg_photo_processing_time ?? 0)}
@@ -1114,8 +1127,8 @@ export function StatsPage() {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
-            <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
+          <div className="weba-glass-island overflow-hidden rounded-[24px]">
+            <div className="flex items-start justify-between gap-3 border-b border-border/60 px-4 py-3.5 sm:px-5">
               <div className="space-y-0.5">
                 <h3 className="text-[13.5px] font-semibold text-tg-link">
                   {t("scheduleHealth")}
@@ -1141,7 +1154,7 @@ export function StatsPage() {
                   {t("noResultsFound")}
                 </p>
               )}
-              <div className="grid gap-2.5 border-t border-border/70 pt-4 sm:grid-cols-2">
+              <div className="grid gap-2.5 border-t border-border/60 pt-4 sm:grid-cols-2">
                 <RecessedMetricCell
                   label={t("avgScheduleLead")}
                   value={formatHours(scheduleHealth.avg_schedule_lead_hours)}
@@ -1184,8 +1197,8 @@ export function StatsPage() {
           aria-label={t("sourceQuality")}
           className="grid gap-4 lg:grid-cols-12"
         >
-          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)] lg:col-span-7">
-            <div className="border-b border-border/70 px-4 py-3.5 sm:px-5">
+          <div className="weba-glass-island overflow-hidden rounded-[24px] lg:col-span-7">
+            <div className="border-b border-border/60 px-4 py-3.5 sm:px-5">
               <h3 className="text-[13.5px] font-semibold text-tg-link">
                 {t("sourceQuality")}
               </h3>
@@ -1211,8 +1224,8 @@ export function StatsPage() {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)] lg:col-span-5">
-            <div className="border-b border-border/70 px-4 py-3.5 sm:px-5">
+          <div className="weba-glass-island overflow-hidden rounded-[24px] lg:col-span-5">
+            <div className="border-b border-border/60 px-4 py-3.5 sm:px-5">
               <h3 className="text-[13.5px] font-semibold text-tg-link">
                 {t("operationalKpis")}
               </h3>
@@ -1220,8 +1233,8 @@ export function StatsPage() {
                 {t("dashboard")}
               </p>
             </div>
-            <div className="px-4 py-2 sm:px-5">
-              <dl className="divide-y divide-border/70">
+            <div className="px-2 py-1.5">
+              <dl className="divide-y divide-border/60">
                 <OperationalKpiRow
                   label={t("approvalRate24h")}
                   value={formatPercent(approval24h)}
@@ -1273,7 +1286,7 @@ export function StatsPage() {
 
         {/* Telegram Channel Analytics */}
         <section aria-label={t("telegramAnalytics")} className="space-y-4">
-          <div className="flex flex-col gap-1 rounded-[16px] border border-border bg-surface px-4 py-3.5 shadow-[var(--tg-bubble-shadow)] sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="weba-glass-island flex flex-col gap-1 rounded-[24px] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div>
               <h2 className="text-[13.5px] font-semibold text-tg-link">
                 {t("telegramAnalytics")}
@@ -1292,7 +1305,7 @@ export function StatsPage() {
           </div>
 
           {!telegramAnalytics || telegramChannels.length === 0 ? (
-            <div className="rounded-[16px] border border-border bg-surface px-4 py-10 text-center text-sm text-text-secondary shadow-[var(--tg-bubble-shadow)] sm:px-5">
+            <div className="weba-glass-island rounded-[24px] px-4 py-10 text-center text-sm text-text-secondary sm:px-5">
               {t("telegramAnalyticsUnavailable")}
             </div>
           ) : telegramChannels.length === 1 ? (
@@ -1309,7 +1322,7 @@ export function StatsPage() {
               value={activeChannelPeer}
               onValueChange={(value) => setSelectedChannelPeer(String(value))}
             >
-              <TabsList className="max-w-full overflow-x-auto rounded-full border border-border bg-surface/90 backdrop-blur-md shadow-[var(--tg-bubble-shadow)]">
+              <TabsList className="weba-glass-pill max-w-full overflow-x-auto rounded-full border-transparent">
                 {telegramChannels.map((channel) => (
                   <TabsTrigger key={channel.peer} value={channel.peer} className="rounded-full">
                     <span className="max-w-[14rem] truncate">{channel.title}</span>

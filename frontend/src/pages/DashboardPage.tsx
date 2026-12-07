@@ -269,14 +269,14 @@ function DashboardSkeleton({
   return (
     <div role="status" aria-live="polite">
       <span className="sr-only">{loadingLabel}</span>
-      <PageHeader title={title} />
+      <PageHeader title={title} className="max-w-[1360px]" />
 
       <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
           {METRIC_TILES.map((tile) => (
             <div
               key={tile.to}
-              className="flex items-center gap-3 rounded-[16px] border border-border bg-surface p-3.5 shadow-[var(--tg-bubble-shadow)]"
+              className="weba-glass flex items-center gap-3 rounded-[20px] border border-transparent p-3 sm:p-3.5"
             >
               <Skeleton className="h-11 w-11 shrink-0 rounded-full" />
               <div className="min-w-0 flex-1 space-y-2">
@@ -293,13 +293,13 @@ function DashboardSkeleton({
               <Skeleton className="h-5 w-32" />
               <Skeleton className="h-14 w-full" />
             </div>
-            <div className="space-y-3 rounded-[16px] border border-border bg-surface p-4 shadow-[var(--tg-bubble-shadow)]">
+            <div className="weba-glass-island space-y-3 rounded-[24px] p-4 sm:p-5">
               <Skeleton className="h-5 w-36" />
-              <Skeleton className="h-36 w-full" />
+              <Skeleton className="h-36 w-full rounded-[16px]" />
             </div>
           </div>
           <div className="space-y-3 lg:col-span-7">
-            <div className="rounded-[16px] border border-border bg-surface p-3.5 shadow-[var(--tg-bubble-shadow)]">
+            <div className="weba-glass rounded-[22px] p-3.5">
               <Skeleton className="h-5 w-36" />
             </div>
             <div className="tg-bubble rounded-[15px] p-4">
@@ -399,7 +399,7 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
   );
 
   return (
-    <li className="flex items-end gap-2">
+    <li className="flex min-w-0 items-end gap-2">
       <TelegramAvatar
         icon={avatarIcon}
         color={EVENT_INTENT_AVATAR_COLOR[intent]}
@@ -428,17 +428,17 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
           </div>
 
           <div className="flex flex-wrap items-end gap-x-2.5 gap-y-1 text-xs text-text-secondary">
-            <span className="inline-flex items-center gap-1 font-medium text-tg-link">
+            <span className="inline-flex min-w-0 items-center gap-1 font-medium text-tg-link">
               <User className="h-3.5 w-3.5 shrink-0 opacity-85" />
-              <span>{actor}</span>
+              <span className="truncate">{actor}</span>
             </span>
             {source ? (
-              <span className="max-w-[220px] truncate">
+              <span className="max-w-[min(220px,100%)] truncate">
                 {t("submittedVia", { source })}
               </span>
             ) : null}
             {firstItemName ? (
-              <code className="max-w-[220px] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
+              <code className="max-w-[min(220px,100%)] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
                 {firstItemName}
               </code>
             ) : null}
@@ -490,7 +490,7 @@ export function DashboardPage() {
   if (query.isError || !query.data) {
     return (
       <div>
-        <PageHeader title={t("dashboard")} />
+        <PageHeader title={t("dashboard")} className="max-w-[1360px]" />
         <div className="mx-auto w-full max-w-[1360px] pt-5">
           <ErrorState
             message={t("errorPrefix", {
@@ -498,7 +498,7 @@ export function DashboardPage() {
             })}
             retryLabel={t("retry")}
             onRetry={() => void query.refetch()}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent"
           />
         </div>
       </div>
@@ -578,6 +578,7 @@ export function DashboardPage() {
       <PageHeader
         title={t("dashboard")}
         description={headerDescription}
+        className="max-w-[1360px]"
         actions={
           <>
             <Link
@@ -628,13 +629,13 @@ export function DashboardPage() {
       />
 
       <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
-        {/* Telegram Web A chat-folder KPI tiles over wallpaper */}
+        {/* Telegram Web A Liquid Glass folder islands over wallpaper */}
         <section aria-label={t("operationalKpis")}>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
             {METRIC_TILES.map((tile) => {
               const count = data[tile.countKey];
               const tileClassName =
-                "tap-pressable tap-hover-border group flex min-w-0 items-center gap-3 rounded-[16px] border border-border bg-surface p-3 shadow-[var(--tg-bubble-shadow)] transition-[background-color,border-color] duration-150 hover:bg-[var(--tg-chat-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-3.5 sm:p-3.5";
+                "weba-glass tap-pressable group flex min-w-0 items-center gap-2.5 rounded-[20px] border border-transparent p-3 transition-[background-color,transform] duration-150 hover:bg-hover/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-3.5 sm:p-3.5";
               const tileContent = (
                 <>
                   <TelegramAvatar
@@ -653,7 +654,7 @@ export function DashboardPage() {
                   </div>
                   <ChevronRight
                     aria-hidden="true"
-                    className="h-4 w-4 shrink-0 text-text-secondary transition-transform duration-150 group-hover:translate-x-0.5"
+                    className="hidden h-4 w-4 shrink-0 text-text-secondary transition-transform duration-150 group-hover:translate-x-0.5 sm:block"
                   />
                 </>
               );
@@ -700,86 +701,89 @@ export function DashboardPage() {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Left column: Next Scheduled Post bubble + 24h Telegram Channel Pulse */}
           <div className="flex flex-col gap-5 lg:col-span-5">
-            {/* Next Scheduled Post outgoing Web A bubble + attached inline keyboard */}
-            <div>
-              <div
-                className={cn(
-                  "space-y-3 px-4 py-3.5",
-                  hasScheduledNext
-                    ? "tg-bubble-out rounded-[15px] rounded-br-[4px]"
-                    : "tg-bubble rounded-[15px] rounded-bl-[4px]",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <TelegramAvatar icon={Clock} color="violet" size="xs" />
-                    <h2
+            {/* Next Scheduled Post outgoing Web A bubble with 9x20 tail + attached inline keyboard */}
+            <div className={cn("min-w-0", hasScheduledNext ? "pr-2.5" : "pl-2.5")}>
+              <div className="relative">
+                <TelegramBubbleTail isOwn={hasScheduledNext} />
+                <div
+                  className={cn(
+                    "relative z-[2] space-y-3 px-4 py-3.5",
+                    hasScheduledNext
+                      ? "tg-bubble-out tg-bubble-with-tail rounded-[15px] rounded-bl-[15px] rounded-br-none"
+                      : "tg-bubble tg-bubble-with-tail rounded-[15px] rounded-bl-none",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <TelegramAvatar icon={Clock} color="violet" size="xs" />
+                      <h2
+                        className={cn(
+                          "truncate text-[14.5px] leading-5 font-semibold",
+                          hasScheduledNext
+                            ? "text-[var(--tg-bubble-out-fg)]"
+                            : "text-text",
+                        )}
+                      >
+                        {t("nextPost")}
+                      </h2>
+                    </div>
+
+                    <span
                       className={cn(
-                        "truncate text-[14.5px] leading-5 font-semibold",
+                        "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[11.5px] leading-none font-semibold tabular-nums",
+                        hasScheduledNext
+                          ? "bg-[#2f6b34]/12 text-[#1d3b1f] dark:bg-black/25 dark:text-white"
+                          : "bg-surface-2 text-text-secondary",
+                      )}
+                    >
+                      {formatItemCount(data.scheduled_count, language)}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <p
+                      className={cn(
+                        "text-[12px] leading-4 font-medium",
+                        hasScheduledNext
+                          ? "text-[#2d5830] dark:text-white/90"
+                          : "text-text-secondary",
+                      )}
+                    >
+                      {t("scheduledAt")}
+                    </p>
+                    <p
+                      className={cn(
+                        "font-mono text-[16px] leading-6 font-semibold tracking-[-0.01em] tabular-nums",
                         hasScheduledNext
                           ? "text-[var(--tg-bubble-out-fg)]"
                           : "text-text",
                       )}
                     >
-                      {t("nextPost")}
-                    </h2>
+                      {data.next_scheduled_at
+                        ? formatDisplayDate(data.next_scheduled_at)
+                        : t("noQueue")}
+                    </p>
                   </div>
 
-                  <span
+                  <div
                     className={cn(
-                      "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[11.5px] leading-none font-semibold tabular-nums",
+                      "flex items-center justify-end gap-1 text-[11.5px] leading-4 font-medium tabular-nums",
                       hasScheduledNext
-                        ? "bg-[#2f6b34]/12 text-[#1d3b1f] dark:bg-black/25 dark:text-white"
-                        : "bg-surface-2 text-text-secondary",
-                    )}
-                  >
-                    {formatItemCount(data.scheduled_count, language)}
-                  </span>
-                </div>
-
-                <div className="space-y-1">
-                  <p
-                    className={cn(
-                      "text-[12px] leading-4 font-medium",
-                      hasScheduledNext
-                        ? "text-[#2d5830] dark:text-white"
+                        ? "text-[#2d5830] dark:text-white/90"
                         : "text-text-secondary",
                     )}
                   >
-                    {t("scheduledAt")}
-                  </p>
-                  <p
-                    className={cn(
-                      "font-mono text-[16px] leading-6 font-semibold tracking-[-0.01em] tabular-nums",
-                      hasScheduledNext
-                        ? "text-[var(--tg-bubble-out-fg)]"
-                        : "text-text",
-                    )}
-                  >
-                    {data.next_scheduled_at
-                      ? formatDisplayDate(data.next_scheduled_at)
-                      : t("noQueue")}
-                  </p>
-                </div>
-
-                <div
-                  className={cn(
-                    "flex items-center justify-end gap-1 text-[11.5px] leading-4 font-medium tabular-nums",
-                    hasScheduledNext
-                      ? "text-[#2d5830] dark:text-white"
-                      : "text-text-secondary",
-                  )}
-                >
-                  <span>{t("scheduledMessages")}</span>
-                  <CheckCheck
-                    aria-hidden="true"
-                    className={cn(
-                      "h-3.5 w-3.5 shrink-0",
-                      hasScheduledNext
-                        ? "text-[#2f6b34] dark:text-white"
-                        : "text-tg-link/80",
-                    )}
-                  />
+                    <span>{t("scheduledMessages")}</span>
+                    <CheckCheck
+                      aria-hidden="true"
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0",
+                        hasScheduledNext
+                          ? "text-[#2f6b34] dark:text-white"
+                          : "text-tg-link/80",
+                      )}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -812,9 +816,9 @@ export function DashboardPage() {
               </TelegramInlineKeyboard>
             </div>
 
-            {/* Compact 24h Telegram Web A Channel Pulse card */}
-            <section className="flex-1 overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
-              <div className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3">
+            {/* 24h Activity Pulse floating Web A Liquid Glass Island */}
+            <section className="weba-glass-island flex-1 overflow-hidden rounded-[24px]">
+              <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3 sm:px-5">
                 <div className="flex min-w-0 items-center gap-3">
                   <TelegramAvatar
                     icon={BarChart3}
@@ -839,25 +843,24 @@ export function DashboardPage() {
                 </Link>
               </div>
 
-              <ul className="divide-y divide-border/70">
+              <ul className="divide-y divide-border/60 px-2 py-1.5">
                 {activityRows.map((row) => (
-                  <li
-                    key={row.key}
-                    className="tap-hover-surface flex items-center justify-between gap-3 px-4 py-2.5 transition-colors duration-150"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[14px] leading-5 font-medium text-text">
-                        {row.label}
-                      </p>
-                      {row.detail ? (
-                        <p className="truncate text-xs text-text-secondary tabular-nums">
-                          {row.detail}
+                  <li key={row.key} className="py-0.5 first:pt-0 last:pb-0">
+                    <div className="flex items-center justify-between gap-3 rounded-[16px] px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]">
+                      <div className="min-w-0">
+                        <p className="text-[14px] leading-5 font-medium text-text">
+                          {row.label}
                         </p>
-                      ) : null}
+                        {row.detail ? (
+                          <p className="truncate text-xs text-text-secondary tabular-nums">
+                            {row.detail}
+                          </p>
+                        ) : null}
+                      </div>
+                      <Badge variant={row.variant} className="shrink-0 tabular-nums">
+                        {formatNumber(row.value)}
+                      </Badge>
                     </div>
-                    <Badge variant={row.variant} className="shrink-0 tabular-nums">
-                      {formatNumber(row.value)}
-                    </Badge>
                   </li>
                 ))}
               </ul>
@@ -865,8 +868,8 @@ export function DashboardPage() {
           </div>
 
           {/* Right column: Recent Events as Telegram Web A date pills + message bubbles over wallpaper */}
-          <section className="flex flex-col gap-3.5 lg:col-span-7">
-            <div className="flex items-center justify-between gap-3 rounded-[16px] border border-border bg-surface/90 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md">
+          <section className="flex min-w-0 flex-col gap-3.5 lg:col-span-7">
+            <div className="weba-glass flex items-center justify-between gap-3 rounded-[22px] px-4 py-2.5 sm:px-5">
               <div className="flex min-w-0 items-center gap-3">
                 <TelegramAvatar
                   icon={Activity}
@@ -874,10 +877,10 @@ export function DashboardPage() {
                   size="sm"
                   className="h-9 w-9"
                 />
-                <h2 className="truncate text-[14px] leading-5 font-semibold text-text">
+                <h2 className="truncate text-[13.5px] leading-5 font-semibold text-tg-link">
                   {t("recentEvents")}
                 </h2>
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-surface-2 px-1.5 text-[11.5px] leading-none font-semibold text-text-secondary tabular-nums">
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent-soft px-1.5 text-[11.5px] leading-none font-semibold text-tg-link tabular-nums">
                   {data.recent_events.length}
                 </span>
               </div>
@@ -899,7 +902,7 @@ export function DashboardPage() {
               <EmptyState
                 title={t("noEventsYet")}
                 icon={<Activity className="h-5 w-5" />}
-                className="shadow-[var(--tg-bubble-shadow)]"
+                className="weba-glass-island rounded-[24px] border-transparent"
               />
             ) : (
               <div className="space-y-3">
