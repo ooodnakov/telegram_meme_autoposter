@@ -250,7 +250,7 @@ export function TrashPage() {
         <div className="mx-auto w-full max-w-[680px] pt-5">
           <LoadingState
             label={t("loading")}
-            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         </div>
       </div>
@@ -266,7 +266,7 @@ export function TrashPage() {
             message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
             retryLabel={t("retry")}
             onRetry={() => void query.refetch()}
-            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         </div>
       </div>
@@ -353,7 +353,7 @@ export function TrashPage() {
                 variant="outline"
                 size="sm"
                 onClick={handleBulkRestore}
-                className="text-tg-link hover:bg-accent-soft hover:text-tg-link"
+                className="rounded-full text-tg-link hover:bg-accent-soft hover:text-tg-link"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("restore")}</span>
@@ -363,7 +363,7 @@ export function TrashPage() {
                 <AlertDialogTrigger
                   className={cn(
                     buttonClasses({ variant: "outline", size: "sm" }),
-                    "text-danger-ink hover:bg-danger-soft hover:text-danger-ink",
+                    "rounded-full text-danger-ink hover:bg-danger-soft hover:text-danger-ink",
                   )}
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -396,20 +396,20 @@ export function TrashPage() {
         />
       ) : null}
 
-      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-4 sm:pt-5">
+      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-3.5 sm:pt-4">
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
-            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         ) : visible.items.length === 0 ? (
           <EmptyState
             title={t("noTrash")}
             icon={<Trash2 className="h-5 w-5" />}
-            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         ) : (
-          <div className="flex flex-col gap-3.5">
+          <div className="flex flex-col gap-4">
             {visible.items.map((group) => {
               const groupKey = getTrashGroupKey(group);
               const trashedAt = group.trashed_at ?? group.items[0]?.trashed_at ?? null;
@@ -496,7 +496,7 @@ export function TrashPage() {
           page={query.data.page}
           totalPages={query.data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[16px] border border-border bg-surface/90 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
+          className="weba-glass rounded-[22px] px-4 py-2.5"
         />
       </div>
     </div>

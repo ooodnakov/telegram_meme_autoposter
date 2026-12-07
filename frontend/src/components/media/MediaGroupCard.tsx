@@ -181,12 +181,12 @@ export const MediaGroupCard = memo(function MediaGroupCard({
           onToggleSelect?.(event.shiftKey);
         }}
         className={cn(
-          "tap-pressable absolute top-2 left-2 z-20 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border-2 border-white transition-[transform,opacity,background-color] duration-150 ease-out",
+          "tap-pressable absolute top-2 left-2 z-20 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border-2 border-white/95 transition-[transform,opacity,background-color] duration-150 ease-out",
           selected
             ? "scale-100 bg-[#3390EC] text-white opacity-100 shadow-[0_2px_6px_rgba(0,0,0,0.28)] dark:bg-[#8774E1]"
             : alwaysShow
-              ? "bg-black/38 text-transparent opacity-100 shadow-[0_1px_4px_rgba(0,0,0,0.3)] backdrop-blur-xs hover:bg-black/52"
-              : "bg-black/35 text-transparent opacity-0 shadow-[0_1px_4px_rgba(0,0,0,0.3)] backdrop-blur-xs group-hover/card:opacity-100 hover:bg-black/52 focus-visible:opacity-100",
+              ? "scale-100 bg-black/32 text-transparent opacity-100 shadow-[0_1px_4px_rgba(0,0,0,0.28)] backdrop-blur-sm hover:bg-black/48"
+              : "scale-95 bg-black/32 text-transparent opacity-0 shadow-[0_1px_4px_rgba(0,0,0,0.28)] backdrop-blur-sm group-hover/card:scale-100 group-hover/card:opacity-100 hover:bg-black/48 focus-visible:scale-100 focus-visible:opacity-100",
         )}
       >
         <Check
@@ -214,7 +214,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
           event.stopPropagation();
           setIsEditingCaption(true);
         }}
-        className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-hover hover:text-tg-link"
+        className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-text-secondary/80 transition-colors duration-150 hover:bg-black/[0.06] hover:text-tg-link dark:hover:bg-white/[0.1]"
       >
         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
@@ -287,10 +287,10 @@ export const MediaGroupCard = memo(function MediaGroupCard({
   const bubbleContent = (
     <div
       className={cn(
-        "tg-bubble relative z-[2] flex flex-1 flex-col overflow-hidden transition-shadow duration-150",
+        "tg-bubble !border-0 relative z-[2] flex flex-1 flex-col overflow-hidden shadow-[var(--tg-bubble-shadow)] transition-shadow duration-150",
         showBubbleTail
-          ? "tg-bubble-with-tail !rounded-[15px] !rounded-bl-none"
-          : "!rounded-[15px]",
+          ? "tg-bubble-with-tail !rounded-[16px] !rounded-bl-none"
+          : "!rounded-[16px]",
         isHorizontal && "md:flex-row",
         focused
           ? "ring-2 ring-[#3390EC] dark:ring-[#8774E1]"
@@ -330,7 +330,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
       <div
         className={cn(
           "flex flex-col bg-black/[0.05] dark:bg-black/30",
-          !hasTopHeader && !isHorizontal && "rounded-t-[15px] overflow-hidden",
+          !hasTopHeader && !isHorizontal && "rounded-t-[16px] overflow-hidden",
           isHorizontal
             ? "md:w-72 md:shrink-0 md:border-r md:border-border lg:w-80"
             : "w-full",
@@ -478,7 +478,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
                   event.stopPropagation();
                   setIsEditingCaption(true);
                 }}
-                className="tap-pressable absolute bottom-2 left-2 z-20 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-85 shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-xs transition-opacity duration-150 hover:bg-black/75 hover:opacity-100 focus-visible:opacity-100"
+                className="tap-pressable absolute bottom-2 left-2 z-20 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/50 text-white/90 opacity-80 shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-sm transition-[opacity,background-color] duration-150 group-hover/card:opacity-100 hover:bg-black/72 hover:text-white hover:opacity-100 focus-visible:opacity-100"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -495,7 +495,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
         ) : null}
 
         {items.length > 1 && !isPureImageMosaic ? (
-          <div className="flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface-2/80 px-2.5 py-1.5 dark:bg-[#191919]/85">
+          <div className="flex items-center gap-1.5 overflow-x-auto border-t border-border/50 bg-black/[0.03] px-2.5 py-1.5 dark:bg-white/[0.04]">
             {items.map((item, idx) => {
               const isSelected = idx === safeIndex;
               return (
@@ -506,7 +506,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
                   aria-label={`${item.name} (${idx + 1}/${items.length})`}
                   aria-pressed={isSelected}
                   className={cn(
-                    "tap-pressable relative h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-[8px] border-2 bg-surface-2",
+                    "tap-pressable relative h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-[10px] border-2 bg-surface-2",
                     isSelected
                       ? "border-[#3390EC] opacity-100 dark:border-[#8774E1]"
                       : "border-transparent opacity-65 hover:opacity-100",

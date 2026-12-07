@@ -19,7 +19,7 @@ export function SelectionActionBar({
   onClear,
   onToggleSelectAll,
   actions,
-  maxWidthClassName = "max-w-[1360px]",
+  maxWidthClassName = "max-w-[680px]",
 }: SelectionActionBarProps) {
   const { t } = useSession();
 
@@ -28,46 +28,42 @@ export function SelectionActionBar({
       role="toolbar"
       aria-label={t("selectedCount", { count: selectedCount })}
       data-testid="selection-action-bar"
-      className="sticky top-14 z-[19] -mx-4 border-b border-border/80 bg-surface/92 px-3 py-2 shadow-[0_2px_10px_rgba(0,0,0,0.12)] backdrop-blur-xl sm:mx-0 sm:rounded-[16px] sm:border sm:px-4 dark:bg-[#212121]/92 dark:shadow-[0_4px_18px_rgba(0,0,0,0.42)]"
+      className={cn(
+        "weba-glass sticky top-[7.75rem] z-[19] mx-auto mt-2.5 flex w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-[24px] px-3 py-2 sm:px-3.5 lg:top-[4.5rem]",
+        maxWidthClassName,
+      )}
     >
-      <div
-        className={cn(
-          "mx-auto flex w-full min-w-0 flex-wrap items-center justify-between gap-2",
-          maxWidthClassName,
-        )}
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onClear}
-            aria-label={t("clearSelection")}
-            className="tap-pressable inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-hover hover:text-text"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+        <button
+          type="button"
+          onClick={onClear}
+          aria-label={t("clearSelection")}
+          className="tap-pressable inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-black/[0.06] hover:text-text dark:hover:bg-white/[0.1]"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
 
-          <span
-            data-testid="selection-count"
-            className="truncate text-[14px] font-semibold text-text tabular-nums"
-          >
-            {t("selectedCount", { count: selectedCount })}
-          </span>
+        <span
+          data-testid="selection-count"
+          className="truncate text-[14px] font-semibold text-text tabular-nums"
+        >
+          {t("selectedCount", { count: selectedCount })}
+        </span>
 
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onToggleSelectAll}
-            className="h-8 shrink-0 rounded-full bg-accent-soft px-3 text-xs font-semibold text-tg-link hover:bg-accent/20 hover:text-tg-link"
-          >
-            <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{allSelected ? t("deselectAll") : t("selectAll")}</span>
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onToggleSelectAll}
+          className="h-8 shrink-0 rounded-full bg-accent-soft px-3 text-xs font-semibold text-tg-link hover:bg-accent/20 hover:text-tg-link"
+        >
+          <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{allSelected ? t("deselectAll") : t("selectAll")}</span>
+        </Button>
+      </div>
 
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-          {actions}
-        </div>
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+        {actions}
       </div>
     </section>
   );

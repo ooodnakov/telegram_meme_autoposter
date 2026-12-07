@@ -261,7 +261,7 @@ export function SuggestionsPage() {
         <div className="mx-auto w-full max-w-[680px] pt-5">
           <LoadingState
             label={t("loading")}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         </div>
       </div>
@@ -279,7 +279,7 @@ export function SuggestionsPage() {
             })}
             retryLabel={t("retry")}
             onRetry={() => void query.refetch()}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         </div>
       </div>
@@ -360,7 +360,7 @@ export function SuggestionsPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => handleBulkAction("ok")}
-                className="text-success-ink hover:bg-success-soft hover:text-success-ink"
+                className="rounded-full text-success-ink hover:bg-success-soft hover:text-success-ink"
               >
                 <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("sendToBatch")}</span>
@@ -370,7 +370,7 @@ export function SuggestionsPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => handleBulkAction("schedule")}
-                className="text-scheduled-ink hover:bg-scheduled-soft hover:text-scheduled-ink"
+                className="rounded-full text-scheduled-ink hover:bg-scheduled-soft hover:text-scheduled-ink"
               >
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("schedule")}</span>
@@ -380,7 +380,7 @@ export function SuggestionsPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => handleBulkAction("notok")}
-                className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
+                className="rounded-full text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("moveToTrash")}</span>
@@ -389,45 +389,43 @@ export function SuggestionsPage() {
           }
         />
       ) : (
-        /* Full-bleed Telegram Web A floating-glass pinned sort bar */
+        /* Floating Telegram Web A Liquid Glass sort bar */
         <section
           aria-label={t("sortOrder")}
-          className="-mx-4 border-b border-border/80 bg-surface/90 px-4 py-2.5 backdrop-blur-md lg:-mx-6 lg:px-6"
+          className="weba-glass mx-auto mt-2.5 flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2 rounded-[22px] px-3.5 py-2"
         >
-          <div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2">
-            <Tabs value={search.sort} onValueChange={handleSortChange}>
-              <TabsList
-                aria-label={t("sortOrder")}
-                className="rounded-full bg-surface-2 p-1"
-              >
-                <TabsTrigger value="newest" className="rounded-full">
-                  {t("newestFirst")}
-                </TabsTrigger>
-                <TabsTrigger value="oldest" className="rounded-full">
-                  {t("oldestFirst")}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+          <Tabs value={search.sort} onValueChange={handleSortChange}>
+            <TabsList
+              aria-label={t("sortOrder")}
+              className="rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
+            >
+              <TabsTrigger value="newest" className="rounded-full">
+                {t("newestFirst")}
+              </TabsTrigger>
+              <TabsTrigger value="oldest" className="rounded-full">
+                {t("oldestFirst")}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
 
-            <span className="text-xs font-medium text-text-secondary tabular-nums">
-              {t("messagesCount", { count: visible.totalItems })}
-            </span>
-          </div>
+          <span className="px-1 text-xs font-medium text-text-secondary tabular-nums">
+            {t("messagesCount", { count: visible.totalItems })}
+          </span>
         </section>
       )}
 
       {/* Suggestion bubbles over Telegram wallpaper */}
-      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-4 sm:pt-5">
+      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-3.5 sm:pt-4">
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         ) : visible.items.length === 0 ? (
           <EmptyState
             title={t("noSuggestions")}
             icon={<Lightbulb className="h-5 w-5" />}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
             action={
               <Button
                 variant="outline"
@@ -515,7 +513,7 @@ export function SuggestionsPage() {
           page={data.page}
           totalPages={data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[16px] border border-border bg-surface/90 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
+          className="weba-glass rounded-[22px] px-4 py-2.5"
         />
       </div>
     </div>

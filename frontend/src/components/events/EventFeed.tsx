@@ -269,8 +269,8 @@ function EventBubbleRow({
         <TelegramBubbleTail />
         <div
           className={cn(
-            "tg-bubble tg-bubble-with-tail relative z-[2] w-fit max-w-full !rounded-[15px] !rounded-bl-none",
-            compact ? "px-3 py-1.5" : "px-3.5 py-2",
+            "tg-bubble tg-bubble-with-tail !border-0 relative z-[2] w-fit max-w-full !rounded-[16px] !rounded-bl-none shadow-[var(--tg-bubble-shadow)]",
+            compact ? "px-3 py-1.5" : "px-3.5 py-2.5",
           )}
         >
           {/* Header: bold humanized action title, origin pill, actor, primary source */}
@@ -285,7 +285,7 @@ function EventBubbleRow({
             </span>
 
             {event.origin ? (
-              <span className="inline-flex items-center rounded-full bg-surface-2 px-2 py-0.5 text-[11.5px] leading-4 font-medium text-text-secondary">
+              <span className="inline-flex items-center rounded-full bg-black/[0.05] px-2 py-0.5 text-[11.5px] leading-4 font-medium text-text-secondary dark:bg-white/[0.08]">
                 {language === "ru"
                   ? humanizeEventAction(event.origin, language)
                   : event.origin}
@@ -326,7 +326,7 @@ function EventBubbleRow({
                   return (
                     <div
                       key={item.path}
-                      className="inline-flex max-w-full items-center gap-1.5 rounded-[10px] bg-surface-2 px-2 py-0.5 text-[12px]"
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-[10px] bg-black/[0.045] px-2 py-0.5 text-[12px] dark:bg-white/[0.07]"
                     >
                       <code className="max-w-[220px] truncate font-mono text-text">
                         {item.name}
@@ -362,7 +362,7 @@ function EventBubbleRow({
               {extraEntries.map(([key, value]) => (
                 <div
                   key={key}
-                  className="inline-flex max-w-full items-baseline gap-1.5 rounded-[10px] border border-border/75 bg-surface-2/85 px-2 py-0.5 text-[12px]"
+                  className="inline-flex max-w-full items-baseline gap-1.5 rounded-[10px] bg-black/[0.04] px-2 py-0.5 text-[12px] dark:bg-white/[0.06]"
                 >
                   <span className="text-text-secondary">
                     {humanizeEventKey(key, language)}
@@ -433,7 +433,7 @@ export function EventFeed({
         title={emptyMessage}
         icon={<Activity className="h-5 w-5" />}
         className={cn(
-          "rounded-[16px] shadow-[var(--tg-bubble-shadow)]",
+          "weba-glass-island rounded-[24px] border-transparent bg-surface/72",
           className,
         )}
       />
@@ -441,14 +441,14 @@ export function EventFeed({
   }
 
   return (
-    <div className={cn("space-y-3", className)}>
+    <div className={cn("space-y-3.5", className)}>
       {dateGroups.map((group) => (
-        <div key={group.key} className="space-y-1.5">
+        <div key={group.key} className="space-y-2">
           {group.label ? (
             <TelegramDatePill>{group.label}</TelegramDatePill>
           ) : null}
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             {group.items.map(({ event, index }) => (
               <EventBubbleRow
                 key={`${event.timestamp ?? "event"}-${event.action ?? "action"}-${index}`}

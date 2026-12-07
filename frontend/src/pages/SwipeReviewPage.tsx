@@ -265,77 +265,78 @@ export function SwipeReviewPage() {
         }
       />
 
-      {/* Full-bleed Telegram Web A floating-glass pinned source switcher bar */}
-      <div className="-mx-4 border-b border-border/80 bg-surface/90 px-4 py-2 backdrop-blur-md lg:-mx-6 lg:px-6">
-        <div className="mx-auto flex min-h-9 w-full max-w-2xl flex-wrap items-center justify-between gap-2">
-          <Tabs
-            value={sourceTab}
-            onValueChange={(nextValue) => {
-              if (nextValue === "posts" || nextValue === "suggestions") {
-                setSourceTab(nextValue);
-              }
-            }}
+      {/* Floating Telegram Web A Liquid Glass source switcher pill */}
+      <section
+        aria-label={t("reviewDeck")}
+        className="weba-glass mx-auto mt-2.5 flex min-h-11 w-full max-w-2xl flex-wrap items-center justify-between gap-2 rounded-[24px] px-3 py-2"
+      >
+        <Tabs
+          value={sourceTab}
+          onValueChange={(nextValue) => {
+            if (nextValue === "posts" || nextValue === "suggestions") {
+              setSourceTab(nextValue);
+            }
+          }}
+        >
+          <TabsList
+            aria-label={t("reviewDeck")}
+            className="max-w-full overflow-x-auto rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
           >
-            <TabsList
-              aria-label={t("reviewDeck")}
-              className="max-w-full overflow-x-auto rounded-full bg-surface-2 p-1"
-            >
-              <TabsTrigger value="posts" className="rounded-full">
-                <FileText className="h-4 w-4" />
-                <span>{t("posts")}</span>
-                <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
-                  {postsCount}
-                </span>
-              </TabsTrigger>
-              <TabsTrigger value="suggestions" className="rounded-full">
-                <Lightbulb className="h-4 w-4" />
-                <span>{t("suggestions")}</span>
-                <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
-                  {suggestionsCount}
-                </span>
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          <div className="flex items-center gap-2">
-            {pendingCount > 0 ? (
-              <span
-                data-testid="swipe-sync-pill"
-                role="status"
-                aria-live="polite"
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface-2 px-2.5 text-xs font-medium text-text-secondary tabular-nums"
-              >
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-tg-link motion-reduce:animate-none" />
-                <span>{t("syncingCount", { count: pendingCount })}</span>
+            <TabsTrigger value="posts" className="rounded-full">
+              <FileText className="h-4 w-4" />
+              <span>{t("posts")}</span>
+              <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums dark:bg-white/[0.12] dark:text-text">
+                {postsCount}
               </span>
-            ) : null}
+            </TabsTrigger>
+            <TabsTrigger value="suggestions" className="rounded-full">
+              <Lightbulb className="h-4 w-4" />
+              <span>{t("suggestions")}</span>
+              <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums dark:bg-white/[0.12] dark:text-text">
+                {suggestionsCount}
+              </span>
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
 
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={isRefreshing}
-              onClick={handleRefresh}
-              aria-label={t("refresh")}
-              className="h-9 w-9 shrink-0 lg:hidden"
+        <div className="flex items-center gap-2">
+          {pendingCount > 0 ? (
+            <span
+              data-testid="swipe-sync-pill"
+              role="status"
+              aria-live="polite"
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-accent-soft px-2.5 text-xs font-semibold text-tg-link tabular-nums"
             >
-              <RefreshCw
-                className={cn(
-                  "h-4 w-4",
-                  isRefreshing && "animate-spin motion-reduce:animate-none",
-                )}
-              />
-            </Button>
-          </div>
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+              <span>{t("syncingCount", { count: pendingCount })}</span>
+            </span>
+          ) : null}
+
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled={isRefreshing}
+            onClick={handleRefresh}
+            aria-label={t("refresh")}
+            className="h-9 w-9 shrink-0 rounded-full bg-black/[0.05] text-text-secondary hover:bg-black/[0.09] hover:text-text dark:bg-white/[0.08] dark:hover:bg-white/[0.14] lg:hidden"
+          >
+            <RefreshCw
+              className={cn(
+                "h-4 w-4",
+                isRefreshing && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+          </Button>
         </div>
-      </div>
+      </section>
 
       {/* Main Telegram swipe bubble viewport over wallpaper */}
-      <div className="pt-2.5 lg:pt-4">
+      <div className="pt-3 lg:pt-4">
         {activeQuery.isLoading && !activeData ? (
           <div className="mx-auto w-full max-w-2xl">
             <LoadingState
               label={t("loading")}
-              className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+              className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
             />
           </div>
         ) : activeQuery.isError && !activeData ? (
@@ -346,14 +347,14 @@ export function SwipeReviewPage() {
               })}
               retryLabel={t("retry")}
               onRetry={() => void activeQuery.refetch()}
-              className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+              className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
             />
           </div>
         ) : isWaitingForRefill ? (
           <div className="mx-auto w-full max-w-2xl">
             <LoadingState
               label={t("loading")}
-              className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+              className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
             />
           </div>
         ) : (

@@ -577,7 +577,7 @@ export function PostsPage() {
         >
           <LoadingState
             label={t("loading")}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         </div>
       </div>
@@ -600,7 +600,7 @@ export function PostsPage() {
             })}
             retryLabel={t("retry")}
             onRetry={() => void query.refetch()}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         </div>
       </div>
@@ -618,6 +618,7 @@ export function PostsPage() {
       <PageHeader
         title={t("posts")}
         count={visible.totalItems}
+        className={viewMode === "grid" ? "max-w-[1360px]" : undefined}
         description={
           hasActiveFilters
             ? t("filteredItems", { count: visible.totalItems })
@@ -629,7 +630,7 @@ export function PostsPage() {
             <div
               role="group"
               aria-label={t("layout")}
-              className="inline-flex items-center rounded-full bg-surface-2 p-0.5"
+              className="inline-flex items-center rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.08]"
             >
               <button
                 type="button"
@@ -639,8 +640,8 @@ export function PostsPage() {
                 className={cn(
                   "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors duration-150",
                   viewMode === "chat"
-                    ? "border border-border/70 bg-surface text-tg-link shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                    : "border border-transparent text-text/75 hover:text-text",
+                    ? "bg-surface text-tg-link shadow-[0_1px_3px_rgba(0,0,0,0.1)] dark:bg-white/[0.14] dark:text-white"
+                    : "text-text/75 hover:text-text",
                 )}
               >
                 <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
@@ -654,8 +655,8 @@ export function PostsPage() {
                 className={cn(
                   "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors duration-150",
                   viewMode === "grid"
-                    ? "border border-border/70 bg-surface text-tg-link shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                    : "border border-transparent text-text/75 hover:text-text",
+                    ? "bg-surface text-tg-link shadow-[0_1px_3px_rgba(0,0,0,0.1)] dark:bg-white/[0.14] dark:text-white"
+                    : "text-text/75 hover:text-text",
                 )}
               >
                 <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
@@ -695,7 +696,7 @@ export function PostsPage() {
               <PopoverTrigger
                 aria-label={t("keyboardShortcuts")}
                 title={t("keyboardShortcuts")}
-                className="tap-pressable inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2 text-text-secondary transition-colors duration-150 hover:bg-hover hover:text-text"
+                className="tap-pressable inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/[0.05] text-text-secondary transition-colors duration-150 hover:bg-black/[0.09] hover:text-text dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
               >
                 <HelpCircle className="h-4 w-4" aria-hidden="true" />
               </PopoverTrigger>
@@ -744,13 +745,16 @@ export function PostsPage() {
         }
       />
 
-      {/* Telegram Selection Action Bar (smoothly replaces filter bar when items are selected) */}
+      {/* Floating Liquid Glass Selection Bar (replaces filter island when items are selected) */}
       {multiSelect.selectedCount > 0 ? (
         <SelectionActionBar
           selectedCount={multiSelect.selectedCount}
           allSelected={multiSelect.allSelected}
           onClear={multiSelect.clearSelection}
           onToggleSelectAll={multiSelect.toggleSelectAll}
+          maxWidthClassName={
+            viewMode === "chat" ? "max-w-[680px]" : "max-w-[1360px]"
+          }
           actions={
             <>
               <Button
@@ -758,7 +762,7 @@ export function PostsPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => handleBulkAction("ok")}
-                className="text-success-ink hover:bg-success-soft hover:text-success-ink"
+                className="rounded-full text-success-ink hover:bg-success-soft hover:text-success-ink"
               >
                 <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("sendToBatch")}</span>
@@ -768,7 +772,7 @@ export function PostsPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => handleBulkAction("schedule")}
-                className="text-scheduled-ink hover:bg-scheduled-soft hover:text-scheduled-ink"
+                className="rounded-full text-scheduled-ink hover:bg-scheduled-soft hover:text-scheduled-ink"
               >
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("schedule")}</span>
@@ -778,7 +782,7 @@ export function PostsPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => handleBulkAction("notok")}
-                className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
+                className="rounded-full text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("moveToTrash")}</span>
@@ -787,131 +791,134 @@ export function PostsPage() {
           }
         />
       ) : (
-        /* Full-bleed Telegram Web A floating-glass pinned filter bar */
+        /* Floating Telegram Web A Liquid Glass Filter Island */
         <section
           aria-label={t("search")}
-          className="-mx-4 border-b border-border/80 bg-surface/90 px-4 py-2.5 backdrop-blur-md lg:-mx-6 lg:px-6"
+          className={cn(
+            "weba-glass-island mx-auto mt-2.5 flex w-full flex-col gap-2 rounded-[22px] p-2.5 sm:p-3",
+            viewMode === "chat" ? "max-w-[680px]" : "max-w-[1360px]",
+          )}
         >
-          <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-2.5">
-            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
-              {/* Debounced Telegram rounded-full search input */}
-              <div className="relative min-w-0 flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-secondary" />
-                <Input
-                  type="search"
-                  value={searchInput}
-                  onChange={(event) => setSearchInput(event.target.value)}
-                  placeholder={t("searchPostsPlaceholder")}
-                  aria-label={t("search")}
-                  className="h-9 rounded-full border-transparent bg-surface-2 pl-9 pr-8 focus-visible:border-accent focus-visible:bg-surface"
-                />
-                {searchInput ? (
-                  <button
-                    type="button"
-                    aria-label={t("clear")}
-                    onClick={() => {
-                      setSearchInput("");
-                      void navigate({
-                        search: (prev) => ({ ...prev, q: "", page: 1 }),
-                        replace: true,
-                      });
-                    }}
-                    className="tap-pressable absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
-              </div>
-
-              {/* Media kind pill tabs */}
-              <div
-                role="group"
-                aria-label={t("mediaType")}
-                className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full bg-surface-2 p-1 lg:shrink-0"
-              >
-                {KIND_OPTIONS.map((option) => {
-                  const active = search.kind === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => updateFilter("kind", option.value)}
-                      className={cn(
-                        "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
-                        active
-                          ? "border border-border/70 bg-surface text-tg-link shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                          : "border border-transparent text-text/75 hover:text-text",
-                      )}
-                    >
-                      {t(option.labelKey)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Layout filter pills */}
-              <div
-                role="group"
-                aria-label={t("layout")}
-                className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full bg-surface-2 p-1"
-              >
-                {LAYOUT_OPTIONS.map((option) => {
-                  const active = search.layout === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => updateFilter("layout", option.value)}
-                      className={cn(
-                        "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
-                        active
-                          ? "border border-border/70 bg-surface text-tg-link shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                          : "border border-transparent text-text/75 hover:text-text",
-                      )}
-                    >
-                      {t(option.labelKey)}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Source filter dropdown */}
-              <div className="min-w-[180px] flex-1 sm:max-w-[240px]">
-                <Select
-                  value={search.source}
-                  onValueChange={(value) => updateFilter("source", value)}
-                  options={sourceOptions}
-                  aria-label={t("source")}
-                  placeholder={t("allSources")}
-                />
-              </div>
-
-              {/* Sort dropdown */}
-              <div className="w-[160px]">
-                <Select
-                  value={search.sort}
-                  onValueChange={(value) => updateFilter("sort", value)}
-                  options={sortOptions}
-                  aria-label={t("sortOrder")}
-                />
-              </div>
-
-              {hasActiveFilters ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={clearAllFilters}
-                  className="ml-auto text-tg-link hover:bg-accent-soft hover:text-tg-link"
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            {/* Debounced Telegram rounded-full search input */}
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-text-secondary" />
+              <Input
+                type="search"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder={t("searchPostsPlaceholder")}
+                aria-label={t("search")}
+                className="h-9 rounded-full border-transparent bg-black/[0.05] pl-9 pr-8 text-[13.5px] focus-visible:border-accent focus-visible:bg-surface dark:bg-white/[0.07] dark:focus-visible:bg-surface"
+              />
+              {searchInput ? (
+                <button
+                  type="button"
+                  aria-label={t("clear")}
+                  onClick={() => {
+                    setSearchInput("");
+                    void navigate({
+                      search: (prev) => ({ ...prev, q: "", page: 1 }),
+                      replace: true,
+                    });
+                  }}
+                  className="tap-pressable absolute top-1/2 right-2 inline-flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-black/[0.06] hover:text-text dark:hover:bg-white/[0.1]"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{t("clearFilters")}</span>
-                </Button>
+                  <X className="h-3.5 w-3.5" />
+                </button>
               ) : null}
             </div>
+
+            {/* Media kind pill toggle */}
+            <div
+              role="group"
+              aria-label={t("mediaType")}
+              className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full bg-black/[0.05] p-0.5 sm:shrink-0 dark:bg-white/[0.07]"
+            >
+              {KIND_OPTIONS.map((option) => {
+                const active = search.kind === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updateFilter("kind", option.value)}
+                    className={cn(
+                      "tap-pressable inline-flex h-8 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
+                      active
+                        ? "bg-surface text-tg-link shadow-[0_1px_3px_rgba(0,0,0,0.1)] dark:bg-white/[0.14] dark:text-white"
+                        : "text-text/75 hover:text-text",
+                    )}
+                  >
+                    {t(option.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Layout filter pills */}
+            <div
+              role="group"
+              aria-label={t("layout")}
+              className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
+            >
+              {LAYOUT_OPTIONS.map((option) => {
+                const active = search.layout === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updateFilter("layout", option.value)}
+                    className={cn(
+                      "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-2.5 text-xs font-medium transition-colors duration-150",
+                      active
+                        ? "bg-surface text-tg-link shadow-[0_1px_3px_rgba(0,0,0,0.1)] dark:bg-white/[0.14] dark:text-white"
+                        : "text-text/75 hover:text-text",
+                    )}
+                  >
+                    {t(option.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Source filter pill dropdown */}
+            <div className="min-w-[148px] flex-1 sm:max-w-[220px]">
+              <Select
+                value={search.source}
+                onValueChange={(value) => updateFilter("source", value)}
+                options={sourceOptions}
+                aria-label={t("source")}
+                placeholder={t("allSources")}
+                className="h-8 rounded-full border-transparent bg-black/[0.05] px-3 text-xs hover:bg-black/[0.08] dark:bg-white/[0.07] dark:hover:bg-white/[0.11]"
+              />
+            </div>
+
+            {/* Sort pill dropdown */}
+            <div className="w-[144px] sm:w-[152px]">
+              <Select
+                value={search.sort}
+                onValueChange={(value) => updateFilter("sort", value)}
+                options={sortOptions}
+                aria-label={t("sortOrder")}
+                className="h-8 rounded-full border-transparent bg-black/[0.05] px-3 text-xs hover:bg-black/[0.08] dark:bg-white/[0.07] dark:hover:bg-white/[0.11]"
+              />
+            </div>
+
+            {hasActiveFilters ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearAllFilters}
+                className="ml-auto h-8 rounded-full px-3 text-xs text-tg-link hover:bg-accent-soft hover:text-tg-link"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{t("clearFilters")}</span>
+              </Button>
+            ) : null}
           </div>
         </section>
       )}
@@ -919,7 +926,7 @@ export function PostsPage() {
       {/* Posts media bubbles over Telegram wallpaper */}
       <div
         className={cn(
-          "mx-auto w-full space-y-4 pt-4 sm:pt-5",
+          "mx-auto w-full space-y-4 pt-3.5 sm:pt-4",
           viewMode === "chat" ? "max-w-[680px]" : "max-w-[1360px]",
         )}
       >
@@ -928,19 +935,19 @@ export function PostsPage() {
             className={cn(
               "sticky z-10 flex justify-center",
               multiSelect.selectedCount > 0
-                ? "top-[7.5rem]"
-                : "top-[4.25rem]",
+                ? "top-[11.75rem] lg:top-[8.25rem]"
+                : "top-[7.75rem] lg:top-[4.75rem]",
             )}
           >
             <button
               type="button"
               data-testid="new-posts-pill"
               onClick={handleLoadNewPosts}
-              className="tap-pressable inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-surface/95 px-4 py-1.5 text-xs font-semibold text-tg-link shadow-[var(--shadow-popover)] backdrop-blur-md tabular-nums transition-colors duration-150 hover:bg-hover dark:bg-[#212121]/95"
+              className="weba-glass-accent tap-pressable inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold text-white tabular-nums transition-[transform,filter] duration-150 hover:brightness-105"
             >
               <span
                 aria-hidden="true"
-                className="h-2 w-2 shrink-0 rounded-full bg-accent"
+                className="h-2 w-2 shrink-0 rounded-full bg-white/90"
               />
               <span>{formatNewPostsLabel(newPostsCount, language)}</span>
             </button>
@@ -950,13 +957,13 @@ export function PostsPage() {
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         ) : visible.items.length === 0 ? (
           <EmptyState
             title={hasActiveFilters ? t("noPostsMatchFilters") : t("noPosts")}
             icon={<FileText className="h-5 w-5" />}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
             action={
               hasActiveFilters ? (
                 <Button variant="outline" size="sm" onClick={clearAllFilters}>
@@ -1075,7 +1082,7 @@ export function PostsPage() {
           page={data.page}
           totalPages={data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[16px] border border-border bg-surface/90 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
+          className="weba-glass rounded-[22px] px-4 py-2.5"
         />
       </div>
     </div>

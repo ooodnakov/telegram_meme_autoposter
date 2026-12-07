@@ -258,7 +258,7 @@ export function BatchPage() {
         <div className="mx-auto w-full max-w-[680px] pt-5">
           <LoadingState
             label={t("loading")}
-            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         </div>
       </div>
@@ -274,7 +274,7 @@ export function BatchPage() {
             message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
             retryLabel={t("retry")}
             onRetry={() => void query.refetch()}
-            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         </div>
       </div>
@@ -349,20 +349,20 @@ export function BatchPage() {
         }
       />
 
-      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-4 sm:pt-5">
+      <div className="mx-auto w-full max-w-[680px] space-y-4 pt-3.5 sm:pt-4">
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
-            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         ) : visible.items.length === 0 ? (
           <EmptyState
             title={t("noBatch")}
             icon={<Layers3 className="h-5 w-5" />}
-            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
           />
         ) : (
-          <div className="flex flex-col gap-3.5">
+          <div className="flex flex-col gap-4">
             {visible.items.map((group) => {
               const paths = group.items.map((item) => item.path);
               const groupKey = getGroupKey(paths);
@@ -375,7 +375,7 @@ export function BatchPage() {
                   group={group}
                   onSaveCaption={(payload) => handleSaveCaption(group, payload)}
                   scheduleInput={
-                    <div className="space-y-1.5 rounded-[12px] border border-border/70 bg-surface-2/85 p-2.5">
+                    <div className="space-y-1.5 rounded-[12px] bg-black/[0.04] p-2.5 dark:bg-white/[0.06]">
                       <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-text-secondary">
                         <CalendarClock className="h-3.5 w-3.5 shrink-0 text-tg-link" aria-hidden="true" />
                         <span>{t("manualSchedule")}</span>
@@ -389,7 +389,7 @@ export function BatchPage() {
                           }))
                         }
                         disabled={isGlobalBusy}
-                        className="bg-surface"
+                        className="rounded-full border-transparent bg-surface/90 shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-surface/85"
                       />
                     </div>
                   }
@@ -446,7 +446,7 @@ export function BatchPage() {
           page={query.data.page}
           totalPages={query.data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[16px] border border-border bg-surface/90 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
+          className="weba-glass rounded-[22px] px-4 py-2.5"
         />
       </div>
     </div>

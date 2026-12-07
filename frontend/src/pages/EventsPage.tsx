@@ -146,26 +146,32 @@ export function EventsPage() {
 
   if (query.isLoading) {
     return (
-      <div className="mx-auto max-w-[680px] py-5">
-        <LoadingState
-          label={t("loading")}
-          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
-        />
+      <div>
+        <PageHeader title={t("recentEvents")} />
+        <div className="mx-auto w-full max-w-[680px] pt-5">
+          <LoadingState
+            label={t("loading")}
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
+          />
+        </div>
       </div>
     );
   }
 
   if (query.isError || !query.data) {
     return (
-      <div className="mx-auto max-w-[680px] py-5">
-        <ErrorState
-          message={t("errorPrefix", {
-            message: query.error?.message ?? t("unknown"),
-          })}
-          retryLabel={t("retry")}
-          onRetry={() => void query.refetch()}
-          className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
-        />
+      <div>
+        <PageHeader title={t("recentEvents")} />
+        <div className="mx-auto w-full max-w-[680px] pt-5">
+          <ErrorState
+            message={t("errorPrefix", {
+              message: query.error?.message ?? t("unknown"),
+            })}
+            retryLabel={t("retry")}
+            onRetry={() => void query.refetch()}
+            className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
+          />
+        </div>
       </div>
     );
   }
@@ -254,81 +260,82 @@ export function EventsPage() {
         }
       />
 
-      {/* Telegram Web A floating-glass pinned search & origin filter bar */}
-      <div className="relative z-10 -mx-4 border-b border-border/80 bg-surface/90 px-4 py-2.5 backdrop-blur-md lg:sticky lg:top-14 lg:-mx-6 lg:px-6">
-        <div className="mx-auto flex max-w-[680px] flex-col gap-2.5">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_200px]">
-            <div className="relative flex items-center rounded-full border border-transparent bg-surface-2 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface">
-              <label htmlFor="events-search-input" className="sr-only">
-                {t("search")}
-              </label>
-              <Search
-                className="h-4 w-4 shrink-0 text-text-secondary"
-                aria-hidden="true"
-              />
-              <input
-                id="events-search-input"
-                type="search"
-                value={searchInput}
-                onChange={(event) => handleSearchChange(event.target.value)}
-                placeholder={t("searchLogsPlaceholder")}
-                className="h-9 min-w-0 flex-1 bg-transparent px-2.5 text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none"
-              />
-              {searchInput ? (
-                <button
-                  type="button"
-                  aria-label={t("clear")}
-                  onClick={() => handleSearchChange("")}
-                  className="tap-pressable inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-
-            <div>
-              <label htmlFor="events-origin-select" className="sr-only">
-                {t("origin")}
-              </label>
-              <Select
-                id="events-origin-select"
-                aria-label={t("origin")}
-                value={origin}
-                options={originOptions}
-                onValueChange={handleOriginChange}
-                className="rounded-full"
-              />
-            </div>
+      {/* Floating Telegram Web A Liquid Glass search & origin filter island */}
+      <section
+        aria-label={t("search")}
+        className="weba-glass mx-auto mt-2.5 flex w-full max-w-[680px] flex-col gap-2 rounded-[22px] p-2.5 sm:p-3"
+      >
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_188px]">
+          <div className="relative flex items-center rounded-full border border-transparent bg-black/[0.05] px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface dark:bg-white/[0.07] dark:focus-within:bg-surface">
+            <label htmlFor="events-search-input" className="sr-only">
+              {t("search")}
+            </label>
+            <Search
+              className="h-4 w-4 shrink-0 text-text-secondary"
+              aria-hidden="true"
+            />
+            <input
+              id="events-search-input"
+              type="search"
+              value={searchInput}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              placeholder={t("searchLogsPlaceholder")}
+              className="h-9 min-w-0 flex-1 bg-transparent px-2.5 text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none"
+            />
+            {searchInput ? (
+              <button
+                type="button"
+                aria-label={t("clear")}
+                onClick={() => handleSearchChange("")}
+                className="tap-pressable inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-black/[0.06] hover:text-text dark:hover:bg-white/[0.1]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px] text-text-secondary tabular-nums">
-            <span>
-              {t("loggedActions")}:{" "}
-              <span className="font-medium text-text">
-                {query.data.total_items}
-              </span>
-            </span>
-            <span>
-              {t("affectedItems")}:{" "}
-              <span className="font-medium text-text">{affectedItems}</span>
-            </span>
-            <span>
-              {t("uniqueActors")}:{" "}
-              <span className="font-medium text-text">{uniqueActors}</span>
-            </span>
+          <div>
+            <label htmlFor="events-origin-select" className="sr-only">
+              {t("origin")}
+            </label>
+            <Select
+              id="events-origin-select"
+              aria-label={t("origin")}
+              value={origin}
+              options={originOptions}
+              onValueChange={handleOriginChange}
+              className="h-9 rounded-full border-transparent bg-black/[0.05] px-3.5 text-[13px] hover:bg-black/[0.08] dark:bg-white/[0.07] dark:hover:bg-white/[0.11]"
+            />
           </div>
         </div>
-      </div>
 
-      {/* Chat history stream over .tg-wallpaper */}
-      <div className="mx-auto max-w-[680px] space-y-4 py-4 sm:py-5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[12px] text-text-secondary tabular-nums">
+          <span>
+            {t("loggedActions")}:{" "}
+            <span className="font-semibold text-text">
+              {query.data.total_items}
+            </span>
+          </span>
+          <span>
+            {t("affectedItems")}:{" "}
+            <span className="font-semibold text-text">{affectedItems}</span>
+          </span>
+          <span>
+            {t("uniqueActors")}:{" "}
+            <span className="font-semibold text-text">{uniqueActors}</span>
+          </span>
+        </div>
+      </section>
+
+      {/* Chat history stream over fixed Web A wallpaper */}
+      <div className="mx-auto max-w-[680px] space-y-4 py-3.5 sm:py-4">
         <EventFeed events={visibleEvents} emptyMessage={t("noEventsYet")} />
 
         <Pagination
           page={query.data.page}
           totalPages={query.data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[16px] border border-border bg-surface/90 px-4 py-3 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
+          className="weba-glass rounded-[22px] px-4 py-2.5"
         />
       </div>
     </div>
