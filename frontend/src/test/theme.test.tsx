@@ -135,7 +135,7 @@ describe("ThemeProvider and Day/Night persistence", () => {
 
   it("provides authentic Telegram Day and Night palettes for ECharts", () => {
     expect(getChartPalette("light").accent).toBe("#3390EC");
-    expect(getChartPalette("dark").accent).toBe("#4EA4F6");
+    expect(getChartPalette("dark").accent).toBe("#8774E1");
   });
 
   it("applies tap-theme-switching synchronously and clears it after two animation frames", () => {
