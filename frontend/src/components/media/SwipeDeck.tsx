@@ -458,9 +458,11 @@ export function SwipeDeck({
   };
 
   const handleDragStart = () => {
+    if (cancelledPointerRef.current) {
+      return;
+    }
     isDraggingRef.current = true;
     didDragRef.current = true;
-    cancelledPointerRef.current = false;
   };
 
   const handleDragEnd = (
