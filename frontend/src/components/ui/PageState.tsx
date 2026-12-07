@@ -15,7 +15,7 @@ export function LoadingState({
       role="status"
       aria-live="polite"
       className={cn(
-        "flex flex-col items-center justify-center gap-3 rounded-[14px] border border-border bg-surface px-6 py-12 text-center",
+        "weba-glass-island flex flex-col items-center justify-center gap-3 rounded-[24px] px-6 py-12 text-center",
         className,
       )}
     >
@@ -41,11 +41,11 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center gap-2.5 rounded-[14px] border border-border bg-surface px-6 py-12 text-center",
+        "weba-glass-island flex flex-col items-center justify-center gap-2.5 rounded-[24px] px-6 py-12 text-center",
         className,
       )}
     >
-      <div className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-surface-2 text-text-secondary">
+      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2/80 text-text-secondary">
         {icon ?? <Inbox className="h-5 w-5" />}
       </div>
       <div className="max-w-md space-y-1">
@@ -74,11 +74,11 @@ export function ErrorState({
     <div
       role="alert"
       className={cn(
-        "flex flex-col items-center justify-center gap-3 rounded-[14px] border border-border bg-surface px-6 py-12 text-center",
+        "weba-glass-island flex flex-col items-center justify-center gap-3 rounded-[24px] px-6 py-12 text-center",
         className,
       )}
     >
-      <div className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-danger-soft text-danger-ink">
+      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-danger-soft text-danger-ink">
         <AlertCircle className="h-5 w-5" />
       </div>
       <p className="max-w-md text-sm font-medium text-text">{message}</p>

@@ -1322,7 +1322,10 @@ export function StatsPage() {
               value={activeChannelPeer}
               onValueChange={(value) => setSelectedChannelPeer(String(value))}
             >
-              <TabsList className="weba-glass-pill max-w-full overflow-x-auto rounded-full border-transparent">
+              <TabsList
+                glass
+                className="max-w-full overflow-x-auto rounded-full border-transparent"
+              >
                 {telegramChannels.map((channel) => (
                   <TabsTrigger key={channel.peer} value={channel.peer} className="rounded-full">
                     <span className="max-w-[14rem] truncate">{channel.title}</span>
