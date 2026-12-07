@@ -14,19 +14,19 @@ export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-[#1f74cc] text-accent-fg border border-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] hover:bg-[#1964b3] dark:bg-[#766ac8] dark:hover:bg-[#6a5eb8]",
+    "bg-[#3390ec] text-white border border-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.26),0_2px_8px_-2px_rgba(51,144,236,0.36)] hover:bg-[#2780d8] dark:bg-[#8774e1] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_2px_10px_-2px_rgba(135,116,225,0.42)] dark:hover:bg-[#7b71c6]",
   secondary:
-    "bg-surface-2 text-text border border-transparent hover:bg-hover",
+    "bg-surface-2/85 text-text border border-transparent hover:bg-hover/95",
   outline:
-    "bg-surface/90 text-text border border-border-strong hover:bg-hover",
+    "bg-surface/65 text-text border border-border/70 backdrop-blur-md hover:bg-hover/90 hover:border-border-strong/80",
   ghost:
-    "bg-transparent text-text-secondary border border-transparent hover:bg-hover hover:text-text",
+    "bg-transparent text-text-secondary border border-transparent hover:bg-hover/90 hover:text-text",
   danger:
-    "bg-danger-solid text-danger-fg border border-transparent hover:opacity-92",
+    "bg-danger-solid text-danger-fg border border-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:opacity-92",
   destructive:
-    "bg-danger-solid text-danger-fg border border-transparent hover:opacity-92",
+    "bg-danger-solid text-danger-fg border border-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:opacity-92",
   success:
-    "bg-success-solid text-success-fg border border-transparent hover:opacity-92",
+    "bg-success-solid text-success-fg border border-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] hover:opacity-92",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {

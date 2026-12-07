@@ -30,7 +30,7 @@ export function PopoverContent({
       >
         <BasePopover.Popup
           className={cn(
-            "tap-popover-popup rounded-[14px] border border-border bg-surface/90 p-3 text-text backdrop-blur-xl focus-visible:outline-none",
+            "tap-popover-popup weba-glass rounded-[16px] p-3 text-text focus-visible:outline-none",
             className,
           )}
           {...props}

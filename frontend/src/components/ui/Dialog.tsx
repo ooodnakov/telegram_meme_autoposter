@@ -25,7 +25,7 @@ export function DialogContent({
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
         <BaseDialog.Popup
           className={cn(
-            "tap-dialog-popup pointer-events-auto relative w-full max-w-lg rounded-[20px] border border-border bg-surface/94 p-6 text-text backdrop-blur-xl focus-visible:outline-none",
+            "tap-dialog-popup weba-glass pointer-events-auto relative w-full max-w-lg rounded-[28px] p-6 text-text focus-visible:outline-none",
             className,
           )}
           {...props}

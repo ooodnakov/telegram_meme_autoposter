@@ -12,7 +12,7 @@
   --border-strong: #dadce0;
 
   --accent: #3390ec;
-  --accent-hover: #2b79c6;
+  --accent-hover: #2780d8;
   --accent-soft: rgba(51, 144, 236, 0.12);
   --accent-fg: #ffffff;
 
@@ -42,7 +42,7 @@
 
   /* Telegram Web A Day chat, bubble & badge tokens */
   --tg-chat-bg: #c8d9b8;
-  --tg-chat-active: #1f74cc;
+  --tg-chat-active: #3390ec;
   --tg-chat-active-fg: #ffffff;
   --tg-chat-active-sub: #ffffff;
   --tg-chat-active-badge-bg: #ffffff;
@@ -61,7 +61,7 @@
   --tg-date-pill: rgba(0, 0, 0, 0.48);
   --tg-date-pill-fg: #ffffff;
 
-  --tg-unread-bg: #1f74cc;
+  --tg-unread-bg: #3390ec;
   --tg-unread-fg: #ffffff;
   --tg-unread-muted-bg: #c4c9cc;
   --tg-unread-muted-fg: #1c2126;
@@ -92,16 +92,33 @@
 
   --tg-wallpaper-pattern: url("../assets/weba-pattern.svg");
 
-  --overlay-backdrop: rgba(0, 0, 0, 0.36);
-  --shadow-popover:
+  /* 2026 Telegram Web A (telegram-tt) Liquid Glass tokens */
+  --weba-glass-tint: 72%;
+  --weba-glass-filter: blur(20px) saturate(180%);
+  --color-glass-highlight: rgba(255, 255, 255, 0.85);
+  --color-glass-reflection: rgba(255, 255, 255, 0.55);
+  --color-glass-rim: rgba(255, 255, 255, 0.22);
+  --shadow-glass-edge:
+    inset 0 1px 0 0 var(--color-glass-highlight),
+    inset 0 -1px 0 0 var(--color-glass-reflection);
+  --shadow-glass-light:
+    var(--shadow-glass-edge),
+    inset 0 0.625rem 0.75rem -0.625rem color-mix(in srgb, var(--color-glass-highlight) 70%, transparent),
+    inset 0 -0.625rem 0.75rem -0.625rem color-mix(in srgb, var(--color-glass-reflection) 70%, transparent),
+    inset 0 0 0 1px var(--color-glass-rim);
+  --shadow-glass:
     0 4px 20px -4px rgba(0, 0, 0, 0.16),
-    0 0 0 1px rgba(0, 0, 0, 0.04),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.85),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.45);
+    0 0 0 1px rgba(0, 0, 0, 0.04);
+  --border-radius-island: 1.5rem;
+  --border-radius-menu: 1rem;
+  --border-radius-modal: 2rem;
+
+  --overlay-backdrop: rgba(0, 0, 0, 0.36);
+  --shadow-popover: var(--shadow-glass-light), var(--shadow-glass);
   --shadow-dialog:
+    var(--shadow-glass-light),
     0 18px 48px -12px rgba(0, 0, 0, 0.24),
-    0 0 0 1px rgba(0, 0, 0, 0.05),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.85);
+    0 0 0 1px rgba(0, 0, 0, 0.05);
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -168,12 +185,12 @@
   --tg-bubble-out-border: rgba(255, 255, 255, 0.08);
   --tg-bubble-out-fg: #ffffff;
 
-  --tg-link: #9d8df1;
+  --tg-link: #a597f5;
 
   --tg-date-pill: rgba(0, 0, 0, 0.45);
   --tg-date-pill-fg: #ffffff;
 
-  --tg-unread-bg: #766ac8;
+  --tg-unread-bg: #8774e1;
   --tg-unread-fg: #ffffff;
   --tg-unread-muted-bg: #717579;
   --tg-unread-muted-fg: #ffffff;
@@ -202,15 +219,35 @@
   --tg-inline-scheduled-hover-bg: rgba(118, 106, 200, 0.78);
   --tg-inline-scheduled-hover-fg: #ffffff;
 
+  /* 2026 Telegram Web A Night Liquid Glass tokens */
+  --weba-glass-tint: 72%;
+  --color-glass-highlight: rgba(255, 255, 255, 0.12);
+  --color-glass-reflection: rgba(255, 255, 255, 0.06);
+  --color-glass-rim: rgba(255, 255, 255, 0.05);
+  --shadow-glass-edge:
+    inset 0 1px 0 0 var(--color-glass-highlight),
+    inset 0 -1px 0 0 var(--color-glass-reflection);
+  --shadow-glass-light:
+    var(--shadow-glass-edge),
+    inset 0 0.625rem 0.75rem -0.625rem color-mix(in srgb, var(--color-glass-highlight) 70%, transparent),
+    inset 0 -0.625rem 0.75rem -0.625rem color-mix(in srgb, var(--color-glass-reflection) 70%, transparent),
+    inset 0 0 0 1px var(--color-glass-rim);
+  --shadow-glass: 0 4px 22px -4px rgba(0, 0, 0, 0.52);
+
   --overlay-backdrop: rgba(0, 0, 0, 0.62);
-  --shadow-popover:
-    0 8px 28px -4px rgba(0, 0, 0, 0.52),
-    0 0 0 1px rgba(255, 255, 255, 0.08),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.1);
+  --shadow-popover: var(--shadow-glass-light), var(--shadow-glass);
   --shadow-dialog:
+    var(--shadow-glass-light),
     0 24px 64px -12px rgba(0, 0, 0, 0.72),
-    0 0 0 1px rgba(255, 255, 255, 0.09),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.1);
+    0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+@supports not (backdrop-filter: blur(0)) {
+  :root,
+  .dark,
+  [data-theme="dark"] {
+    --weba-glass-tint: 100%;
+  }
 }
 
 @theme inline {
@@ -337,8 +374,60 @@
 }
 
 /* ==========================================================================
-   Telegram Web A Canvas Wallpaper, Message Bubbles, Inline Keyboards & Pills
+   Telegram Web A Viewport-Fixed Wallpaper, Liquid Glass & Chat Surface System
    ========================================================================== */
+
+.weba-wallpaper-bg {
+  isolation: isolate;
+  background-color: var(--tg-chat-bg);
+  background-image:
+    radial-gradient(at 14% 16%, #dbddbb 0%, transparent 54%),
+    radial-gradient(at 86% 18%, #6ba587 0%, transparent 58%),
+    radial-gradient(at 82% 84%, #d5d88d 0%, transparent 56%),
+    radial-gradient(at 16% 86%, #88b884 0%, transparent 58%),
+    linear-gradient(135deg, #dbddbb 0%, #88b884 48%, #6ba587 100%);
+}
+
+.weba-wallpaper-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: url("../assets/weba-pattern.svg");
+  background-size: 420px auto;
+  background-repeat: repeat;
+  background-position: top center;
+  opacity: 0.52;
+  mix-blend-mode: soft-light;
+}
+
+.dark .weba-wallpaper-bg,
+[data-theme="dark"] .weba-wallpaper-bg {
+  background-color: #0f0f0f;
+  background-image: none;
+}
+
+.dark .weba-wallpaper-bg::after,
+[data-theme="dark"] .weba-wallpaper-bg::after {
+  mix-blend-mode: normal;
+  opacity: 0.5;
+  background-image:
+    radial-gradient(at 12% 16%, #fec496 0%, transparent 54%),
+    radial-gradient(at 86% 18%, #dd6cb9 0%, transparent 56%),
+    radial-gradient(at 82% 84%, #962fbf 0%, transparent 58%),
+    radial-gradient(at 18% 82%, #4f5bd5 0%, transparent 58%),
+    linear-gradient(135deg, #fec496 0%, #dd6cb9 36%, #962fbf 68%, #4f5bd5 100%);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  -webkit-mask-image: url("../assets/weba-pattern.svg");
+  mask-image: url("../assets/weba-pattern.svg");
+  -webkit-mask-size: 420px auto;
+  mask-size: 420px auto;
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  -webkit-mask-position: top center;
+  mask-position: top center;
+}
 
 .tg-wallpaper {
   position: relative;
@@ -362,7 +451,7 @@
   background-size: 420px auto;
   background-repeat: repeat;
   background-position: top center;
-  opacity: 0.44;
+  opacity: 0.52;
   mix-blend-mode: soft-light;
 }
 
@@ -375,12 +464,12 @@
 .dark .tg-wallpaper::before,
 [data-theme="dark"] .tg-wallpaper::before {
   mix-blend-mode: normal;
-  opacity: 0.24;
+  opacity: 0.5;
   background-image:
-    radial-gradient(at 12% 16%, #fec496 0%, transparent 52%),
-    radial-gradient(at 86% 18%, #dd6cb9 0%, transparent 54%),
-    radial-gradient(at 82% 84%, #962fbf 0%, transparent 56%),
-    radial-gradient(at 18% 82%, #4f5bd5 0%, transparent 56%),
+    radial-gradient(at 12% 16%, #fec496 0%, transparent 54%),
+    radial-gradient(at 86% 18%, #dd6cb9 0%, transparent 56%),
+    radial-gradient(at 82% 84%, #962fbf 0%, transparent 58%),
+    radial-gradient(at 18% 82%, #4f5bd5 0%, transparent 58%),
     linear-gradient(135deg, #fec496 0%, #dd6cb9 36%, #962fbf 68%, #4f5bd5 100%);
   background-size: 100% 100%;
   background-repeat: no-repeat;
@@ -424,6 +513,11 @@
   color: var(--tg-bubble-out-fg);
 }
 
+.tg-bubble-out.tg-bubble-with-tail {
+  border-bottom-left-radius: 15px;
+  border-bottom-right-radius: 0;
+}
+
 .tg-inline-kb {
   margin-top: 6px;
   display: grid;
@@ -451,8 +545,8 @@
   border: 1px solid var(--tg-inline-btn-border);
   box-shadow: var(--tg-inline-btn-shadow);
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.2);
-  backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   transition:
     transform 150ms var(--ease-out),
     background-color 150ms ease,
@@ -559,8 +653,8 @@
   background-color: var(--tg-date-pill);
   color: var(--tg-date-pill-fg);
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.2);
-  backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 /* Suppress transitions during instant Day <-> Night theme switching */
@@ -588,10 +682,13 @@
 /* Origin-aware Base UI popovers & dropdowns */
 .tap-popover-popup {
   transform-origin: var(--transform-origin);
-  box-shadow: var(--shadow-popover);
   transition:
     transform 160ms var(--ease-out),
     opacity 140ms var(--ease-out);
+}
+
+.tap-popover-popup:not(.weba-glass) {
+  box-shadow: var(--shadow-popover);
 }
 
 .tap-popover-popup[data-starting-style],
@@ -632,16 +729,59 @@
 
 .tap-dialog-popup {
   transform-origin: center;
-  box-shadow: var(--shadow-dialog);
   transition:
     transform 200ms var(--ease-out),
     opacity 180ms var(--ease-out);
+}
+
+.tap-dialog-popup:not(.weba-glass) {
+  box-shadow: var(--shadow-dialog);
 }
 
 .tap-dialog-popup[data-starting-style],
 .tap-dialog-popup[data-ending-style] {
   opacity: 0;
   transform: scale(0.95);
+}
+
+/* ==========================================================================
+   2026 Telegram Web A Liquid Glass Utility Contract
+   (shared with weba-floating-feeds & weba-dashboard-pages)
+   ========================================================================== */
+
+@layer components {
+  .weba-glass {
+    background-color: color-mix(in srgb, var(--surface) var(--weba-glass-tint), transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: var(--shadow-glass-light), var(--shadow-glass);
+  }
+
+  .weba-glass-island {
+    background-color: color-mix(in srgb, var(--surface) var(--weba-glass-tint), transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: var(--shadow-glass-light), var(--shadow-glass);
+    border-radius: 1.5rem;
+  }
+
+  .weba-glass-pill {
+    background-color: color-mix(in srgb, var(--surface) var(--weba-glass-tint), transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: var(--shadow-glass-light), var(--shadow-glass);
+    border-radius: 9999px;
+  }
+
+  .weba-glass-accent {
+    background-color: color-mix(in srgb, var(--tg-chat-active) 86%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      var(--shadow-glass);
+    color: #ffffff;
+  }
 }
 
 /* Hover gating for fine pointers only so touch devices never get sticky hover */

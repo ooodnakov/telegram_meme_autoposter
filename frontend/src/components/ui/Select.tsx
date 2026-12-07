@@ -14,9 +14,9 @@ export function SelectTrigger({
   return (
     <BaseSelect.Trigger
       className={cn(
-        "tap-pressable flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-[12px] border border-border-strong bg-surface-2 px-3.5 text-sm text-text",
-        "transition-[border-color,background-color,box-shadow] duration-150",
-        "hover:bg-hover focus-visible:border-accent focus-visible:bg-surface focus-visible:ring-2 focus-visible:ring-accent/25 focus-visible:outline-none",
+        "tap-pressable flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-full border-2 border-transparent bg-surface-2 px-3.5 text-sm text-text",
+        "transition-[border-color,background-color] duration-150",
+        "hover:bg-hover/90 focus-visible:border-accent focus-visible:bg-surface focus-visible:outline-none",
         "disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
@@ -45,7 +45,7 @@ export function SelectContent({
       >
         <BaseSelect.Popup
           className={cn(
-            "tap-popover-popup min-w-[var(--anchor-width)] max-h-72 overflow-y-auto rounded-[14px] border border-border bg-surface/90 p-1.5 text-text backdrop-blur-xl focus-visible:outline-none",
+            "tap-popover-popup weba-glass min-w-[var(--anchor-width)] max-h-72 overflow-y-auto rounded-[16px] p-1.5 text-text focus-visible:outline-none",
             className,
           )}
           {...props}
@@ -68,7 +68,7 @@ export function SelectItem({
     <BaseSelect.Item
       className={cn(
         "relative flex cursor-pointer select-none items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-sm text-text outline-none",
-        "data-[highlighted]:bg-hover data-[selected]:font-medium data-[selected]:text-tg-link",
+        "data-[highlighted]:bg-hover/80 data-[selected]:font-medium data-[selected]:text-tg-link",
         "data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
         className,
       )}

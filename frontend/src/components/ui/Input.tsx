@@ -10,10 +10,10 @@ export function Input({ className, ref, ...props }: InputProps) {
     <input
       ref={ref}
       className={cn(
-        "flex h-9 w-full rounded-[12px] border border-border-strong bg-surface-2 px-3.5 py-1.5 text-sm text-text",
+        "flex h-9 w-full rounded-full border-2 border-transparent bg-surface-2 px-4 py-1.5 text-sm text-text",
         "placeholder:text-text-secondary",
-        "transition-[border-color,background-color,box-shadow] duration-150",
-        "focus:border-accent focus:bg-surface focus:ring-2 focus:ring-accent/25 focus:outline-none",
+        "transition-[border-color,background-color] duration-150",
+        "hover:bg-hover/90 focus:border-accent focus:bg-surface focus:outline-none focus-visible:border-accent focus-visible:bg-surface focus-visible:outline-none",
         "disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
@@ -31,10 +31,10 @@ export function Textarea({ className, ref, ...props }: TextareaProps) {
     <textarea
       ref={ref}
       className={cn(
-        "flex min-h-24 w-full rounded-[12px] border border-border-strong bg-surface-2 px-3.5 py-2 text-sm text-text",
+        "flex min-h-24 w-full rounded-[18px] border-2 border-transparent bg-surface-2 px-4 py-2.5 text-sm text-text",
         "placeholder:text-text-secondary",
-        "transition-[border-color,background-color,box-shadow] duration-150",
-        "focus:border-accent focus:bg-surface focus:ring-2 focus:ring-accent/25 focus:outline-none",
+        "transition-[border-color,background-color] duration-150",
+        "hover:bg-hover/90 focus:border-accent focus:bg-surface focus:outline-none focus-visible:border-accent focus-visible:bg-surface focus-visible:outline-none",
         "disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
