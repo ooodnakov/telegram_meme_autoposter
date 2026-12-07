@@ -9,7 +9,7 @@ import {
   type TranslationKey,
 } from "@/lib/i18n";
 import { useSession } from "@/providers/SessionProvider";
-import { useTheme } from "@/providers/ThemeProvider";
+import { useTheme } from "@/providers/theme-context";
 
 function TelegramPaperPlaneLogo() {
   return (

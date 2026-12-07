@@ -1,11 +1,4 @@
-import {
-  createContext,
-  use,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type SessionPayload } from "@/lib/api";
 import { getPublicConfig } from "@/lib/config";
@@ -16,22 +9,10 @@ import {
   type TranslationKey,
 } from "@/lib/i18n";
 import { tgToast } from "@/lib/telegram-toast";
-
-export interface SessionContextValue {
-  session: SessionPayload | null;
-  isLoading: boolean;
-  error: Error | null;
-  isAuthenticated: boolean;
-  language: SupportedLanguage;
-  isUpdatingLanguage: boolean;
-  isLoggingOut: boolean;
-  t: (key: TranslationKey, params?: Record<string, string | number>) => string;
-  setLanguage: (language: SupportedLanguage) => Promise<void>;
-  logout: () => Promise<void>;
-  retrySession: () => Promise<void>;
-}
-
-const SessionContext = createContext<SessionContextValue | null>(null);
+import {
+  SessionContext,
+  type SessionContextValue,
+} from "@/providers/session-context";
 
 function formatMessage(
   language: SupportedLanguage,
@@ -131,12 +112,4 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   return <SessionContext value={value}>{children}</SessionContext>;
-}
-
-export function useSession(): SessionContextValue {
-  const context = use(SessionContext);
-  if (!context) {
-    throw new Error("useSession must be used within SessionProvider");
-  }
-  return context;
 }

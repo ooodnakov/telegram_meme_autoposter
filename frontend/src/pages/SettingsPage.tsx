@@ -28,7 +28,7 @@ import type { SupportedLanguage } from "@/lib/i18n";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
-import { useTheme } from "@/providers/ThemeProvider";
+import { useTheme } from "@/providers/theme-context";
 
 const CHANNEL_PEER_COLORS: readonly TelegramPeerColor[] = [
   "blue",

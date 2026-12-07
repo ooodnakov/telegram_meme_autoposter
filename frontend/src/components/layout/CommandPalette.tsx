@@ -5,7 +5,7 @@ import { Languages, LogOut, Monitor, Moon, Search, Sun, type LucideIcon } from "
 import { NAV_ITEMS } from "@/components/layout/navigation";
 import type { DashboardSummary } from "@/lib/api";
 import { useSession } from "@/providers/SessionProvider";
-import { useTheme } from "@/providers/ThemeProvider";
+import { useTheme } from "@/providers/theme-context";
 import { cn } from "@/lib/utils";
 
 interface PaletteCommand {

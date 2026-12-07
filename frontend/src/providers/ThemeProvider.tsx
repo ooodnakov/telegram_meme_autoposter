@@ -1,6 +1,4 @@
 import {
-  createContext,
-  use,
   useCallback,
   useEffect,
   useMemo,
@@ -17,15 +15,13 @@ import {
   type ResolvedTheme,
   type ThemePreference,
 } from "@/lib/theme";
+import {
+  ThemeContext,
+  useTheme,
+  type ThemeContextValue,
+} from "@/providers/theme-context";
 
-export interface ThemeContextValue {
-  theme: ThemePreference;
-  resolvedTheme: ResolvedTheme;
-  setTheme: (theme: ThemePreference) => void;
-  toggleTheme: () => void;
-}
-
-const ThemeContext = createContext<ThemeContextValue | null>(null);
+export type { ThemeContextValue };
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemePreference>(() => readStoredTheme());
@@ -76,14 +72,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 
   return <ThemeContext value={value}>{children}</ThemeContext>;
-}
-
-export function useTheme(): ThemeContextValue {
-  const context = use(ThemeContext);
-  if (!context) {
-    throw new Error("useTheme must be used within ThemeProvider");
-  }
-  return context;
 }
 
 export function ThemedToaster() {

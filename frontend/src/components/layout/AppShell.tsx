@@ -32,7 +32,7 @@ import { parseDateTimeValue } from "@/lib/datetime";
 import type { TranslationKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
-import { useTheme } from "@/providers/ThemeProvider";
+import { useTheme } from "@/providers/theme-context";
 
 export interface AppShellProps {
   children: ReactNode;

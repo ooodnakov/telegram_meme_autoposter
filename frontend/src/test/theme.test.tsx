@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getChartPalette } from "@/components/charts/EChart";
+import { getChartPalette } from "@/components/charts/chartPalette";
 import {
   applyThemeToDocument,
   THEME_STORAGE_KEY,
   THEME_SWITCHING_CLASS,
 } from "@/lib/theme";
-import { ThemedToaster, ThemeProvider, useTheme } from "@/providers/ThemeProvider";
+import { ThemedToaster, ThemeProvider } from "@/providers/ThemeProvider";
+import { useTheme } from "@/providers/theme-context";
 import { tgToast } from "@/lib/telegram-toast";
 
 const toasterSpy = vi.hoisted(() => vi.fn());

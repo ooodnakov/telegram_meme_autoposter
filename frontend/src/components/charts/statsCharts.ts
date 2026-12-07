@@ -3,7 +3,7 @@ import {
   getChartPalette,
   type ChartPalette,
   type EChartOption,
-} from "@/components/charts/EChart";
+} from "@/components/charts/chartPalette";
 import type { StatsPayload } from "@/lib/api";
 import type { ResolvedTheme } from "@/lib/theme";
 

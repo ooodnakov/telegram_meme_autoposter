@@ -1,6 +1,6 @@
 import { AlertDialog as BaseAlertDialog } from "@base-ui/react/alert-dialog";
 import type { ComponentProps, HTMLAttributes } from "react";
-import { buttonClasses, type ButtonVariant } from "@/components/ui/Button";
+import { buttonClasses, type ButtonVariant } from "@/components/ui/button-styles";
 import { cn } from "@/lib/utils";
 
 export const AlertDialog = BaseAlertDialog.Root;

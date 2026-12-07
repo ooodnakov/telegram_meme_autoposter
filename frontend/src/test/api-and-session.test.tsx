@@ -18,6 +18,8 @@ import { ThemeProvider } from "@/providers/ThemeProvider";
 import {
   LoginGuard,
   ProtectedLayout,
+} from "@/components/layout/RouteGuards";
+import {
   validateEventsSearch,
   validatePaginatedSearch,
   validatePostsSearch,

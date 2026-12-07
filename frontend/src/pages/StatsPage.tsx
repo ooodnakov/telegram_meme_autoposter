@@ -42,7 +42,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/AlertDialog";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
-import { Button, buttonClasses } from "@/components/ui/Button";
+import { Button } from "@/components/ui/Button";
+import { buttonClasses } from "@/components/ui/button-styles";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
@@ -61,7 +62,7 @@ import {
 import type { ResolvedTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
-import { useTheme } from "@/providers/ThemeProvider";
+import { useTheme } from "@/providers/theme-context";
 
 const CHANNEL_PEER_COLORS: readonly TelegramPeerColor[] = [
   "blue",
