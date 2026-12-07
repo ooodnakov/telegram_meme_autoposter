@@ -5,7 +5,7 @@ import json
 import os
 import random
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from loguru import logger
@@ -15,6 +15,8 @@ from telegram_auto_poster.media import upload_processed_media
 
 FFPROBE_TIMEOUT_SECONDS = 30.0
 FFMPEG_TIMEOUT_SECONDS = 600.0
+POSTER_FFMPEG_TIMEOUT_SECONDS = 20.0
+POSTERS_PATH = "posters"
 
 
 async def _terminate_subprocess(proc: asyncio.subprocess.Process) -> None:
@@ -251,3 +253,92 @@ async def add_watermark_to_video(
     finally:
         if temp_output and os.path.exists(temp_output.name):
             os.unlink(temp_output.name)
+
+
+def video_poster_object_name(video_object_name: str) -> str:
+    """Return the MinIO ``posters/<stem>.webp`` object key for a video object."""
+    cleaned = video_object_name.strip().rstrip("/")
+    stem = PurePosixPath(cleaned).stem
+    if not stem:
+        raise ValueError(f"Invalid video object name: {video_object_name!r}")
+    return f"{POSTERS_PATH}/{stem}.webp"
+
+
+async def generate_video_poster(
+    video_path: str,
+    output_path: str,
+    *,
+    max_width: int = 720,
+    quality: int = 75,
+) -> str | None:
+    """Extract a lightweight ``.webp`` poster frame from ``video_path``.
+
+    Attempts to extract a representative frame at ``0.5s`` and falls back to
+    ``0s`` for very short videos. Returns ``output_path`` on success, or
+    ``None`` cleanly on failure so video processing is never blocked.
+    """
+    if not video_path or not output_path or max_width <= 0:
+        return None
+
+    clamped_quality = max(0, min(100, int(quality)))
+    vf_filter = f"scale='min(iw,{int(max_width)})':-2"
+
+    try:
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning(f"Could not create poster directory for {output_path}: {exc}")
+        return None
+
+    for seek_offset in ("0.5", "0"):
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-ss",
+            seek_offset,
+            "-i",
+            video_path,
+            "-frames:v",
+            "1",
+            "-vf",
+            vf_filter,
+            "-c:v",
+            "libwebp",
+            "-quality",
+            str(clamped_quality),
+            "-f",
+            "webp",
+            output_path,
+        ]
+        try:
+            returncode, _, err = await _run_subprocess(
+                cmd,
+                timeout=POSTER_FFMPEG_TIMEOUT_SECONDS,
+                tool_name="ffmpeg",
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                f"Failed to generate video poster at {seek_offset}s for {video_path}: {exc}"
+            )
+            return None
+
+        if (
+            returncode == 0
+            and os.path.exists(output_path)
+            and os.path.getsize(output_path) > 0
+        ):
+            return output_path
+
+        err_text = err.decode("utf-8", errors="replace").strip()
+        logger.debug(
+            f"ffmpeg poster attempt at {seek_offset}s produced no output for {video_path} "
+            f"(code={returncode}): {err_text}"
+        )
+
+    try:
+        if os.path.exists(output_path) and os.path.getsize(output_path) == 0:
+            os.unlink(output_path)
+    except OSError:
+        pass
+    return None

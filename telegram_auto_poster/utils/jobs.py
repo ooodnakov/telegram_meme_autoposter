@@ -7,6 +7,8 @@ import datetime
 import json
 import mimetypes
 import os
+import shutil
+import tempfile
 import uuid
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
@@ -19,6 +21,11 @@ from telegram_auto_poster.config import (
     SCHEDULED_PATH,
     TRASH_PATH,
     VIDEOS_PATH,
+)
+from telegram_auto_poster.media.video import (
+    POSTERS_PATH,
+    generate_video_poster,
+    video_poster_object_name,
 )
 from telegram_auto_poster.utils.caption import extract_ocr_text, get_tesseract_info
 from telegram_auto_poster.utils.channel_analytics import (
@@ -38,12 +45,14 @@ from telegram_auto_poster.utils.deduplication import (
     add_approved_hash,
     calculate_image_hash,
     calculate_video_hash,
+    find_near_duplicate,
+    is_duplicate_hash,
 )
 from telegram_auto_poster.utils.general import cleanup_temp_file, download_from_minio
 from telegram_auto_poster.utils.stats import stats
 from telegram_auto_poster.utils.storage import storage
 from telegram_auto_poster.utils.timezone import now_utc
-from telegram_auto_poster.utils.trash import purge_expired_trash
+from telegram_auto_poster.utils.trash import move_to_trash, purge_expired_trash
 
 JobRunner = Callable[["JobRunContext"], Awaitable[None]]
 JobRuntimeBuilder = Callable[[], dict[str, Any]]
@@ -560,7 +569,29 @@ def _is_video_path(path: str) -> bool:
     """Return whether the object path points to a video."""
 
     mime_type = mimetypes.guess_type(path)[0]
-    return bool(mime_type and mime_type.startswith("video/"))
+    if mime_type and mime_type.startswith("video/"):
+        return True
+    return path.lower().endswith((".mp4", ".avi", ".mov", ".mkv", ".webm"))
+
+
+def _is_pending_media_path(path: str) -> bool:
+    """Return whether ``path`` is a pending (non-batch) photo or video."""
+
+    if path.startswith((f"{PHOTOS_PATH}/batch_", f"{VIDEOS_PATH}/batch_")):
+        return False
+    if path.startswith(f"{PHOTOS_PATH}/"):
+        return _is_image_path(path)
+    if path.startswith(f"{VIDEOS_PATH}/"):
+        return _is_video_path(path)
+    return False
+
+
+def _is_poster_target_video_path(path: str) -> bool:
+    """Return whether ``path`` is a stored video eligible for a WebP poster."""
+
+    return path.startswith(
+        (f"{VIDEOS_PATH}/", f"{SCHEDULED_PATH}/")
+    ) and _is_video_path(path)
 
 
 def _ocr_lookup_key(path: str) -> str:
@@ -1305,6 +1336,334 @@ async def _run_clear_event_history(context: JobRunContext) -> None:
     await context.set_status_detail("Event history cleared")
 
 
+def _deduplicate_pending_media_runtime() -> dict[str, Any]:
+    """Return runtime details for the pending media deduplication job."""
+
+    threshold = int(
+        getattr(getattr(CONFIG, "deduplication", None), "hamming_threshold", 5)
+    )
+    return {
+        "can_run": True,
+        "progress": {
+            "current_key": "items_checked",
+            "total_key": "pending_total",
+            "label": "Checked pending items",
+            "label_key": "checkedPendingItemsProgress",
+        },
+        "details": [
+            {
+                "label": "Hamming threshold",
+                "label_key": "jobDetailHammingThreshold",
+                "value": str(threshold),
+            }
+        ],
+    }
+
+
+async def _resolve_media_hash(path: str, meta: dict[str, Any] | None) -> str:
+    """Return existing metadata hash or compute one by downloading from MinIO."""
+
+    existing_hash = str(meta.get("hash") or "") if meta else ""
+    if existing_hash:
+        return existing_hash
+
+    temp_path = None
+    try:
+        temp_path, _mime = await download_from_minio(path, BUCKET_MAIN)
+        if not temp_path:
+            return ""
+        if _is_image_path(path):
+            media_hash = await asyncio.to_thread(calculate_image_hash, temp_path) or ""
+        elif _is_video_path(path):
+            media_hash = await asyncio.to_thread(calculate_video_hash, temp_path) or ""
+        else:
+            return ""
+    finally:
+        cleanup_temp_file(temp_path)
+
+    if media_hash and meta is not None:
+        await storage.update_submission_metadata(path, hash=media_hash)
+    return media_hash
+
+
+async def _run_deduplicate_pending_media(context: JobRunContext) -> None:
+    """Scan pending photos/videos and move exact or near-duplicates to trash."""
+
+    threshold = max(
+        0,
+        int(getattr(getattr(CONFIG, "deduplication", None), "hamming_threshold", 5)),
+    )
+    objects = await storage.list_files(BUCKET_MAIN)
+    pending_paths = [path for path in objects if _is_pending_media_path(path)]
+
+    await context.replace_stats(
+        {
+            "pending_total": len(pending_paths),
+            "items_checked": 0,
+            "duplicates_found": 0,
+            "trashed": 0,
+            "kept_unique": 0,
+            "failed": 0,
+        }
+    )
+
+    if not pending_paths:
+        await context.set_status_detail("No pending media found")
+        return
+
+    seen_pending_hashes: list[str] = []
+    total = len(pending_paths)
+    for index, path in enumerate(pending_paths, start=1):
+        await context.wait_if_paused()
+        await context.set_status_detail(
+            f"Dedup {index}/{total}: {os.path.basename(path)}"
+        )
+        await context.increment("items_checked")
+
+        try:
+            meta = await storage.get_submission_metadata(path)
+            media_hash = await _resolve_media_hash(path, meta)
+        except Exception:
+            await context.increment("failed")
+            logger.exception("Failed to resolve hash for pending item %s", path)
+            continue
+
+        if not media_hash:
+            await context.increment("failed")
+            continue
+
+        try:
+            is_dup = await asyncio.to_thread(
+                is_duplicate_hash, media_hash, threshold=threshold
+            )
+            if not is_dup:
+                is_dup = (
+                    find_near_duplicate(
+                        media_hash, seen_pending_hashes, threshold=threshold
+                    )
+                    is not None
+                )
+        except Exception:
+            await context.increment("failed")
+            logger.exception("Failed to evaluate duplicates for %s", path)
+            continue
+
+        if not is_dup:
+            seen_pending_hashes.append(media_hash)
+            await context.increment("kept_unique")
+            continue
+
+        await context.increment("duplicates_found")
+        try:
+            await move_to_trash(path)
+            await context.increment("trashed")
+        except Exception:
+            await context.increment("failed")
+            logger.exception("Failed to move duplicate pending item %s to trash", path)
+
+    await context.set_status_detail(f"Checked {total} pending items")
+
+
+def _generate_video_posters_runtime() -> dict[str, Any]:
+    """Return runtime details for the video poster generation job."""
+
+    ffmpeg_available = shutil.which("ffmpeg") is not None
+    return {
+        "can_run": True,
+        "progress": {
+            "current_key": "videos_checked",
+            "total_key": "videos_missing_poster",
+            "label": "Generated video posters",
+            "label_key": "generatedVideoPostersProgress",
+        },
+        "details": [
+            {
+                "label": "FFmpeg",
+                "label_key": "jobDetailFfmpeg",
+                "value": "Available" if ffmpeg_available else "Unavailable",
+            }
+        ],
+    }
+
+
+async def _run_generate_video_posters(context: JobRunContext) -> None:
+    """Generate and upload missing ``posters/<stem>.webp`` frames for videos."""
+
+    objects = await storage.list_files(BUCKET_MAIN)
+    existing_posters = {path for path in objects if path.startswith(f"{POSTERS_PATH}/")}
+    video_paths = [path for path in objects if _is_poster_target_video_path(path)]
+    missing_videos = [
+        path
+        for path in video_paths
+        if video_poster_object_name(path) not in existing_posters
+    ]
+
+    await context.replace_stats(
+        {
+            "videos_total": len(video_paths),
+            "videos_missing_poster": len(missing_videos),
+            "videos_skipped": len(video_paths) - len(missing_videos),
+            "videos_checked": 0,
+            "posters_generated": 0,
+            "failed": 0,
+        }
+    )
+
+    if not missing_videos:
+        await context.set_status_detail("No videos missing posters")
+        return
+
+    total = len(missing_videos)
+    for index, path in enumerate(missing_videos, start=1):
+        await context.wait_if_paused()
+        await context.set_status_detail(
+            f"Poster {index}/{total}: {os.path.basename(path)}"
+        )
+        await context.increment("videos_checked")
+
+        temp_video: str | None = None
+        temp_poster_path: str | None = None
+        try:
+            temp_video, _mime = await download_from_minio(path, BUCKET_MAIN)
+            if not temp_video:
+                await context.increment("failed")
+                continue
+
+            with tempfile.NamedTemporaryFile(
+                delete=False, suffix=".webp"
+            ) as tmp_poster:
+                temp_poster_path = tmp_poster.name
+
+            generated = await generate_video_poster(temp_video, temp_poster_path)
+            if not generated:
+                await context.increment("failed")
+                continue
+
+            poster_object = video_poster_object_name(path)
+            uploaded = await storage.upload_file(generated, BUCKET_MAIN, poster_object)
+            if uploaded:
+                await context.increment("posters_generated")
+            else:
+                await context.increment("failed")
+        except Exception:
+            await context.increment("failed")
+            logger.exception("Failed to generate poster for %s", path)
+        finally:
+            cleanup_temp_file(temp_video)
+            cleanup_temp_file(temp_poster_path)
+
+    await context.set_status_detail(f"Processed {total} videos for posters")
+
+
+def _purge_stale_pending_media_runtime() -> dict[str, Any]:
+    """Return runtime details for the stale pending media cleanup job."""
+
+    days = int(getattr(getattr(CONFIG, "backlog", None), "auto_trash_days", 30))
+    return {
+        "can_run": True,
+        "progress": {
+            "current_key": "items_checked",
+            "total_key": "pending_total",
+            "label": "Checked pending items",
+            "label_key": "checkedPendingItemsProgress",
+        },
+        "details": [
+            {
+                "label": "Retention (days)",
+                "label_key": "jobDetailRetentionDays",
+                "value": str(days),
+            }
+        ],
+    }
+
+
+async def _resolve_object_created_at(path: str) -> datetime.datetime | None:
+    """Return creation timestamp from metadata first, falling back to MinIO stat."""
+
+    meta = await storage.get_submission_metadata(path)
+    if meta:
+        parsed = _parse_iso_datetime(meta.get("timestamp"))
+        if parsed is not None:
+            return parsed
+
+    try:
+        stat = await storage.client.stat_object(
+            bucket_name=BUCKET_MAIN, object_name=path
+        )
+        last_modified = getattr(stat, "last_modified", None)
+        if isinstance(last_modified, datetime.datetime):
+            if last_modified.tzinfo is None:
+                return last_modified.replace(tzinfo=datetime.UTC)
+            return last_modified.astimezone(datetime.UTC)
+    except Exception:
+        return None
+    return None
+
+
+async def _run_purge_stale_pending_media(context: JobRunContext) -> None:
+    """Move pending photos and videos older than configured retention days to trash."""
+
+    raw_days = getattr(getattr(CONFIG, "backlog", None), "auto_trash_days", 30)
+    days = int(raw_days) if raw_days is not None else 30
+    objects = await storage.list_files(BUCKET_MAIN)
+    pending_paths = [path for path in objects if _is_pending_media_path(path)]
+
+    await context.replace_stats(
+        {
+            "pending_total": len(pending_paths),
+            "retention_days": days,
+            "items_checked": 0,
+            "stale_found": 0,
+            "trashed": 0,
+            "kept_fresh": 0,
+            "missing_timestamp": 0,
+            "failed": 0,
+        }
+    )
+
+    if days <= 0:
+        await context.set_status_detail("Stale pending media auto-trash is disabled")
+        return
+
+    if not pending_paths:
+        await context.set_status_detail("No pending media found")
+        return
+
+    cutoff = now_utc() - datetime.timedelta(days=days)
+    total = len(pending_paths)
+    for index, path in enumerate(pending_paths, start=1):
+        await context.wait_if_paused()
+        await context.set_status_detail(
+            f"Purge check {index}/{total}: {os.path.basename(path)}"
+        )
+        await context.increment("items_checked")
+
+        try:
+            created_at = await _resolve_object_created_at(path)
+        except Exception:
+            await context.increment("failed")
+            logger.exception("Failed to resolve age for %s", path)
+            continue
+
+        if created_at is None:
+            await context.increment("missing_timestamp")
+            continue
+
+        if created_at > cutoff:
+            await context.increment("kept_fresh")
+            continue
+
+        await context.increment("stale_found")
+        try:
+            await move_to_trash(path)
+            await context.increment("trashed")
+        except Exception:
+            await context.increment("failed")
+            logger.exception("Failed to move stale pending item %s to trash", path)
+
+    await context.set_status_detail(f"Checked {total} pending items for staleness")
+
+
 job_manager = JobManager()
 job_manager.register(
     JobDefinition(
@@ -1403,5 +1762,32 @@ job_manager.register(
         description="Remove the stored administrative event history from Valkey.",
         runner=_run_clear_event_history,
         runtime_builder=_clear_event_history_runtime,
+    )
+)
+job_manager.register(
+    JobDefinition(
+        name="deduplicate_pending_media",
+        title="Deduplicate pending media",
+        description="Scan pending photos and videos and move exact or near-duplicates to trash.",
+        runner=_run_deduplicate_pending_media,
+        runtime_builder=_deduplicate_pending_media_runtime,
+    )
+)
+job_manager.register(
+    JobDefinition(
+        name="generate_video_posters",
+        title="Generate video posters",
+        description="Extract lightweight WebP poster frames for stored videos missing a poster.",
+        runner=_run_generate_video_posters,
+        runtime_builder=_generate_video_posters_runtime,
+    )
+)
+job_manager.register(
+    JobDefinition(
+        name="purge_stale_pending_media",
+        title="Purge stale pending media",
+        description="Move pending photos and videos older than the retention threshold to trash.",
+        runner=_run_purge_stale_pending_media,
+        runtime_builder=_purge_stale_pending_media_runtime,
     )
 )
