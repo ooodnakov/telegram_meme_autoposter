@@ -54,34 +54,34 @@ export interface ChartPalette {
 export function getChartPalette(theme: ResolvedTheme): ChartPalette {
   if (theme === "dark") {
     return {
-      accent: "#4EA4F6",
+      accent: "#8774E1",
       success: "#4CC764",
       warning: "#F0B429",
       danger: "#EC5B56",
-      scheduled: "#9B8AFA",
-      series: ["#4EA4F6", "#4CC764", "#9B8AFA", "#F0B429", "#EC5B56"],
-      text: "#F5F5F5",
-      textSecondary: "#8D9AA8",
+      scheduled: "#5EB5F7",
+      series: ["#8774E1", "#4CC764", "#5EB5F7", "#F0B429", "#EC5B56"],
+      text: "#FFFFFF",
+      textSecondary: "#AAAAAA",
       axisLine: "rgba(255, 255, 255, 0.12)",
-      splitLine: "rgba(255, 255, 255, 0.06)",
-      tooltipBg: "#17212B",
+      splitLine: "rgba(255, 255, 255, 0.08)",
+      tooltipBg: "#212121",
       tooltipBorder: "rgba(255, 255, 255, 0.12)",
-      surface: "#17212B",
+      surface: "#212121",
     };
   }
   return {
     accent: "#3390EC",
-    success: "#31B545",
-    warning: "#D9820B",
+    success: "#4FAE4E",
+    warning: "#FB8C00",
     danger: "#E53935",
-    scheduled: "#6C5CE7",
-    series: ["#3390EC", "#31B545", "#6C5CE7", "#D9820B", "#E53935"],
-    text: "#0F1419",
+    scheduled: "#8774E1",
+    series: ["#3390EC", "#4FAE4E", "#8774E1", "#FB8C00", "#E53935"],
+    text: "#000000",
     textSecondary: "#707579",
-    axisLine: "rgba(15, 20, 25, 0.12)",
-    splitLine: "rgba(15, 20, 25, 0.06)",
+    axisLine: "rgba(0, 0, 0, 0.12)",
+    splitLine: "rgba(0, 0, 0, 0.06)",
     tooltipBg: "#FFFFFF",
-    tooltipBorder: "rgba(15, 20, 25, 0.1)",
+    tooltipBorder: "rgba(0, 0, 0, 0.1)",
     surface: "#FFFFFF",
   };
 }
@@ -145,7 +145,7 @@ export function EChart({
         textStyle: {
           color: palette.textSecondary,
           fontFamily:
-            'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+            'Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
         },
         ...option,
       },

@@ -258,7 +258,7 @@ export function BatchPage() {
         <div className="mx-auto w-full max-w-[680px] pt-5">
           <LoadingState
             label={t("loading")}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
           />
         </div>
       </div>
@@ -274,7 +274,7 @@ export function BatchPage() {
             message={t("errorPrefix", { message: query.error?.message ?? t("unknown") })}
             retryLabel={t("retry")}
             onRetry={() => void query.refetch()}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
           />
         </div>
       </div>
@@ -353,13 +353,13 @@ export function BatchPage() {
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
           />
         ) : visible.items.length === 0 ? (
           <EmptyState
             title={t("noBatch")}
             icon={<Layers3 className="h-5 w-5" />}
-            className="shadow-[var(--tg-bubble-shadow)]"
+            className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
           />
         ) : (
           <div className="flex flex-col gap-3.5">
@@ -375,9 +375,10 @@ export function BatchPage() {
                   group={group}
                   onSaveCaption={(payload) => handleSaveCaption(group, payload)}
                   scheduleInput={
-                    <div className="space-y-1.5 rounded-[10px] border border-border bg-surface-2/80 p-2.5">
-                      <div className="text-[11.5px] font-medium text-text-secondary">
-                        {t("manualSchedule")}
+                    <div className="space-y-1.5 rounded-[12px] border border-border/70 bg-surface-2/85 p-2.5">
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-text-secondary">
+                        <CalendarClock className="h-3.5 w-3.5 shrink-0 text-tg-link" aria-hidden="true" />
+                        <span>{t("manualSchedule")}</span>
                       </div>
                       <DateTimePicker
                         value={scheduleValue}
@@ -445,7 +446,7 @@ export function BatchPage() {
           page={query.data.page}
           totalPages={query.data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[14px] border border-border bg-surface/95 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm"
+          className="rounded-[16px] border border-border bg-surface/90 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
         />
       </div>
     </div>

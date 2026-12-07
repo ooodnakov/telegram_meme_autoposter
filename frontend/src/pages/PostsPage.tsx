@@ -625,11 +625,11 @@ export function PostsPage() {
         }
         actions={
           <>
-            {/* View mode toggle: Telegram chat stream (default) vs compact multi-column grid */}
+            {/* View mode toggle: Telegram Web A pill switcher */}
             <div
               role="group"
               aria-label={t("layout")}
-              className="inline-flex items-center rounded-[10px] bg-surface-2 p-0.5"
+              className="inline-flex items-center rounded-full bg-surface-2 p-0.5"
             >
               <button
                 type="button"
@@ -637,10 +637,10 @@ export function PostsPage() {
                 aria-pressed={viewMode === "chat"}
                 onClick={() => setViewMode("chat")}
                 className={cn(
-                  "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
+                  "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors duration-150",
                   viewMode === "chat"
-                    ? "border border-border bg-surface text-text"
-                    : "border border-transparent text-text-secondary hover:text-text",
+                    ? "border border-border/70 bg-surface text-tg-link shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                    : "border border-transparent text-text/75 hover:text-text",
                 )}
               >
                 <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
@@ -652,10 +652,10 @@ export function PostsPage() {
                 aria-pressed={viewMode === "grid"}
                 onClick={() => setViewMode("grid")}
                 className={cn(
-                  "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium transition-colors duration-150",
+                  "tap-pressable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors duration-150",
                   viewMode === "grid"
-                    ? "border border-border bg-surface text-text"
-                    : "border border-transparent text-text-secondary hover:text-text",
+                    ? "border border-border/70 bg-surface text-tg-link shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                    : "border border-transparent text-text/75 hover:text-text",
                 )}
               >
                 <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
@@ -695,7 +695,7 @@ export function PostsPage() {
               <PopoverTrigger
                 aria-label={t("keyboardShortcuts")}
                 title={t("keyboardShortcuts")}
-                className="tap-pressable inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[10px] border border-border-strong bg-surface text-text-secondary transition-colors duration-150 hover:bg-hover hover:text-text"
+                className="tap-pressable inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2 text-text-secondary transition-colors duration-150 hover:bg-hover hover:text-text"
               >
                 <HelpCircle className="h-4 w-4" aria-hidden="true" />
               </PopoverTrigger>
@@ -787,10 +787,10 @@ export function PostsPage() {
           }
         />
       ) : (
-        /* Full-bleed Telegram pinned filter bar */
+        /* Full-bleed Telegram Web A floating-glass pinned filter bar */
         <section
           aria-label={t("search")}
-          className="-mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
+          className="-mx-4 border-b border-border/80 bg-surface/90 px-4 py-2.5 backdrop-blur-md lg:-mx-6 lg:px-6"
         >
           <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-2.5">
             <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
@@ -840,8 +840,8 @@ export function PostsPage() {
                       className={cn(
                         "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
                         active
-                          ? "border border-border bg-surface text-text"
-                          : "border border-transparent text-text-secondary hover:text-text",
+                          ? "border border-border/70 bg-surface text-tg-link shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                          : "border border-transparent text-text/75 hover:text-text",
                       )}
                     >
                       {t(option.labelKey)}
@@ -869,8 +869,8 @@ export function PostsPage() {
                       className={cn(
                         "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
                         active
-                          ? "border border-border bg-surface text-text"
-                          : "border border-transparent text-text-secondary hover:text-text",
+                          ? "border border-border/70 bg-surface text-tg-link shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                          : "border border-transparent text-text/75 hover:text-text",
                       )}
                     >
                       {t(option.labelKey)}
@@ -936,8 +936,12 @@ export function PostsPage() {
               type="button"
               data-testid="new-posts-pill"
               onClick={handleLoadNewPosts}
-              className="tap-pressable inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--tg-chat-active)] px-4 py-1.5 text-xs font-semibold text-[var(--tg-chat-active-fg)] shadow-[var(--shadow-popover)] tabular-nums transition-opacity duration-150 hover:opacity-95"
+              className="tap-pressable inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-surface/95 px-4 py-1.5 text-xs font-semibold text-tg-link shadow-[var(--shadow-popover)] backdrop-blur-md tabular-nums transition-colors duration-150 hover:bg-hover dark:bg-[#212121]/95"
             >
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full bg-accent"
+              />
               <span>{formatNewPostsLabel(newPostsCount, language)}</span>
             </button>
           </div>
@@ -1071,7 +1075,7 @@ export function PostsPage() {
           page={data.page}
           totalPages={data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[14px] border border-border bg-surface/95 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm"
+          className="rounded-[16px] border border-border bg-surface/90 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
         />
       </div>
     </div>

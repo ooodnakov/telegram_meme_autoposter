@@ -267,10 +267,10 @@ function QueueRow({
           className="self-end"
         />
 
-        {/* Authentic Telegram Scheduled Media Message Bubble */}
+        {/* Authentic Telegram Web A 15px Scheduled Media Message Bubble */}
         <div className="relative min-w-0 max-w-[440px] flex-1">
           <TelegramBubbleTail />
-          <div className="tg-bubble tg-bubble-with-tail relative z-[2] flex flex-1 flex-col overflow-hidden">
+          <div className="tg-bubble tg-bubble-with-tail relative z-[2] flex flex-1 flex-col overflow-hidden rounded-[15px] rounded-bl-none">
             {/* TOP Header INSIDE bubble ABOVE media */}
             {item.source || relative ? (
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-2 pb-1.5 text-[12.5px] leading-4">
@@ -369,9 +369,13 @@ function QueueRow({
                 </p>
               ) : null}
 
-              {/* Tidy inline reschedule sub-strip + bottom-right scheduled clock stamp */}
+              {/* Clean Web A inline reschedule row + bottom-right scheduled clock stamp */}
               <div className="flex flex-col gap-1.5">
-                <div className="rounded-[10px] border border-border bg-surface-2/80 p-2">
+                <div className="space-y-1.5 rounded-[12px] border border-border/70 bg-surface-2/85 p-2.5">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-text-secondary">
+                    <Clock3 className="h-3.5 w-3.5 shrink-0 text-tg-link" aria-hidden="true" />
+                    <span>{t("scheduledAt")}</span>
+                  </div>
                   <DateTimePicker
                     value={draftValue}
                     onChange={onDraftChange}
@@ -398,7 +402,7 @@ function QueueRow({
                   >
                     <span>{formatShortClockTime(item.scheduled_at)}</span>
                     <Clock3
-                      className="h-3.5 w-3.5 shrink-0 text-scheduled-ink"
+                      className="h-3.5 w-3.5 shrink-0 text-tg-link"
                       aria-hidden="true"
                     />
                   </span>
@@ -747,7 +751,7 @@ export function QueuePage() {
           page={query.data.page}
           totalPages={query.data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[14px] border border-border bg-surface/95 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm"
+          className="rounded-[16px] border border-border bg-surface/90 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
         />
       </div>
 

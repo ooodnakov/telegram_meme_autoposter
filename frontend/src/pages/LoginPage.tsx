@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Languages, Moon, Send, Sun } from "lucide-react";
-import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
+import { Languages, Moon, Sun } from "lucide-react";
 import { api } from "@/lib/api";
 import { getPublicConfig } from "@/lib/config";
 import {
@@ -11,6 +10,27 @@ import {
 } from "@/lib/i18n";
 import { useSession } from "@/providers/SessionProvider";
 import { useTheme } from "@/providers/ThemeProvider";
+
+function TelegramPaperPlaneLogo() {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-[120px] w-[120px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#4AA5F5] to-[#3390EC] shadow-[0_14px_32px_-10px_rgba(51,144,236,0.48)] dark:from-[#9D8CF0] dark:to-[#8774E1] dark:shadow-[0_14px_32px_-10px_rgba(135,116,225,0.45)]"
+    >
+      <svg
+        viewBox="0 0 240 240"
+        className="h-[120px] w-[120px]"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path
+          fill="#FFFFFF"
+          d="M54.9 118.4c35-15.2 58.3-25.3 70-30.2 33.3-13.9 40.3-16.3 44.8-16.4 1 0 3.2.2 4.7 1.4 1.2 1 1.5 2.3 1.7 3.3.2 1 .4 3.1.2 4.8-1.8 19-9.6 65.1-13.6 86.3-1.7 9-5 12-8.2 12.3-7 .6-12.3-4.6-19-9-10.6-6.9-16.5-11.2-26.8-18-11.9-7.8-4.2-12.1 2.6-19.1 1.8-1.8 32.5-29.8 33.1-32.3.1-.3.1-1.5-.6-2.1-.7-.6-1.7-.4-2.5-.2-1.1.2-17.9 11.4-50.6 33.5-4.8 3.3-9.1 4.9-13 4.8-4.3-.1-12.5-2.4-18.7-4.4-7.5-2.4-13.5-3.7-13-7.9.3-2.2 3.3-4.4 9.1-6.7z"
+        />
+      </svg>
+    </div>
+  );
+}
 
 export function LoginPage() {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -62,15 +82,15 @@ export function LoginPage() {
   const isNight = resolvedTheme === "dark";
 
   return (
-    <div className="tg-wallpaper flex min-h-dvh flex-col text-text">
-      <div className="flex items-center justify-end gap-2 p-4 sm:p-6">
+    <div className="flex min-h-dvh flex-col bg-white text-text dark:bg-[#212121]">
+      <header className="flex items-center justify-end gap-2 p-4 sm:p-6">
         <button
           type="button"
           onClick={() => setLocalLanguage(nextLanguage)}
           aria-label={`${tLocal("language")}: ${nextLanguage.toUpperCase()}`}
-          className="tg-inline-btn !h-9 px-3 text-xs"
+          className="tap-pressable inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface-2 px-3.5 text-xs font-medium text-text transition-colors duration-150 hover:bg-hover"
         >
-          <Languages className="h-3.5 w-3.5 shrink-0" />
+          <Languages className="h-3.5 w-3.5 shrink-0 text-text-secondary" aria-hidden="true" />
           <span>{activeLanguage.toUpperCase()}</span>
         </button>
 
@@ -78,42 +98,44 @@ export function LoginPage() {
           type="button"
           onClick={toggleTheme}
           aria-label={isNight ? tLocal("switchToLight") : tLocal("switchToDark")}
-          className="tg-inline-btn !h-9 !w-9 !p-0"
+          className="tap-pressable inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-border bg-surface-2 text-text transition-colors duration-150 hover:bg-hover"
         >
-          {isNight ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          {isNight ? (
+            <Sun className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Moon className="h-4 w-4" aria-hidden="true" />
+          )}
         </button>
-      </div>
+      </header>
 
-      <main className="mx-auto flex w-full max-w-[400px] flex-1 flex-col items-center justify-center px-4 pb-16">
-        <div className="w-full rounded-[18px] border border-border bg-surface px-6 py-8 text-center shadow-[var(--shadow-dialog)] sm:px-8 sm:py-10">
-          <div className="flex justify-center">
-            <TelegramAvatar
-              color="blue"
-              size="xl"
-              icon={Send}
-              iconClassName="-translate-x-0.5 translate-y-0.5"
-            />
-          </div>
+      <main className="mx-auto flex w-full max-w-[408px] flex-1 flex-col items-center justify-center px-6 pb-20 text-center">
+        <TelegramPaperPlaneLogo />
 
-          <h1 className="mt-6 text-[22px] leading-tight font-semibold tracking-[-0.02em] text-text sm:text-[24px]">
-            {tLocal("loginTitle")}
-          </h1>
-          <p className="mt-2 text-[14px] leading-5 text-text-secondary">
-            {tLocal("loginSubtitle")}
-          </p>
+        <h1 className="mt-8 text-[28px] leading-[1.2] font-semibold tracking-[-0.02em] text-text sm:text-[32px]">
+          {tLocal("loginTitle")}
+        </h1>
 
-          <div className="mt-7 flex min-h-20 flex-col items-center justify-center rounded-[14px] border border-border bg-surface-2/80 px-4 py-5">
-            <div ref={containerRef} className="flex items-center justify-center" />
-            {isLoadingConfig ? (
-              <p className="text-center text-sm text-text-secondary">
-                {tLocal("loading")}
-              </p>
-            ) : !botUsername ? (
-              <p className="text-center text-sm text-danger-ink">
-                {tLocal("botUsernameNotConfigured")}
-              </p>
-            ) : null}
-          </div>
+        <p className="mt-3 max-w-[340px] text-[15px] leading-[1.45] text-text-secondary">
+          {tLocal("loginSubtitle")}
+        </p>
+
+        <div className="mt-8 flex min-h-16 w-full flex-col items-center justify-center">
+          <div
+            ref={containerRef}
+            className="flex min-h-[44px] items-center justify-center"
+          />
+          {isLoadingConfig ? (
+            <p className="text-center text-sm text-text-secondary">
+              {tLocal("loading")}
+            </p>
+          ) : !botUsername ? (
+            <p
+              role="alert"
+              className="rounded-[14px] border border-danger/25 bg-danger-soft px-4 py-3 text-center text-[13.5px] font-medium text-danger-ink"
+            >
+              {tLocal("botUsernameNotConfigured")}
+            </p>
+          ) : null}
         </div>
       </main>
     </div>

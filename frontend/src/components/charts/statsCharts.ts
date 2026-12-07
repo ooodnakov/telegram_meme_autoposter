@@ -60,7 +60,7 @@ interface TooltipParamItem {
 }
 
 const CHART_FONT_FAMILY =
-  'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  'Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 export function clampPercent(value: number): number {
   if (!Number.isFinite(value)) {
@@ -318,7 +318,7 @@ function createTooltipBase(palette: ChartPalette) {
       fontFamily: CHART_FONT_FAMILY,
     },
     extraCssText:
-      "border-radius: 10px; box-shadow: 0 10px 28px -8px rgba(15, 20, 25, 0.2);",
+      "border-radius: 12px; box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.24);",
   };
 }
 
@@ -472,8 +472,8 @@ export function buildActivityTrendOption(
         shadowStyle: {
           color:
             theme === "dark"
-              ? "rgba(255, 255, 255, 0.04)"
-              : "rgba(15, 20, 25, 0.04)",
+              ? "rgba(135, 116, 225, 0.08)"
+              : "rgba(51, 144, 236, 0.06)",
         },
       },
       formatter: (rawParams: unknown) => {
@@ -587,8 +587,8 @@ export function buildHourlyRhythmOption(
         shadowStyle: {
           color:
             theme === "dark"
-              ? "rgba(255, 255, 255, 0.04)"
-              : "rgba(15, 20, 25, 0.04)",
+              ? "rgba(135, 116, 225, 0.08)"
+              : "rgba(51, 144, 236, 0.06)",
         },
       },
       formatter: (rawParams: unknown) => {

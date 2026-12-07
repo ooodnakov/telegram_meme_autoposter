@@ -265,8 +265,8 @@ export function SwipeReviewPage() {
         }
       />
 
-      {/* Full-bleed Telegram pinned source switcher bar */}
-      <div className="-mx-4 border-b border-border bg-surface/95 px-4 py-2 backdrop-blur-sm lg:-mx-6 lg:px-6">
+      {/* Full-bleed Telegram Web A floating-glass pinned source switcher bar */}
+      <div className="-mx-4 border-b border-border/80 bg-surface/90 px-4 py-2 backdrop-blur-md lg:-mx-6 lg:px-6">
         <div className="mx-auto flex min-h-9 w-full max-w-2xl flex-wrap items-center justify-between gap-2">
           <Tabs
             value={sourceTab}
@@ -276,18 +276,21 @@ export function SwipeReviewPage() {
               }
             }}
           >
-            <TabsList aria-label={t("reviewDeck")} className="max-w-full overflow-x-auto">
-              <TabsTrigger value="posts">
+            <TabsList
+              aria-label={t("reviewDeck")}
+              className="max-w-full overflow-x-auto rounded-full bg-surface-2 p-1"
+            >
+              <TabsTrigger value="posts" className="rounded-full">
                 <FileText className="h-4 w-4" />
                 <span>{t("posts")}</span>
-                <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
+                <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
                   {postsCount}
                 </span>
               </TabsTrigger>
-              <TabsTrigger value="suggestions">
+              <TabsTrigger value="suggestions" className="rounded-full">
                 <Lightbulb className="h-4 w-4" />
                 <span>{t("suggestions")}</span>
-                <span className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
+                <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums">
                   {suggestionsCount}
                 </span>
               </TabsTrigger>
@@ -332,7 +335,7 @@ export function SwipeReviewPage() {
           <div className="mx-auto w-full max-w-2xl">
             <LoadingState
               label={t("loading")}
-              className="shadow-[var(--tg-bubble-shadow)]"
+              className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
             />
           </div>
         ) : activeQuery.isError && !activeData ? (
@@ -343,14 +346,14 @@ export function SwipeReviewPage() {
               })}
               retryLabel={t("retry")}
               onRetry={() => void activeQuery.refetch()}
-              className="shadow-[var(--tg-bubble-shadow)]"
+              className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
             />
           </div>
         ) : isWaitingForRefill ? (
           <div className="mx-auto w-full max-w-2xl">
             <LoadingState
               label={t("loading")}
-              className="shadow-[var(--tg-bubble-shadow)]"
+              className="rounded-[16px] shadow-[var(--tg-bubble-shadow)]"
             />
           </div>
         ) : (

@@ -444,13 +444,14 @@ export function JobsPage() {
                   key={job.name}
                   className="flex flex-col overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
                 >
-                  {/* Bot service header: Telegram status avatar, title/status, control */}
-                  <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5">
-                    <div className="flex min-w-0 items-start gap-3">
+                  {/* Bot service header: Telegram Web A 40px status avatar, title/status, control */}
+                  <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
+                    <div className="flex min-w-0 items-start gap-3.5">
                       <TelegramAvatar
                         icon={avatarMeta.icon}
                         color={avatarMeta.color}
                         size="md"
+                        className="h-10 w-10"
                       />
 
                       <div className="min-w-0 space-y-1">
@@ -588,7 +589,7 @@ export function JobsPage() {
                     ) : null}
 
                     {/* Run timing & OCR/Tesseract runtime diagnostics */}
-                    <div className="divide-y divide-border rounded-[12px] bg-surface-2 px-3.5 py-1">
+                    <div className="divide-y divide-border/70 rounded-[12px] border border-border/50 bg-surface-2/80 px-3.5 py-1">
                       <MetadataRow
                         label={t("currentRun")}
                         value={
@@ -625,14 +626,14 @@ export function JobsPage() {
                     {/* Stats grid */}
                     {statEntries.length > 0 ? (
                       <div className="space-y-2">
-                        <div className="text-[12.5px] font-semibold text-tg-link">
+                        <div className="text-[13.5px] font-semibold text-tg-link">
                           {t("jobStats")}
                         </div>
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                           {statEntries.map(([key, value]) => (
                             <div
                               key={key}
-                              className="rounded-[10px] bg-surface-2 px-3 py-2.5"
+                              className="rounded-[12px] border border-border/50 bg-surface-2/80 px-3 py-2.5"
                             >
                               <div className="truncate text-[12px] text-text-secondary">
                                 {metricLabel(key, t)}

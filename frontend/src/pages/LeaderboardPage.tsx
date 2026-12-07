@@ -84,16 +84,16 @@ function SourceAvatar({ source }: { source: string }) {
   const color = getDeterministicPeerColor(source);
 
   if (isNumericId) {
-    return <TelegramAvatar icon={Hash} color={color} size="sm" />;
+    return <TelegramAvatar icon={Hash} color={color} size="md" className="h-10 w-10" />;
   }
   if (initials) {
     return (
-      <TelegramAvatar color={color} size="sm">
+      <TelegramAvatar color={color} size="md" className="h-10 w-10">
         {initials}
       </TelegramAvatar>
     );
   }
-  return <TelegramAvatar icon={Radio} color={color} size="sm" />;
+  return <TelegramAvatar icon={Radio} color={color} size="md" className="h-10 w-10" />;
 }
 
 function sumEntries(
@@ -268,7 +268,7 @@ function SpotlightCell({
         </Badge>
       </div>
 
-      <div className="flex items-baseline justify-between gap-3 border-t border-border pt-3">
+      <div className="flex items-baseline justify-between gap-3 border-t border-border/70 pt-3">
         <span
           className={cn(
             "text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums",
@@ -438,13 +438,13 @@ export function LeaderboardPage() {
           aria-label={t("trackedSources")}
           className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
         >
-          <div className="border-b border-border px-4 py-3 sm:px-5">
-            <h2 className="text-[13px] font-semibold text-tg-link">
+          <div className="border-b border-border/70 px-4 py-3 sm:px-5">
+            <h2 className="text-[13.5px] font-semibold text-tg-link">
               {t("trackedSources")}
             </h2>
           </div>
 
-          <div className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-px bg-border/70 lg:grid-cols-4">
             <SummaryStatCell
               label={t("trackedSources")}
               value={formatNumber(totalSources, locale)}
@@ -474,7 +474,7 @@ export function LeaderboardPage() {
             aria-label={t("topSource")}
             className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
           >
-            <div className="grid gap-px bg-border md:grid-cols-3">
+            <div className="grid gap-px bg-border/70 md:grid-cols-3">
               <SpotlightCell
                 label={t("topSource")}
                 badgeText="#1"
@@ -535,12 +535,12 @@ export function LeaderboardPage() {
               setActiveCategory(value as LeaderboardCategory)
             }
           >
-            <div className="flex flex-col gap-3 border-b border-border px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-              <TabsList className="w-full justify-start overflow-x-auto sm:w-auto">
+            <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <TabsList className="w-full justify-start overflow-x-auto rounded-full bg-surface-2 sm:w-auto">
                 {categories.map((category) => {
                   const count = query.data[category.key]?.length ?? 0;
                   return (
-                    <TabsTrigger key={category.key} value={category.key}>
+                    <TabsTrigger key={category.key} value={category.key} className="rounded-full">
                       <span>{category.label}</span>
                       <span className="text-xs text-text-secondary tabular-nums">
                         {formatNumber(count, locale)}
@@ -550,7 +550,7 @@ export function LeaderboardPage() {
                 })}
               </TabsList>
 
-              <div className="relative flex w-full items-center rounded-full border border-border bg-surface-2 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface sm:w-72">
+              <div className="relative flex w-full items-center rounded-full border border-transparent bg-surface-2 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface sm:w-72">
                 <Search
                   className="h-4 w-4 shrink-0 text-text-secondary"
                   aria-hidden="true"
@@ -617,7 +617,7 @@ export function LeaderboardPage() {
                       <div className="hidden overflow-x-auto md:block">
                         <table className="w-full border-collapse text-left text-sm">
                           <thead>
-                            <tr className="border-b border-border bg-surface-2/60 text-[12px] font-medium text-text-secondary">
+                            <tr className="border-b border-border/70 bg-surface-2/60 text-[12px] font-medium text-text-secondary">
                               <th scope="col" className="w-20 px-4 py-2.5 font-medium">
                                 {t("rank")}
                               </th>
@@ -653,7 +653,7 @@ export function LeaderboardPage() {
                               </th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-border">
+                          <tbody className="divide-y divide-border/70">
                             {rankedRows.map(({ entry, rank }) => {
                               const metricValue = entry[category.metric];
                               const share = getMetricShare(
@@ -715,7 +715,7 @@ export function LeaderboardPage() {
                         </table>
                       </div>
 
-                      <div className="divide-y divide-border md:hidden">
+                      <div className="divide-y divide-border/70 md:hidden">
                         {rankedRows.map(({ entry, rank }) => {
                           const metricValue = entry[category.metric];
                           const share = getMetricShare(metricValue, totalMetric);

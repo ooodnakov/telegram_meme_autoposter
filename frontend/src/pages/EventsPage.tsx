@@ -254,11 +254,11 @@ export function EventsPage() {
         }
       />
 
-      {/* Telegram pinned search & origin filter bar */}
-      <div className="relative z-10 -mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:sticky lg:top-14 lg:-mx-6 lg:px-6">
+      {/* Telegram Web A floating-glass pinned search & origin filter bar */}
+      <div className="relative z-10 -mx-4 border-b border-border/80 bg-surface/90 px-4 py-2.5 backdrop-blur-md lg:sticky lg:top-14 lg:-mx-6 lg:px-6">
         <div className="mx-auto flex max-w-[680px] flex-col gap-2.5">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_200px]">
-            <div className="relative flex items-center rounded-full border border-border bg-surface-2 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface">
+            <div className="relative flex items-center rounded-full border border-transparent bg-surface-2 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface">
               <label htmlFor="events-search-input" className="sr-only">
                 {t("search")}
               </label>
@@ -328,7 +328,7 @@ export function EventsPage() {
           page={query.data.page}
           totalPages={query.data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[16px] border border-border bg-surface px-4 py-3 shadow-[var(--tg-bubble-shadow)]"
+          className="rounded-[16px] border border-border bg-surface/90 px-4 py-3 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
         />
       </div>
     </div>

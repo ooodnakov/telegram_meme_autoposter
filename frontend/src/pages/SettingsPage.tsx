@@ -209,22 +209,23 @@ export function SettingsPage() {
           <div className="px-4 pt-3.5 pb-1.5 sm:px-5">
             <h2
               id="settings-appearance-heading"
-              className="text-[13px] font-semibold text-tg-link"
+              className="text-[13.5px] font-semibold text-tg-link"
             >
               {appearanceTitle}
             </h2>
           </div>
 
-          <div className="divide-y divide-border">
+          <div className="divide-y divide-border/70">
             <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-              <div className="flex min-w-0 items-center gap-3">
+              <div className="flex min-w-0 items-center gap-3.5">
                 <TelegramAvatar
                   icon={activeThemeMeta.icon}
                   color={activeThemeColor}
-                  size="sm"
+                  size="md"
+                  className="h-10 w-10"
                 />
                 <div className="min-w-0">
-                  <div className="text-[14px] font-medium text-text">
+                  <div className="text-[14.5px] font-medium text-text">
                     {t("theme")}
                   </div>
                   <div className="text-[12.5px] text-text-secondary">
@@ -251,8 +252,8 @@ export function SettingsPage() {
                       className={cn(
                         "tap-pressable inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium transition-colors duration-150 sm:gap-1.5 sm:px-3 sm:text-[12.5px]",
                         isSelected
-                          ? "bg-tg-chat-active text-tg-chat-active-fg"
-                          : "text-text-secondary hover:bg-hover hover:text-text",
+                          ? "border border-border/70 bg-surface text-tg-link shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                          : "border border-transparent text-text/75 hover:bg-hover hover:text-text",
                       )}
                     >
                       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -273,7 +274,7 @@ export function SettingsPage() {
           <div className="px-4 pt-3.5 pb-1.5 sm:px-5">
             <h2
               id="settings-language-heading"
-              className="text-[13px] font-semibold text-tg-link"
+              className="text-[13.5px] font-semibold text-tg-link"
             >
               {t("language")}
             </h2>
@@ -282,7 +283,7 @@ export function SettingsPage() {
           <div
             role="radiogroup"
             aria-label={t("language")}
-            className="divide-y divide-border"
+            className="divide-y divide-border/70"
           >
             {languageOptions.map(([code, label]) => {
               const isSelected = language === code;
@@ -303,14 +304,15 @@ export function SettingsPage() {
                     "tap-hover-surface flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 sm:px-5",
                   )}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex min-w-0 items-center gap-3.5">
                     <TelegramAvatar
                       icon={Globe}
                       color={code === "ru" ? "sky" : "teal"}
-                      size="sm"
+                      size="md"
+                      className="h-10 w-10"
                     />
                     <div className="min-w-0">
-                      <div className="text-[14px] font-medium text-text">
+                      <div className="text-[14.5px] font-medium text-text">
                         {label}
                       </div>
                       <div
@@ -362,7 +364,7 @@ export function SettingsPage() {
                 <div className="flex min-w-0 items-center gap-2">
                   <h2
                     id="settings-channels-heading"
-                    className="truncate text-[13px] font-semibold text-tg-link"
+                    className="truncate text-[13.5px] font-semibold text-tg-link"
                   >
                     {channelsSectionTitle}
                   </h2>
@@ -388,15 +390,15 @@ export function SettingsPage() {
                 </Button>
               </div>
 
-              {/* Telegram-style rounded pill add input */}
-              <div className="space-y-2.5 border-b border-border px-4 pb-4 sm:px-5">
+              {/* Telegram Web A rounded pill add input */}
+              <div className="space-y-2.5 border-b border-border/70 px-4 pb-4 sm:px-5">
                 <p className="text-[12.5px] leading-5 text-text-secondary">
                   {t("sourceChannelsHint")}
                 </p>
 
                 <form
                   onSubmit={handleAddChannels}
-                  className="flex items-center gap-2 rounded-full border border-border bg-surface-2 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface"
+                  className="flex items-center gap-2 rounded-full border border-transparent bg-surface-2 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface"
                 >
                   <Radio
                     className="h-4 w-4 shrink-0 text-text-secondary"
@@ -424,18 +426,19 @@ export function SettingsPage() {
 
               {/* Monitored channels peer list */}
               {draftChannels.length > 0 ? (
-                <ul className="divide-y divide-border">
+                <ul className="divide-y divide-border/70">
                   {draftChannels.map((channel) => {
                     const isNumericId = /^-?\d+$/.test(channel);
                     return (
                       <li
                         key={channel}
-                        className="tap-hover-surface flex items-center gap-3 px-4 py-2.5 transition-colors duration-150 sm:px-5"
+                        className="tap-hover-surface flex items-center gap-3.5 px-4 py-2.5 transition-colors duration-150 sm:px-5"
                       >
                         <TelegramAvatar
                           icon={isNumericId ? Hash : Radio}
                           color={getDeterministicPeerColor(channel)}
-                          size="sm"
+                          size="md"
+                          className="h-10 w-10"
                         />
 
                         <div className="min-w-0 flex-1">
@@ -467,7 +470,7 @@ export function SettingsPage() {
               )}
 
               {/* Config defaults & Valkey key metadata footer */}
-              <div className="space-y-3 border-t border-border bg-surface-2/40 px-4 py-3.5 sm:px-5">
+              <div className="space-y-3 border-t border-border/70 bg-surface-2/40 px-4 py-3.5 sm:px-5">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px] text-text-secondary">
                     <TelegramAvatar
@@ -527,7 +530,7 @@ export function SettingsPage() {
         {hasUnsavedChanges ? (
           <div
             role="status"
-            className="sticky bottom-[72px] z-20 flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border-strong bg-surface/95 px-4 py-3 shadow-[var(--shadow-popover)] backdrop-blur-md sm:px-5 lg:bottom-4"
+            className="sticky bottom-[72px] z-20 flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border-strong bg-surface/92 px-4 py-3 shadow-[var(--shadow-popover)] backdrop-blur-md sm:px-5 lg:bottom-4"
           >
             <div className="flex items-center gap-2.5 text-[13px] font-medium text-text tabular-nums">
               <span

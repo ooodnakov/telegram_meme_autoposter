@@ -287,7 +287,7 @@ function KpiCell({
 
 function RecessedMetricCell({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-[10px] bg-surface-2 px-3 py-2.5">
+    <div className="flex items-center justify-between gap-3 rounded-[12px] border border-border/50 bg-surface-2/80 px-3 py-2.5">
       <span className="text-[12.5px] text-text-secondary">{label}</span>
       <span className="text-[13.5px] font-medium text-text tabular-nums">
         {value}
@@ -341,12 +341,13 @@ function TelegramChannelPanel({
   return (
     <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
       {/* Telegram Channel Header */}
-      <div className="flex flex-col gap-3 border-b border-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <div className="flex min-w-0 items-center gap-3.5">
           <TelegramAvatar
             icon={Radio}
             color={getDeterministicPeerColor(channel.peer)}
             size="md"
+            className="h-10 w-10"
           />
           <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -384,12 +385,12 @@ function TelegramChannelPanel({
           </div>
         </div>
       ) : (
-        <div className="divide-y divide-border">
+        <div className="divide-y divide-border/70">
           {/* Overview summary metrics */}
           {channel.summary_metrics.length > 0 ? (
             <div
               className={cn(
-                "grid gap-px bg-border",
+                "grid gap-px bg-border/70",
                 channel.summary_metrics.length === 1
                   ? "grid-cols-1"
                   : channel.summary_metrics.length === 2
@@ -488,7 +489,7 @@ function TelegramChannelPanel({
           {channel.graphs.length > 0 ? (
             <div
               className={cn(
-                "grid gap-px bg-border",
+                "grid gap-px bg-border/70",
                 channel.graphs.length === 1
                   ? "grid-cols-1"
                   : "grid-cols-1 lg:grid-cols-2",
@@ -523,7 +524,7 @@ function TelegramChannelPanel({
                     )}
                   >
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-[13px] font-semibold text-tg-link">
+                      <h4 className="text-[13.5px] font-semibold text-tg-link">
                         {title}
                       </h4>
                       {graph.percentage ? (
@@ -560,7 +561,7 @@ function TelegramChannelPanel({
           {/* Recent Top Posts */}
           <div className="p-4 sm:p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h4 className="text-[13px] font-semibold text-tg-link">
+              <h4 className="text-[13.5px] font-semibold text-tg-link">
                 {t("recentTopPosts")}
               </h4>
               <Badge variant="muted">{channel.recent_posts.length}</Badge>
@@ -571,10 +572,10 @@ function TelegramChannelPanel({
                 {t("noRecentTopPosts")}
               </p>
             ) : (
-              <div className="overflow-x-auto rounded-[12px] border border-border">
+              <div className="overflow-x-auto rounded-[12px] border border-border/70">
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
-                    <tr className="border-b border-border bg-surface-2/70 text-[12px] font-medium text-text-secondary">
+                    <tr className="border-b border-border/70 bg-surface-2/70 text-[12px] font-medium text-text-secondary">
                       <th scope="col" className="px-3.5 py-2.5 font-medium">
                         {postColumnLabels.post}
                       </th>
@@ -598,7 +599,7 @@ function TelegramChannelPanel({
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border">
+                  <tbody className="divide-y divide-border/70">
                     {channel.recent_posts.map((post) => (
                       <tr key={post.message_id} className="tap-hover-surface">
                         <td className="px-3.5 py-2.5 font-mono text-xs text-text">
@@ -938,8 +939,8 @@ export function StatsPage() {
           aria-label={t("operationalKpis")}
           className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-5">
-            <h2 className="text-[13px] font-semibold text-tg-link">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-3 sm:px-5">
+            <h2 className="text-[13.5px] font-semibold text-tg-link">
               {t("operationalKpis")}
             </h2>
             <span className="text-[12px] text-text-secondary tabular-nums">
@@ -947,7 +948,7 @@ export function StatsPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-px bg-border/70 lg:grid-cols-4">
             <KpiCell
               label={t("mediaReceived")}
               value={formatNumber(Number(daily.media_received ?? 0), locale)}
@@ -1007,9 +1008,9 @@ export function StatsPage() {
           className="grid gap-4 xl:grid-cols-3"
         >
           <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)] xl:col-span-2">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
               <div className="space-y-0.5">
-                <h3 className="text-[13px] font-semibold text-tg-link">
+                <h3 className="text-[13.5px] font-semibold text-tg-link">
                   {t("activityTrend")}
                 </h3>
                 <p className="text-[12.5px] text-text-secondary">
@@ -1037,9 +1038,9 @@ export function StatsPage() {
           </div>
 
           <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
-            <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+            <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
               <div className="space-y-0.5">
-                <h3 className="text-[13px] font-semibold text-tg-link">
+                <h3 className="text-[13.5px] font-semibold text-tg-link">
                   {t("hourlyRhythm")}
                 </h3>
                 <p className="text-[12.5px] text-text-secondary">
@@ -1072,8 +1073,8 @@ export function StatsPage() {
           className="grid gap-4 lg:grid-cols-2"
         >
           <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
-            <div className="border-b border-border px-4 py-3.5 sm:px-5">
-              <h3 className="text-[13px] font-semibold text-tg-link">
+            <div className="border-b border-border/70 px-4 py-3.5 sm:px-5">
+              <h3 className="text-[13.5px] font-semibold text-tg-link">
                 {t("processingSpeed")}
               </h3>
               <p className="mt-0.5 text-[12.5px] text-text-secondary">
@@ -1092,7 +1093,7 @@ export function StatsPage() {
                   {t("noResultsFound")}
                 </p>
               )}
-              <div className="grid gap-2.5 border-t border-border pt-4 sm:grid-cols-2">
+              <div className="grid gap-2.5 border-t border-border/70 pt-4 sm:grid-cols-2">
                 <RecessedMetricCell
                   label={t("avgPhotoProcessing")}
                   value={formatSeconds(performance.avg_photo_processing_time ?? 0)}
@@ -1114,9 +1115,9 @@ export function StatsPage() {
           </div>
 
           <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)]">
-            <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+            <div className="flex items-start justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
               <div className="space-y-0.5">
-                <h3 className="text-[13px] font-semibold text-tg-link">
+                <h3 className="text-[13.5px] font-semibold text-tg-link">
                   {t("scheduleHealth")}
                 </h3>
                 <p className="text-[12.5px] text-text-secondary tabular-nums">
@@ -1140,7 +1141,7 @@ export function StatsPage() {
                   {t("noResultsFound")}
                 </p>
               )}
-              <div className="grid gap-2.5 border-t border-border pt-4 sm:grid-cols-2">
+              <div className="grid gap-2.5 border-t border-border/70 pt-4 sm:grid-cols-2">
                 <RecessedMetricCell
                   label={t("avgScheduleLead")}
                   value={formatHours(scheduleHealth.avg_schedule_lead_hours)}
@@ -1184,8 +1185,8 @@ export function StatsPage() {
           className="grid gap-4 lg:grid-cols-12"
         >
           <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)] lg:col-span-7">
-            <div className="border-b border-border px-4 py-3.5 sm:px-5">
-              <h3 className="text-[13px] font-semibold text-tg-link">
+            <div className="border-b border-border/70 px-4 py-3.5 sm:px-5">
+              <h3 className="text-[13.5px] font-semibold text-tg-link">
                 {t("sourceQuality")}
               </h3>
               <p className="mt-0.5 text-[12.5px] text-text-secondary">
@@ -1211,8 +1212,8 @@ export function StatsPage() {
           </div>
 
           <div className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[var(--tg-bubble-shadow)] lg:col-span-5">
-            <div className="border-b border-border px-4 py-3.5 sm:px-5">
-              <h3 className="text-[13px] font-semibold text-tg-link">
+            <div className="border-b border-border/70 px-4 py-3.5 sm:px-5">
+              <h3 className="text-[13.5px] font-semibold text-tg-link">
                 {t("operationalKpis")}
               </h3>
               <p className="mt-0.5 text-[12.5px] text-text-secondary">
@@ -1220,7 +1221,7 @@ export function StatsPage() {
               </p>
             </div>
             <div className="px-4 py-2 sm:px-5">
-              <dl className="divide-y divide-border">
+              <dl className="divide-y divide-border/70">
                 <OperationalKpiRow
                   label={t("approvalRate24h")}
                   value={formatPercent(approval24h)}
@@ -1274,7 +1275,7 @@ export function StatsPage() {
         <section aria-label={t("telegramAnalytics")} className="space-y-4">
           <div className="flex flex-col gap-1 rounded-[16px] border border-border bg-surface px-4 py-3.5 shadow-[var(--tg-bubble-shadow)] sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div>
-              <h2 className="text-[13px] font-semibold text-tg-link">
+              <h2 className="text-[13.5px] font-semibold text-tg-link">
                 {t("telegramAnalytics")}
               </h2>
               <p className="mt-0.5 text-[12px] text-text-secondary tabular-nums">
@@ -1308,9 +1309,9 @@ export function StatsPage() {
               value={activeChannelPeer}
               onValueChange={(value) => setSelectedChannelPeer(String(value))}
             >
-              <TabsList className="max-w-full overflow-x-auto border border-border shadow-[var(--tg-bubble-shadow)]">
+              <TabsList className="max-w-full overflow-x-auto rounded-full border border-border bg-surface/90 backdrop-blur-md shadow-[var(--tg-bubble-shadow)]">
                 {telegramChannels.map((channel) => (
-                  <TabsTrigger key={channel.peer} value={channel.peer}>
+                  <TabsTrigger key={channel.peer} value={channel.peer} className="rounded-full">
                     <span className="max-w-[14rem] truncate">{channel.title}</span>
                     {channel.error ? (
                       <span

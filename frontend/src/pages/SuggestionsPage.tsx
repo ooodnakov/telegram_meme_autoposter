@@ -389,16 +389,23 @@ export function SuggestionsPage() {
           }
         />
       ) : (
-        /* Full-bleed Telegram pinned sort bar */
+        /* Full-bleed Telegram Web A floating-glass pinned sort bar */
         <section
           aria-label={t("sortOrder")}
-          className="-mx-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur-sm lg:-mx-6 lg:px-6"
+          className="-mx-4 border-b border-border/80 bg-surface/90 px-4 py-2.5 backdrop-blur-md lg:-mx-6 lg:px-6"
         >
           <div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2">
             <Tabs value={search.sort} onValueChange={handleSortChange}>
-              <TabsList aria-label={t("sortOrder")}>
-                <TabsTrigger value="newest">{t("newestFirst")}</TabsTrigger>
-                <TabsTrigger value="oldest">{t("oldestFirst")}</TabsTrigger>
+              <TabsList
+                aria-label={t("sortOrder")}
+                className="rounded-full bg-surface-2 p-1"
+              >
+                <TabsTrigger value="newest" className="rounded-full">
+                  {t("newestFirst")}
+                </TabsTrigger>
+                <TabsTrigger value="oldest" className="rounded-full">
+                  {t("oldestFirst")}
+                </TabsTrigger>
               </TabsList>
             </Tabs>
 
@@ -508,7 +515,7 @@ export function SuggestionsPage() {
           page={data.page}
           totalPages={data.total_pages}
           onPageChange={handlePageChange}
-          className="rounded-[14px] border border-border bg-surface/95 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-sm"
+          className="rounded-[16px] border border-border bg-surface/90 px-4 py-2.5 shadow-[var(--tg-bubble-shadow)] backdrop-blur-md"
         />
       </div>
     </div>
