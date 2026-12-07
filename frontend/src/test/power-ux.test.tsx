@@ -45,7 +45,6 @@ const apiMock = vi.hoisted(() => ({
   restoreTrash: vi.fn(),
   deleteTrash: vi.fn(),
   updateCaption: vi.fn(),
-  generateCaption: vi.fn(),
 }));
 
 const tgToastMock = vi.hoisted(() => ({
@@ -81,7 +80,6 @@ vi.mock("@/lib/api", async () => {
       restoreTrash: apiMock.restoreTrash,
       deleteTrash: apiMock.deleteTrash,
       updateCaption: apiMock.updateCaption,
-      generateCaption: apiMock.generateCaption,
     },
   };
 });
@@ -300,14 +298,10 @@ describe("Power UX features (Undo, CaptionEditor, Multi-Select, Keyboard Nav, SS
     expect(apiMock.restoreTrash).toHaveBeenCalledWith(["trash/t1.jpg"]);
   });
 
-  it("renders inline CaptionEditor with attribution toggle, AI caption generation, Ctrl+Enter save, Esc cancel, and optimistic cache update", async () => {
+  it("renders inline CaptionEditor with attribution toggle, Ctrl+Enter save, Esc cancel, and optimistic cache update", async () => {
     const queryClient = createAppQueryClient();
     const onSave = vi.fn();
     const onCancel = vi.fn();
-    apiMock.generateCaption.mockResolvedValue({
-      status: "ok",
-      caption: "AI-crafted punchline",
-    });
 
     render(
       <ThemeProvider>
@@ -317,7 +311,6 @@ describe("Power UX features (Undo, CaptionEditor, Multi-Select, Keyboard Nav, SS
               initialCaption="Old caption"
               initialIncludeAttribution={true}
               showAttributionToggle={true}
-              primaryPath="photos/sug1.jpg"
               onSave={onSave}
               onCancel={onCancel}
             />
@@ -332,13 +325,11 @@ describe("Power UX features (Undo, CaptionEditor, Multi-Select, Keyboard Nav, SS
       "11/1024",
     );
 
-    // Trigger AI caption generation
-    fireEvent.click(screen.getByRole("button", { name: "AI caption" }));
-    await waitFor(() => {
-      expect(apiMock.generateCaption).toHaveBeenCalledWith("photos/sug1.jpg");
-      expect(textarea).toHaveValue("AI-crafted punchline");
-    });
-    expect(tgToastMock.info).toHaveBeenCalledWith("AI caption generated");
+    fireEvent.change(textarea, { target: { value: "Edited punchline" } });
+    expect(textarea).toHaveValue("Edited punchline");
+    expect(screen.getByTestId("caption-char-counter")).toHaveTextContent(
+      "16/1024",
+    );
 
     // Toggle submitter attribution switch off (@base-ui/react Switch dispatches PointerEvent on click)
     const originalPointerEvent = (window as unknown as Record<string, unknown>)
@@ -367,7 +358,7 @@ describe("Power UX features (Undo, CaptionEditor, Multi-Select, Keyboard Nav, SS
     fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledWith({
-        caption: "AI-crafted punchline",
+        caption: "Edited punchline",
         include_attribution: false,
       });
     });

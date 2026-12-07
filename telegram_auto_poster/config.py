@@ -113,20 +113,6 @@ class I18nConfig(BaseModel):
     users: dict[int, str] = Field(default_factory=dict)
 
 
-class GeminiConfig(BaseModel):
-    """Google Gemini API settings."""
-
-    api_key: SecretStr | None = None
-    model: str = "gemini-1.5-flash"
-
-
-class CaptionConfig(BaseModel):
-    """Caption generation settings."""
-
-    enabled: bool = False
-    target_lang: str = "en"
-
-
 class OcrConfig(BaseModel):
     """OCR extraction settings."""
 
@@ -196,8 +182,6 @@ class Config(BaseModel):
     minio: MinioConfig = MinioConfig()
     valkey: ValkeyConfig = ValkeyConfig()
     rate_limit: RateLimitConfig = RateLimitConfig()
-    gemini: GeminiConfig = GeminiConfig()
-    caption: CaptionConfig = CaptionConfig()
     ocr: OcrConfig = OcrConfig()
     branding: BrandingConfig = BrandingConfig()
     watermark_image: WatermarkImageConfig = WatermarkImageConfig()
@@ -241,10 +225,6 @@ ENV_MAP: dict[str, tuple[str, str | None]] = {
     "REDIS_PREFIX": ("valkey", "prefix"),
     "RATE_LIMIT_RATE": ("rate_limit", "rate"),
     "RATE_LIMIT_CAPACITY": ("rate_limit", "capacity"),
-    "GEMINI_API_KEY": ("gemini", "api_key"),
-    "GEMINI_MODEL": ("gemini", "model"),
-    "CAPTION_ENABLED": ("caption", "enabled"),
-    "CAPTION_TARGET_LANG": ("caption", "target_lang"),
     "OCR_ENABLED": ("ocr", "enabled"),
     "OCR_LANGUAGES": ("ocr", "languages"),
     "BRANDING_ATTRIBUTION": ("branding", "attribution"),
@@ -290,8 +270,6 @@ def _parse_config_parser(parser: configparser.ConfigParser) -> dict[str, Any]:
         "Minio": ("minio", MinioConfig),
         "Valkey": ("valkey", ValkeyConfig),
         "RateLimit": ("rate_limit", RateLimitConfig),
-        "Gemini": ("gemini", GeminiConfig),
-        "Caption": ("caption", CaptionConfig),
         "OCR": ("ocr", OcrConfig),
         "Branding": ("branding", BrandingConfig),
         "WatermarkImage": ("watermark_image", WatermarkImageConfig),

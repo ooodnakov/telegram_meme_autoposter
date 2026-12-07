@@ -148,7 +148,6 @@ export const MediaGroupCard = memo(function MediaGroupCard({
   const isCaptionlessImage =
     !hasBottomBody && (isPureImageMosaic || activeItem?.kind !== "video");
 
-  const primaryPath = activeItem?.path ?? items[0]?.path ?? "";
   const initialIncludeAttribution =
     group.include_attribution ?? items[0]?.include_attribution ?? true;
 
@@ -568,7 +567,6 @@ export const MediaGroupCard = memo(function MediaGroupCard({
                 initialCaption={caption}
                 initialIncludeAttribution={initialIncludeAttribution}
                 showAttributionToggle={Boolean(submitter?.is_suggestion)}
-                primaryPath={primaryPath}
                 onSave={handleSaveCaption}
                 onCancel={() => setIsEditingCaption(false)}
               />

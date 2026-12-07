@@ -8,7 +8,6 @@ from typing import Any
 from telegram_auto_poster.bot.bot import TelegramMemeBot
 from telegram_auto_poster.client.client import TelegramMemeClient
 from telegram_auto_poster.config import get_config
-from telegram_auto_poster.utils.caption import configure_gemini
 from telegram_auto_poster.utils.logger_setup import setup_logger
 from telegram_auto_poster.utils.stats import stats
 
@@ -22,7 +21,6 @@ async def main() -> None:
     Path("videos").mkdir(exist_ok=True)
 
     config = get_config()
-    configure_gemini()
     await stats.initialize()
 
     bot: TelegramMemeBot | None = None

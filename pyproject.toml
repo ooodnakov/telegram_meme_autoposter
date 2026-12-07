@@ -39,11 +39,6 @@ dependencies = [
     "itsdangerous>=2.1.2",
 ]
 
-[project.optional-dependencies]
-gemini = [
-    "google-generativeai>=0.8.0",
-]
-
 [dependency-groups]
 dev = [
     "pytest>=8.2.2",

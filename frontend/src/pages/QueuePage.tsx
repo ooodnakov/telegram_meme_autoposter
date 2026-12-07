@@ -359,7 +359,6 @@ function QueueRow({
                 <CaptionEditor
                   initialCaption={caption}
                   initialIncludeAttribution={item.include_attribution}
-                  primaryPath={item.path}
                   onSave={handleSaveCaption}
                   onCancel={() => setIsEditingCaption(false)}
                 />

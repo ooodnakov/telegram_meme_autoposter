@@ -1,4 +1,4 @@
-"""OCR extraction and caption generation helpers."""
+"""OCR extraction helpers."""
 
 from __future__ import annotations
 
@@ -7,11 +7,6 @@ from dataclasses import dataclass
 
 from loguru import logger
 from telegram_auto_poster.config import CONFIG
-
-try:
-    import google.generativeai as genai  # ty: ignore[import-not-found]
-except ImportError:  # pragma: no cover - optional dependency
-    genai = None
 
 
 @dataclass(slots=True)
@@ -37,25 +32,6 @@ class TesseractInfo:
     available: bool
     version: str | None = None
     error: str | None = None
-
-
-_configured_gemini_state: tuple[object, str] | None = None
-
-
-def configure_gemini() -> None:
-    """Configure the Gemini client with the current API key if needed."""
-    global _configured_gemini_state
-    if not genai or not CONFIG.gemini.api_key:
-        return
-    api_key = CONFIG.gemini.api_key.get_secret_value()
-    if not api_key:
-        return
-    state = (genai, api_key)
-    if _configured_gemini_state == state:
-        return
-    if hasattr(genai, "configure"):
-        genai.configure(api_key=api_key)
-    _configured_gemini_state = state
 
 
 def get_tesseract_info() -> TesseractInfo:
@@ -109,42 +85,3 @@ def extract_ocr_text(media_path: str, languages: str | None = None) -> OCRResult
         status="completed",
         duration_seconds=time.perf_counter() - start_time,
     )
-
-
-def generate_caption_from_text(text: str, target_lang: str) -> str:
-    """Generate a translated caption suggestion from OCR text."""
-
-    normalized_text = text.strip()
-    if not normalized_text:
-        return ""
-
-    if not CONFIG.gemini.api_key:
-        return ""
-    api_key = CONFIG.gemini.api_key.get_secret_value()
-    if not api_key or not genai:
-        return ""
-
-    configure_gemini()
-    model_name = CONFIG.gemini.model
-    prompt = (
-        f"Translate the following text to {target_lang} "
-        f"and suggest a concise caption:\n{normalized_text}"
-    )
-    try:
-        model = genai.GenerativeModel(model_name)
-        response = model.generate_content(prompt)
-        return (getattr(response, "text", "") or "").strip()
-    except Exception:
-        logger.exception("Gemini caption generation failed")
-        return ""
-
-
-def generate_caption(
-    media_path: str, target_lang: str, languages: str | None = None
-) -> str:
-    """Extract OCR text and generate a caption suggestion from it."""
-
-    result = extract_ocr_text(media_path, languages=languages)
-    if result.status != "completed" or not result.text:
-        return ""
-    return generate_caption_from_text(result.text, target_lang)

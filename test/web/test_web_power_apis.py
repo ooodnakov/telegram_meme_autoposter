@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 from telegram_auto_poster.config import (
     BUCKET_MAIN,
     CONFIG,
@@ -18,7 +17,6 @@ from telegram_auto_poster.config import (
     TRASH_PATH,
     VIDEOS_PATH,
 )
-from telegram_auto_poster.utils.caption import OCRResult
 from telegram_auto_poster.utils.general import prepare_group_items
 from telegram_auto_poster.utils.storage import MinioStorage
 from telegram_auto_poster.utils.timezone import UTC
@@ -750,97 +748,6 @@ async def test_storage_include_attribution_valkey_serialization(mocker):
         MinioStorage._instance = prev_instance
 
 
-def test_generate_caption_api_flows_and_cleanup(
-    mocker, auth_client: TestClient, monkeypatch, tmp_path
-):
-    # Invalid path -> 400
-    assert (
-        auth_client.post(
-            "/api/media/generate-caption",
-            json={"path": "../etc/passwd"},
-        ).status_code
-        == 400
-    )
-
-    # Missing Gemini API key -> 503
-    monkeypatch.setattr(CONFIG.gemini, "api_key", None)
-    resp_503 = auth_client.post(
-        "/api/media/generate-caption",
-        json={"path": f"{PHOTOS_PATH}/meme.jpg"},
-    )
-    assert resp_503.status_code == 503
-
-    # Configure Gemini key
-    monkeypatch.setattr(CONFIG.gemini, "api_key", SecretStr("fake-gemini-key"))
-
-    # 1. Reuses cached meta["ocr_text"] without downloading
-    mocker.patch(
-        "telegram_auto_poster.web.app.storage.get_submission_metadata",
-        new=mocker.AsyncMock(return_value={"ocr_text": "cached meme text"}),
-    )
-    download_mock = mocker.patch(
-        "telegram_auto_poster.web.app.download_from_minio",
-        new=mocker.AsyncMock(),
-    )
-    gen_mock = mocker.patch(
-        "telegram_auto_poster.web.app.generate_caption_from_text",
-        return_value="Generated caption!",
-    )
-    resp_cached = auth_client.post(
-        "/api/media/generate-caption",
-        json={"path": f"{PHOTOS_PATH}/meme.jpg"},
-    )
-    assert resp_cached.status_code == 200
-    assert resp_cached.json() == {"status": "ok", "caption": "Generated caption!"}
-    download_mock.assert_not_awaited()
-    gen_mock.assert_called_once_with("cached meme text", CONFIG.caption.target_lang)
-
-    # 2. Downloads & runs OCR + cleans up temp file when ocr_text absent
-    tmp_img = tmp_path / "dl.jpg"
-    tmp_img.write_bytes(b"imgdata")
-    mocker.patch(
-        "telegram_auto_poster.web.app.storage.get_submission_metadata",
-        new=mocker.AsyncMock(return_value={}),
-    )
-    download_mock = mocker.patch(
-        "telegram_auto_poster.web.app.download_from_minio",
-        new=mocker.AsyncMock(return_value=(str(tmp_img), "image/jpeg")),
-    )
-    cleanup_mock = mocker.patch("telegram_auto_poster.web.app.cleanup_temp_file")
-    ocr_mock = mocker.patch(
-        "telegram_auto_poster.web.app.extract_ocr_text",
-        return_value=OCRResult(text="fresh ocr", status="completed"),
-    )
-    gen_mock = mocker.patch(
-        "telegram_auto_poster.web.app.generate_caption_from_text",
-        return_value="Fresh caption",
-    )
-
-    resp_fresh = auth_client.post(
-        "/api/media/generate-caption",
-        json={"path": f"{PHOTOS_PATH}/meme.jpg"},
-    )
-    assert resp_fresh.status_code == 200
-    assert resp_fresh.json() == {"status": "ok", "caption": "Fresh caption"}
-    download_mock.assert_awaited_once_with(f"{PHOTOS_PATH}/meme.jpg", BUCKET_MAIN)
-    ocr_mock.assert_called_once_with(str(tmp_img))
-    cleanup_mock.assert_called_once_with(str(tmp_img))
-    gen_mock.assert_called_once_with("fresh ocr", CONFIG.caption.target_lang)
-
-    # 3. Empty OCR text -> 422 and temp file still cleaned up
-    cleanup_mock.reset_mock()
-    mocker.patch(
-        "telegram_auto_poster.web.app.extract_ocr_text",
-        return_value=OCRResult(text="", status="completed"),
-    )
-    resp_empty = auth_client.post(
-        "/api/media/generate-caption",
-        json={"path": f"{PHOTOS_PATH}/meme.jpg"},
-    )
-    assert resp_empty.status_code == 422
-    cleanup_mock.assert_called_once_with(str(tmp_img))
-
-
 def test_sse_stream_requires_auth_and_emits_initial_snapshot(
     mocker, auth_client: TestClient
 ):
@@ -1003,7 +910,6 @@ async def test_sse_stream_generator_exits_on_client_disconnect(mocker):
             {"action": "ok", "origin": "posts", "groups": [[f"{PHOTOS_PATH}/a.jpg"]]},
         ),
         ("/api/media/caption", {"path": f"{PHOTOS_PATH}/a.jpg", "caption": "hi"}),
-        ("/api/media/generate-caption", {"path": f"{PHOTOS_PATH}/a.jpg"}),
     ],
 )
 def test_new_post_endpoints_enforce_auth_and_csrf(
@@ -1020,25 +926,6 @@ def test_new_post_endpoints_enforce_auth_and_csrf(
         ).status_code
         == 403
     )
-
-
-def test_generate_caption_returns_422_when_gemini_returns_empty(
-    mocker, auth_client: TestClient, monkeypatch
-):
-    monkeypatch.setattr(CONFIG.gemini, "api_key", SecretStr("fake-gemini-key"))
-    mocker.patch(
-        "telegram_auto_poster.web.app.storage.get_submission_metadata",
-        new=mocker.AsyncMock(return_value={"ocr_text": "some text"}),
-    )
-    mocker.patch(
-        "telegram_auto_poster.web.app.generate_caption_from_text",
-        return_value="   ",
-    )
-    resp = auth_client.post(
-        "/api/media/generate-caption",
-        json={"path": f"{PHOTOS_PATH}/a.jpg"},
-    )
-    assert resp.status_code == 422
 
 
 def test_pwa_assets_are_public_and_return_404_when_missing(

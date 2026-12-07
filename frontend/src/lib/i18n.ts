@@ -315,7 +315,7 @@ export const translations = {
     groupId: "Group ID",
     path: "Path",
     reviewDeck: "Review deck",
-    settingsSubtitle: "Manage channels, publishing behavior, AI/OCR, watermarks, and config.ini.",
+    settingsSubtitle: "Manage channels, publishing behavior, OCR, watermarks, and config.ini.",
     sourceChannelsHint:
       "Enter a channel username (@channel) or numeric chat ID (-100...) and press Enter to add. Saved directly to config.ini and applied automatically.",
     sourceChannelsPlaceholder: "@channel_name\n-1001234567890",
@@ -335,7 +335,7 @@ export const translations = {
     configEnvBadge: "ENV: {name}",
     configTabPublishing: "Publishing",
     configTabSchedule: "Schedule & Limits",
-    configTabMediaAi: "Branding & AI",
+    configTabMedia: "Branding & OCR",
     configTabWatermarks: "Watermarks",
     configTargetChannels: "Target channels",
     configTargetChannelsHint:
@@ -373,21 +373,9 @@ export const translations = {
     configSuggestionCaption: "Suggestion caption",
     configSuggestionCaptionHint:
       "Caption template used for user-submitted suggestions.",
-    configCaptionEnabled: "Auto-generate AI captions",
-    configCaptionEnabledHint:
-      "Generate translated/summary captions via Gemini for incoming media.",
-    configCaptionLang: "Caption target language",
-    configGeminiModel: "Gemini model",
-    configGeminiApiKey: "Gemini API key",
-    configGeminiApiKeyHint:
-      "Write-only: existing keys are never sent back to the browser. Leave blank to keep current key.",
-    configGeminiKeyConfigured: "Configured",
-    configGeminiKeyNotSet: "Not set",
-    configGeminiKeyPlaceholder: "Enter new API key to replace",
-    configGeminiKeyClear: "Clear key",
     configOcrEnabled: "OCR text extraction",
     configOcrEnabledHint:
-      "Extract text from incoming photos with Tesseract for search and AI captions.",
+      "Extract text from incoming photos with Tesseract for search.",
     configOcrLanguages: "OCR languages",
     configOcrLanguagesHint: "Tesseract language codes separated by + (e.g. eng+rus).",
     configWmImageTitle: "Photo watermark",
@@ -505,12 +493,8 @@ export const translations = {
     editCaption: "Edit caption",
     captionPlaceholder: "Add a caption...",
     showSubmitterAttribution: "Show submitter attribution",
-    aiCaption: "AI caption",
-    generatingCaption: "Generating...",
     toastCaptionSaved: "Caption saved",
     toastCaptionSaveFailed: "Failed to save caption",
-    toastAiCaptionReady: "AI caption generated",
-    toastAiCaptionFailed: "Failed to generate caption",
     captionShortcutHint: "Ctrl+Enter to save · Esc to cancel",
     select: "Select",
     selectAll: "Select all",
@@ -855,7 +839,7 @@ export const translations = {
     path: "Путь",
     reviewDeck: "Колода на проверке",
     settingsSubtitle:
-      "Управление каналами, публикацией, ИИ/OCR, водяными знаками и config.ini.",
+      "Управление каналами, публикацией, OCR, водяными знаками и config.ini.",
     sourceChannelsHint:
       "Введите @username канала или числовой ID (-100...) и нажмите Enter, чтобы добавить. Список сохраняется в config.ini и применяется автоматически.",
     sourceChannelsPlaceholder: "@channel_name\n-1001234567890",
@@ -875,7 +859,7 @@ export const translations = {
     configEnvBadge: "ENV: {name}",
     configTabPublishing: "Публикация",
     configTabSchedule: "Расписание",
-    configTabMediaAi: "Брендинг и ИИ",
+    configTabMedia: "Брендинг и OCR",
     configTabWatermarks: "Водяные знаки",
     configTargetChannels: "Целевые каналы",
     configTargetChannelsHint:
@@ -913,21 +897,9 @@ export const translations = {
     configSuggestionCaption: "Подпись предложки",
     configSuggestionCaptionHint:
       "Шаблон подписи для постов, присланных пользователями в предложку.",
-    configCaptionEnabled: "Автогенерация подписей ИИ",
-    configCaptionEnabledHint:
-      "Генерировать подписи через Gemini для входящих медиа.",
-    configCaptionLang: "Язык подписей ИИ",
-    configGeminiModel: "Модель Gemini",
-    configGeminiApiKey: "API-ключ Gemini",
-    configGeminiApiKeyHint:
-      "Только запись: текущий ключ никогда не отправляется в браузер. Оставьте пустым, чтобы не менять.",
-    configGeminiKeyConfigured: "Настроен",
-    configGeminiKeyNotSet: "Не задан",
-    configGeminiKeyPlaceholder: "Введите новый API-ключ для замены",
-    configGeminiKeyClear: "Очистить ключ",
     configOcrEnabled: "Распознавание текста (OCR)",
     configOcrEnabledHint:
-      "Извлекать текст с входящих фото через Tesseract для поиска и ИИ-подписей.",
+      "Извлекать текст с входящих фото через Tesseract для поиска.",
     configOcrLanguages: "Языки OCR",
     configOcrLanguagesHint: "Коды Tesseract через + (например, eng+rus).",
     configWmImageTitle: "Водяной знак для фото",
@@ -1045,12 +1017,8 @@ export const translations = {
     editCaption: "Редактировать подпись",
     captionPlaceholder: "Добавьте подпись...",
     showSubmitterAttribution: "Подпись предложки",
-    aiCaption: "AI-подпись",
-    generatingCaption: "Генерация...",
     toastCaptionSaved: "Подпись сохранена",
     toastCaptionSaveFailed: "Не удалось сохранить подпись",
-    toastAiCaptionReady: "AI-подпись готова",
-    toastAiCaptionFailed: "Не удалось сгенерировать подпись",
     captionShortcutHint: "Ctrl+Enter — сохранить · Esc — отмена",
     select: "Выбрать",
     selectAll: "Выбрать все",

@@ -5,12 +5,10 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/Input";
 import { Switch } from "@/components/ui/Switch";
-import { api } from "@/lib/api";
-import { tgToast } from "@/lib/telegram-toast";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 
@@ -25,7 +23,6 @@ export interface CaptionEditorProps {
   initialCaption: string;
   initialIncludeAttribution?: boolean | null;
   showAttributionToggle?: boolean;
-  primaryPath: string;
   onSave: (payload: CaptionSavePayload) => void | Promise<void>;
   onCancel: () => void;
   className?: string;
@@ -35,7 +32,6 @@ export function CaptionEditor({
   initialCaption,
   initialIncludeAttribution,
   showAttributionToggle = false,
-  primaryPath,
   onSave,
   onCancel,
   className,
@@ -47,7 +43,6 @@ export function CaptionEditor({
   const [includeAttribution, setIncludeAttribution] = useState<boolean>(
     initialIncludeAttribution ?? true,
   );
-  const [isGenerating, setIsGenerating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mountedRef = useRef(true);
@@ -88,39 +83,6 @@ export function CaptionEditor({
     } finally {
       if (mountedRef.current) {
         setIsSaving(false);
-      }
-    }
-  };
-
-  const handleGenerateAi = async () => {
-    if (isGenerating || isSaving || !primaryPath) {
-      return;
-    }
-    setIsGenerating(true);
-    try {
-      const result = await api.generateCaption(primaryPath);
-      if (!mountedRef.current) {
-        return;
-      }
-      const nextCaption = (result.caption ?? "").slice(0, MAX_CAPTION_LENGTH);
-      setCaption(nextCaption);
-      tgToast.info(t("toastAiCaptionReady"));
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-      }
-    } catch (error) {
-      if (!mountedRef.current) {
-        return;
-      }
-      const detail =
-        error instanceof Error && error.message.trim()
-          ? error.message
-          : t("unexpectedError");
-      tgToast.error(t("toastAiCaptionFailed"), { description: detail });
-    } finally {
-      if (mountedRef.current) {
-        setIsGenerating(false);
       }
     }
   };
@@ -205,26 +167,7 @@ export function CaptionEditor({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isGenerating || isSaving || !primaryPath}
-          onClick={() => void handleGenerateAi()}
-          className="h-8 gap-1.5 rounded-full border-border bg-surface px-3 text-xs font-medium text-tg-link hover:bg-accent-soft hover:text-tg-link dark:bg-[#212121]"
-        >
-          {isGenerating ? (
-            <Loader2
-              className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-          ) : (
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span>{isGenerating ? t("generatingCaption") : t("aiCaption")}</span>
-        </Button>
-
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
         <div className="ml-auto flex items-center gap-1.5">
           <Button
             type="button"

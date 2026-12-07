@@ -45,13 +45,12 @@ def _make_config() -> Config:
 async def test_main_startup_windows_signal_fallback_and_clean_shutdown(
     mocker: MockerFixture, tmp_path, monkeypatch
 ):
-    """BOT-2, BOT-23, BOT-29: get_config, stats.initialize, configure_gemini, Windows signals, no deadlock."""
+    """BOT-2, BOT-23, BOT-29: get_config, stats.initialize, Windows signals, no deadlock."""
     monkeypatch.chdir(tmp_path)
     import telegram_auto_poster.main as main_mod
 
     cfg = _make_config()
     get_cfg = mocker.patch.object(main_mod, "get_config", return_value=cfg)
-    configure_gemini = mocker.patch.object(main_mod, "configure_gemini")
     init_stats = mocker.patch.object(
         main_mod.stats, "initialize", new=mocker.AsyncMock()
     )
@@ -106,7 +105,6 @@ async def test_main_startup_windows_signal_fallback_and_clean_shutdown(
     await asyncio.wait_for(main_task, timeout=2.0)
 
     get_cfg.assert_called_once()
-    configure_gemini.assert_called_once()
     init_stats.assert_awaited_once()
     bot_inst.setup.assert_awaited_once()
     bot_inst.start_polling.assert_awaited_once()

@@ -136,11 +136,6 @@ export interface UpdateCaptionResponse {
   include_attribution?: boolean | null;
 }
 
-export interface GenerateCaptionResponse {
-  status: string;
-  caption: string;
-}
-
 export interface EventEntry {
   timestamp?: string | null;
   action?: string | null;
@@ -375,14 +370,6 @@ export interface EditableAppConfig {
     attribution: string;
     suggestion_caption: string;
   };
-  caption: {
-    enabled: boolean;
-    target_lang: string;
-  };
-  gemini: {
-    model: string;
-    api_key_configured: boolean;
-  };
   ocr: {
     enabled: boolean;
     languages: string;
@@ -445,14 +432,6 @@ export interface ConfigSettingsUpdatePayload {
   branding?: {
     attribution?: string;
     suggestion_caption?: string;
-  };
-  caption?: {
-    enabled?: boolean;
-    target_lang?: string;
-  };
-  gemini?: {
-    model?: string;
-    api_key?: string;
   };
   ocr?: {
     enabled?: boolean;
@@ -681,11 +660,6 @@ export const api = {
     apiRequest<UpdateCaptionResponse>("/api/media/caption", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
-  generateCaption: (path: string) =>
-    apiRequest<GenerateCaptionResponse>("/api/media/generate-caption", {
-      method: "POST",
-      body: JSON.stringify({ path }),
     }),
   sendBatch: () =>
     apiRequest<{ status: string; processed_groups: number }>("/api/batch/send", {

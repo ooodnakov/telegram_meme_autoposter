@@ -28,10 +28,7 @@ def _write_test_config(path: Path) -> None:
         "luba_chat = @luba\n\n"
         "[Schedule]\n"
         "quiet_hours_start = 22\n"
-        "quiet_hours_end = 10\n\n"
-        "[Gemini]\n"
-        "api_key = top_secret_gemini_key\n"
-        "model = gemini-1.5-flash\n",
+        "quiet_hours_end = 10\n",
         encoding="utf-8",
     )
 
@@ -55,16 +52,11 @@ def test_get_settings_config_returns_editable_fields_and_masks_secrets(
         "quiet_hours_start": 22,
         "quiet_hours_end": 10,
     }
-    assert body["config"]["gemini"] == {
-        "model": "gemini-1.5-flash",
-        "api_key_configured": True,
-    }
 
     raw_text = resp.text
     assert "super_secret_api_hash" not in raw_text
     assert "TEST_TOKEN_DO_NOT_LEAK" not in raw_text
     assert "super_secret_session_key" not in raw_text
-    assert "top_secret_gemini_key" not in raw_text
 
 
 def test_patch_settings_config_updates_ini_runtime_and_valkey(
@@ -99,11 +91,6 @@ def test_patch_settings_config_updates_ini_runtime_and_valkey(
                 "attribution": "t.me/custom_memes",
                 "suggestion_caption": "Предложка @custom_bot",
             },
-            "caption": {"enabled": True, "target_lang": "en"},
-            "gemini": {
-                "model": "gemini-2.5-flash",
-                "api_key": "brand_new_secret_key",
-            },
             "ocr": {"enabled": False, "languages": "eng"},
             "watermark_image": {"path": "wm2.png", "size_ratio": 0.2, "opacity": 120},
             "watermark_video": {
@@ -120,13 +107,9 @@ def test_patch_settings_config_updates_ini_runtime_and_valkey(
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    assert "brand_new_secret_key" not in resp.text
     assert body["config"]["telegram"]["target_channels"] == ["@chan_one", "-100999"]
     assert body["config"]["schedule"] == {"quiet_hours_start": 23, "quiet_hours_end": 8}
-    assert body["config"]["gemini"] == {
-        "model": "gemini-2.5-flash",
-        "api_key_configured": True,
-    }
+    assert body["config"]["ocr"] == {"enabled": False, "languages": "eng"}
     assert body["config"]["chats"]["selected_chats"] == ["@src_new"]
     assert web_app.TARGET_CHANNELS == ["@chan_one", "-100999"]
     assert web_app.QUIET_START == 23
@@ -136,14 +119,12 @@ def test_patch_settings_config_updates_ini_runtime_and_valkey(
     assert "# Keep this comment" in ini_text
     assert "api_hash = super_secret_api_hash" in ini_text
     assert "bot_token = 123456:TEST_TOKEN_DO_NOT_LEAK" in ini_text
-    assert "api_key = brand_new_secret_key" in ini_text
     assert "attribution = t.me/custom_memes" in ini_text
     assert "quiet_hours_start = 23" in ini_text
 
-    # Audit event records field names but NEVER secret values
+    # Audit event records field names
     assert len(recorded_events) == 1
     assert recorded_events[0]["action"] == "settings_update_config"
-    assert "brand_new_secret_key" not in str(recorded_events[0])
 
 
 def test_patch_settings_config_validation_and_guardrails(

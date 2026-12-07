@@ -9,7 +9,6 @@ import {
   Film,
   Gauge,
   Image as ImageIcon,
-  KeyRound,
   Lock,
   Plus,
   RefreshCw,
@@ -18,7 +17,6 @@ import {
   ScanText,
   Send,
   Shield,
-  Sparkles,
   Tag,
   Trash2,
   X,
@@ -60,8 +58,6 @@ function cloneConfig(cfg: EditableAppConfig): EditableAppConfig {
     trash: { ...cfg.trash },
     rate_limit: { ...cfg.rate_limit },
     branding: { ...cfg.branding },
-    caption: { ...cfg.caption },
-    gemini: { ...cfg.gemini },
     ocr: { ...cfg.ocr },
     watermark_image: { ...cfg.watermark_image },
     watermark_video: { ...cfg.watermark_video },
@@ -99,8 +95,6 @@ function formatHour(hour: number): string {
 function buildConfigPatch(
   base: EditableAppConfig,
   draft: EditableAppConfig,
-  geminiKeyDraft: string,
-  clearGeminiKey: boolean,
 ): { patch: ConfigSettingsUpdatePayload; changedCount: number } {
   const patch: ConfigSettingsUpdatePayload = {};
   let changedCount = 0;
@@ -195,30 +189,6 @@ function buildConfigPatch(
       ...(patch.branding ?? {}),
       suggestion_caption: draft.branding.suggestion_caption.trim(),
     };
-    changedCount += 1;
-  }
-
-  if (draft.caption.enabled !== base.caption.enabled) {
-    patch.caption = { ...(patch.caption ?? {}), enabled: draft.caption.enabled };
-    changedCount += 1;
-  }
-  if (draft.caption.target_lang.trim() !== base.caption.target_lang.trim()) {
-    patch.caption = {
-      ...(patch.caption ?? {}),
-      target_lang: draft.caption.target_lang.trim(),
-    };
-    changedCount += 1;
-  }
-
-  if (draft.gemini.model.trim() !== base.gemini.model.trim()) {
-    patch.gemini = { ...(patch.gemini ?? {}), model: draft.gemini.model.trim() };
-    changedCount += 1;
-  }
-  if (clearGeminiKey) {
-    patch.gemini = { ...(patch.gemini ?? {}), api_key: "" };
-    changedCount += 1;
-  } else if (geminiKeyDraft.trim() !== "") {
-    patch.gemini = { ...(patch.gemini ?? {}), api_key: geminiKeyDraft.trim() };
     changedCount += 1;
   }
 
@@ -409,8 +379,6 @@ export function ConfigSettingsSection() {
   const [draft, setDraft] = useState<EditableAppConfig | null>(null);
   const [targetChannelInput, setTargetChannelInput] = useState("");
   const [adminIdInput, setAdminIdInput] = useState("");
-  const [geminiKeyDraft, setGeminiKeyDraft] = useState("");
-  const [clearGeminiKey, setClearGeminiKey] = useState(false);
 
   const syncedSnapshotRef = useRef<string | null>(null);
 
@@ -428,8 +396,6 @@ export function ConfigSettingsSection() {
     if (syncedSnapshotRef.current !== serialized) {
       syncedSnapshotRef.current = serialized;
       setDraft(cloneConfig(serverConfig));
-      setGeminiKeyDraft("");
-      setClearGeminiKey(false);
     }
   }, [query.data]);
 
@@ -439,8 +405,6 @@ export function ConfigSettingsSection() {
     onSuccess: async (payload) => {
       syncedSnapshotRef.current = JSON.stringify(payload.config);
       setDraft(cloneConfig(payload.config));
-      setGeminiKeyDraft("");
-      setClearGeminiKey(false);
       tgToast.success(t("configSaveSuccess"), {
         description:
           payload.updated_sections && payload.updated_sections.length > 0
@@ -468,8 +432,8 @@ export function ConfigSettingsSection() {
     if (!serverConfig || !draft) {
       return { patch: {} as ConfigSettingsUpdatePayload, changedCount: 0 };
     }
-    return buildConfigPatch(serverConfig, draft, geminiKeyDraft, clearGeminiKey);
-  }, [serverConfig, draft, geminiKeyDraft, clearGeminiKey]);
+    return buildConfigPatch(serverConfig, draft);
+  }, [serverConfig, draft]);
 
   const isFieldLocked = (fieldKey: string) =>
     !writable || Boolean(envOverrides[fieldKey]) || saveMutation.isPending;
@@ -533,8 +497,6 @@ export function ConfigSettingsSection() {
       return;
     }
     setDraft(cloneConfig(serverConfig));
-    setGeminiKeyDraft("");
-    setClearGeminiKey(false);
   };
 
   if (query.isLoading) {
@@ -574,8 +536,6 @@ export function ConfigSettingsSection() {
       fieldKey.startsWith("trash.") ||
       fieldKey.startsWith("rate_limit.") ||
       fieldKey.startsWith("branding.") ||
-      fieldKey.startsWith("caption.") ||
-      fieldKey.startsWith("gemini.") ||
       fieldKey.startsWith("ocr.") ||
       fieldKey.startsWith("watermark_") ||
       fieldKey.startsWith("i18n.default") ||
@@ -698,8 +658,8 @@ export function ConfigSettingsSection() {
               <span>{t("configTabSchedule")}</span>
             </TabsTrigger>
             <TabsTrigger value="media" className="rounded-full text-[13px]">
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span>{t("configTabMediaAi")}</span>
+              <Tag className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("configTabMedia")}</span>
             </TabsTrigger>
             <TabsTrigger value="watermarks" className="rounded-full text-[13px]">
               <ImageIcon className="h-3.5 w-3.5 shrink-0" />
@@ -1263,7 +1223,7 @@ export function ConfigSettingsSection() {
           </SettingCard>
         </TabsContent>
 
-        {/* Tab 3: Branding, Gemini AI Caption & OCR */}
+        {/* Tab 3: Branding & OCR */}
         <TabsContent value="media" className="mt-3.5 space-y-4">
           <SettingCard
             icon={Tag}
@@ -1324,153 +1284,6 @@ export function ConfigSettingsSection() {
                     )
                   }
                 />
-              }
-            />
-          </SettingCard>
-
-          <SettingCard
-            icon={Sparkles}
-            color="violet"
-            title={t("configCaptionEnabled")}
-            subtitle={t("configCaptionEnabledHint")}
-          >
-            <SettingRow
-              label={t("configCaptionEnabled")}
-              envName={envOverrides["caption.enabled"]}
-              envBadgeText={t("configEnvBadge", {
-                name: envOverrides["caption.enabled"] ?? "",
-              })}
-              control={
-                <div className="flex sm:justify-end">
-                  <Switch
-                    checked={draft.caption.enabled}
-                    disabled={isFieldLocked("caption.enabled")}
-                    aria-label={t("configCaptionEnabled")}
-                    onCheckedChange={(checked) =>
-                      setDraft((current) =>
-                        current
-                          ? {
-                              ...current,
-                              caption: { ...current.caption, enabled: checked },
-                            }
-                          : current,
-                      )
-                    }
-                  />
-                </div>
-              }
-            />
-            <SettingRow
-              label={t("configCaptionLang")}
-              envName={envOverrides["caption.target_lang"]}
-              envBadgeText={t("configEnvBadge", {
-                name: envOverrides["caption.target_lang"] ?? "",
-              })}
-              control={
-                <Input
-                  value={draft.caption.target_lang}
-                  aria-label={t("configCaptionLang")}
-                  disabled={isFieldLocked("caption.target_lang")}
-                  onChange={(event) =>
-                    setDraft((current) =>
-                      current
-                        ? {
-                            ...current,
-                            caption: {
-                              ...current.caption,
-                              target_lang: event.target.value,
-                            },
-                          }
-                        : current,
-                    )
-                  }
-                  className="font-mono text-[13px]"
-                />
-              }
-            />
-            <SettingRow
-              label={t("configGeminiModel")}
-              envName={envOverrides["gemini.model"]}
-              envBadgeText={t("configEnvBadge", {
-                name: envOverrides["gemini.model"] ?? "",
-              })}
-              control={
-                <Input
-                  value={draft.gemini.model}
-                  aria-label={t("configGeminiModel")}
-                  disabled={isFieldLocked("gemini.model")}
-                  onChange={(event) =>
-                    setDraft((current) =>
-                      current
-                        ? {
-                            ...current,
-                            gemini: { ...current.gemini, model: event.target.value },
-                          }
-                        : current,
-                    )
-                  }
-                  className="font-mono text-[13px]"
-                />
-              }
-            />
-            <SettingRow
-              stacked
-              label={t("configGeminiApiKey")}
-              hint={t("configGeminiApiKeyHint")}
-              envName={envOverrides["gemini.api_key"]}
-              envBadgeText={t("configEnvBadge", {
-                name: envOverrides["gemini.api_key"] ?? "",
-              })}
-              control={
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold",
-                      draft.gemini.api_key_configured && !clearGeminiKey
-                        ? "bg-success-soft text-success-ink"
-                        : "bg-surface-2/80 text-text-secondary dark:bg-white/[0.08]",
-                    )}
-                  >
-                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>
-                      {draft.gemini.api_key_configured && !clearGeminiKey
-                        ? t("configGeminiKeyConfigured")
-                        : t("configGeminiKeyNotSet")}
-                    </span>
-                  </span>
-
-                  <div className="min-w-[200px] flex-1">
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      value={geminiKeyDraft}
-                      placeholder={t("configGeminiKeyPlaceholder")}
-                      aria-label={t("configGeminiApiKey")}
-                      disabled={isFieldLocked("gemini.api_key")}
-                      onChange={(event) => {
-                        setClearGeminiKey(false);
-                        setGeminiKeyDraft(event.target.value);
-                      }}
-                      className="font-mono text-[13px]"
-                    />
-                  </div>
-
-                  {draft.gemini.api_key_configured && !clearGeminiKey ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={isFieldLocked("gemini.api_key")}
-                      onClick={() => {
-                        setGeminiKeyDraft("");
-                        setClearGeminiKey(true);
-                      }}
-                      className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
-                    >
-                      {t("configGeminiKeyClear")}
-                    </Button>
-                  ) : null}
-                </div>
               }
             />
           </SettingCard>

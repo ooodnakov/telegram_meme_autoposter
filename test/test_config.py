@@ -462,3 +462,19 @@ def test_reload_config_if_changed_and_env_overrides(tmp_path, monkeypatch):
     assert changed_after is True
     assert reloaded.trash.retention_hours == 72
     assert config_module.get_config().trash.retention_hours == 72
+
+
+def test_legacy_removed_ini_sections_are_ignored_cleanly(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.ini"
+    write_config(
+        config_path,
+        BASE_CONFIG
+        + "\n[LegacyAI]\napi_key = old_key\nmodel = legacy-flash\n"
+        + "\n[LegacyCaption]\nenabled = true\ntarget_lang = en\n"
+        + "\n[OCR]\nenabled = true\nlanguages = eng+rus\n",
+    )
+    monkeypatch.setenv("CONFIG_PATH", str(config_path))
+    conf = config_module.load_config()
+    assert conf.ocr.enabled is True
+    assert conf.ocr.languages == "eng+rus"
+    assert not hasattr(conf, "caption")

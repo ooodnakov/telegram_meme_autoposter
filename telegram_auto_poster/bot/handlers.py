@@ -19,10 +19,7 @@ from telegram_auto_poster.config import (
 )
 from telegram_auto_poster.media.photo import add_watermark_to_image
 from telegram_auto_poster.media.video import add_watermark_to_video
-from telegram_auto_poster.utils.caption import (
-    extract_ocr_text,
-    generate_caption_from_text,
-)
+from telegram_auto_poster.utils.caption import extract_ocr_text
 from telegram_auto_poster.utils.deduplication import (
     calculate_image_hash,
     calculate_video_hash,
@@ -375,14 +372,6 @@ async def _send_to_review(
             ocr_checked_at = now_utc().isoformat()
             ocr_duration_seconds = ocr_result.duration_seconds
             ocr_languages = CONFIG.ocr.languages
-            if CONFIG.caption.enabled and ocr_result.has_text:
-                caption = await asyncio.to_thread(
-                    generate_caption_from_text,
-                    ocr_result.text,
-                    CONFIG.caption.target_lang,
-                )
-        elif CONFIG.caption.enabled:
-            caption = ""
 
         if user_metadata:
             await storage.store_submission_metadata(

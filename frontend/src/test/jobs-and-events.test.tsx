@@ -499,8 +499,6 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
           attribution: "t.me/memes",
           suggestion_caption: "Post from @suggest_bot",
         },
-        caption: { enabled: false, target_lang: "ru" },
-        gemini: { model: "gemini-1.5-flash", api_key_configured: true },
         ocr: { enabled: true, languages: "eng+rus" },
         watermark_image: { path: "wm.png", size_ratio: 0.1, opacity: 40 },
         watermark_video: {
@@ -593,8 +591,6 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
           attribution: "t.me/memes",
           suggestion_caption: "Post from @suggest_bot",
         },
-        caption: { enabled: false, target_lang: "ru" },
-        gemini: { model: "gemini-1.5-flash", api_key_configured: true },
         ocr: { enabled: true, languages: "eng+rus" },
         watermark_image: { path: "wm.png", size_ratio: 0.1, opacity: 40 },
         watermark_video: {

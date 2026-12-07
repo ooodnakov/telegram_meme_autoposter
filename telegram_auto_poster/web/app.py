@@ -63,10 +63,6 @@ from telegram_auto_poster.config import (
     reload_config_if_changed,
     update_config_ini,
 )
-from telegram_auto_poster.utils.caption import (
-    extract_ocr_text,
-    generate_caption_from_text,
-)
 from telegram_auto_poster.utils.channel_analytics import (
     get_cached_channel_analytics,
     get_channel_analytics_history,
@@ -240,12 +236,6 @@ class MediaCaptionRequest(BaseModel):
     include_attribution: bool | None = None
 
 
-class GenerateCaptionRequest(BaseModel):
-    """JSON payload for generating an AI caption suggestion."""
-
-    path: str
-
-
 class ManualScheduleRequest(BaseModel):
     """JSON payload for manual scheduling."""
 
@@ -331,16 +321,6 @@ class BrandingSettingsPatch(_StrictSettingsModel):
     suggestion_caption: str | None = None
 
 
-class CaptionSettingsPatch(_StrictSettingsModel):
-    enabled: bool | None = None
-    target_lang: str | None = None
-
-
-class GeminiSettingsPatch(_StrictSettingsModel):
-    model: str | None = None
-    api_key: str | None = None
-
-
 class OcrSettingsPatch(_StrictSettingsModel):
     enabled: bool | None = None
     languages: str | None = None
@@ -375,8 +355,6 @@ class ConfigSettingsUpdateRequest(_StrictSettingsModel):
     trash: TrashSettingsPatch | None = None
     rate_limit: RateLimitSettingsPatch | None = None
     branding: BrandingSettingsPatch | None = None
-    caption: CaptionSettingsPatch | None = None
-    gemini: GeminiSettingsPatch | None = None
     ocr: OcrSettingsPatch | None = None
     watermark_image: WatermarkImageSettingsPatch | None = None
     watermark_video: WatermarkVideoSettingsPatch | None = None
@@ -2400,67 +2378,6 @@ async def _update_media_caption(
     }
 
 
-async def _generate_media_caption(payload: GenerateCaptionRequest) -> dict[str, object]:
-    """Generate a caption suggestion for one media object using OCR + Gemini."""
-
-    validated_path = _validate_media_path(
-        payload.path.strip(),
-        allowed_prefixes=EDITABLE_MEDIA_PREFIXES,
-        detail="Invalid media path",
-    )
-    gemini_key = (
-        CONFIG.gemini.api_key.get_secret_value().strip()
-        if CONFIG.gemini.api_key is not None
-        else ""
-    )
-    if not gemini_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Gemini API key is not configured",
-        )
-
-    meta = await storage.get_submission_metadata(validated_path)
-    existing_ocr = meta.get("ocr_text") if isinstance(meta, Mapping) else None
-    ocr_text = existing_ocr.strip() if isinstance(existing_ocr, str) else ""
-
-    if not ocr_text:
-        temp_path: str | None = None
-        try:
-            temp_path, _ = await download_from_minio(validated_path, BUCKET_MAIN)
-            if not temp_path or _safe_file_size(temp_path) == 0:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Media file not found or empty",
-                )
-            ocr_result = await run_in_threadpool(extract_ocr_text, temp_path)
-            ocr_text = (
-                ocr_result.text.strip() if ocr_result.status == "completed" else ""
-            )
-        finally:
-            cleanup_temp_file(temp_path)
-
-    if not ocr_text:
-        raise HTTPException(
-            status_code=422,
-            detail="No text found in media to generate caption",
-        )
-
-    caption = await run_in_threadpool(
-        generate_caption_from_text,
-        ocr_text,
-        CONFIG.caption.target_lang,
-    )
-    normalized = caption.strip() if isinstance(caption, str) else ""
-    if not normalized:
-        raise HTTPException(
-            status_code=422,
-            detail="Could not generate caption for media",
-        )
-    if len(normalized) > MAX_CAPTION_LENGTH:
-        normalized = normalized[:MAX_CAPTION_LENGTH]
-    return {"status": "ok", "caption": normalized}
-
-
 async def _get_stream_snapshot() -> dict[str, object]:
     """Build a lightweight counts snapshot for SSE live updates."""
 
@@ -3723,14 +3640,6 @@ def _serialize_editable_config(cfg: Config) -> dict[str, object]:
             "attribution": cfg.branding.attribution,
             "suggestion_caption": cfg.branding.suggestion_caption,
         },
-        "caption": {
-            "enabled": cfg.caption.enabled,
-            "target_lang": cfg.caption.target_lang,
-        },
-        "gemini": {
-            "model": cfg.gemini.model,
-            "api_key_configured": _is_secret_configured(cfg.gemini.api_key),
-        },
         "ocr": {
             "enabled": cfg.ocr.enabled,
             "languages": cfg.ocr.languages,
@@ -4005,45 +3914,6 @@ async def api_settings_config_update(
                 audit_key="branding.suggestion_caption",
             )
 
-    if payload.caption is not None:
-        if payload.caption.enabled is not None:
-            _set(
-                "Caption",
-                "enabled",
-                _format_bool_ini(payload.caption.enabled),
-                audit_key="caption.enabled",
-            )
-        if payload.caption.target_lang is not None:
-            target_lang = payload.caption.target_lang.strip()
-            if not target_lang:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="caption.target_lang cannot be empty",
-                )
-            _set(
-                "Caption",
-                "target_lang",
-                target_lang,
-                audit_key="caption.target_lang",
-            )
-
-    if payload.gemini is not None:
-        if payload.gemini.model is not None:
-            model_name = payload.gemini.model.strip()
-            if not model_name:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="gemini.model cannot be empty",
-                )
-            _set("Gemini", "model", model_name, audit_key="gemini.model")
-        if payload.gemini.api_key is not None:
-            _set(
-                "Gemini",
-                "api_key",
-                payload.gemini.api_key.strip(),
-                audit_key="gemini.api_key",
-            )
-
     if payload.ocr is not None:
         if payload.ocr.enabled is not None:
             _set(
@@ -4300,15 +4170,6 @@ async def api_media_caption(
     """Update media caption and submitter attribution metadata."""
 
     return JSONResponse(await _update_media_caption(request, payload))
-
-
-@app.post("/api/media/generate-caption")
-async def api_media_generate_caption(
-    payload: GenerateCaptionRequest,
-) -> JSONResponse:
-    """Generate an AI caption suggestion for a media item."""
-
-    return JSONResponse(await _generate_media_caption(payload))
 
 
 @app.post("/api/batch/send")

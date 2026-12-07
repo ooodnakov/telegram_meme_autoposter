@@ -173,7 +173,7 @@ async def test_send_to_review_cleans_temp_file_on_ocr_failure_and_hides_comment_
 
 
 def test_build_review_caption_caps_at_telegram_limit():
-    """BOT-23: Long Gemini captions are truncated <= 1024 chars preserving object path."""
+    """BOT-23: Long captions are truncated <= 1024 chars preserving object path."""
     base = "New post found\nphotos/processed_123.jpg"
     long_caption = "A" * 2000
     result = handlers._build_review_caption(base, long_caption)
