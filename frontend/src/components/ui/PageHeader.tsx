@@ -40,13 +40,18 @@ export function PageHeader({
   const resolvedAvatar =
     avatar ??
     (resolvedIcon ? (
-      <TelegramAvatar icon={resolvedIcon} color={resolvedPeerColor} size="sm" />
+      <TelegramAvatar
+        icon={resolvedIcon}
+        color={resolvedPeerColor}
+        size="sm"
+        className="h-10 w-10"
+      />
     ) : null);
 
   return (
     <header
       className={cn(
-        "relative z-20 -mx-4 flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-surface/95 px-4 py-2 backdrop-blur-md lg:sticky lg:top-0 lg:-mx-6 lg:px-6",
+        "relative z-20 -mx-4 flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/70 bg-surface/92 px-4 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.06)] backdrop-blur-md dark:shadow-[0_1px_3px_rgba(0,0,0,0.35)] lg:sticky lg:top-0 lg:-mx-6 lg:px-6",
         className,
       )}
     >
@@ -57,7 +62,7 @@ export function PageHeader({
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-[15px] leading-tight font-semibold text-text sm:text-[16px]">
+            <h1 className="truncate text-[16px] leading-tight font-semibold text-text">
               {title}
             </h1>
             {count !== undefined && count !== null ? (
@@ -67,7 +72,7 @@ export function PageHeader({
             ) : null}
           </div>
           {description ? (
-            <p className="mt-0.5 truncate text-[12.5px] leading-4 text-text-secondary">
+            <p className="mt-0.5 truncate text-[13px] leading-4 text-text-secondary">
               {description}
             </p>
           ) : null}

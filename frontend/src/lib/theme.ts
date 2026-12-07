@@ -1,7 +1,7 @@
 export const THEME_STORAGE_KEY = "tap-theme";
 export const THEME_SWITCHING_CLASS = "tap-theme-switching";
 export const THEME_COLOR_LIGHT = "#FFFFFF";
-export const THEME_COLOR_DARK = "#17212B";
+export const THEME_COLOR_DARK = "#212121";
 
 let pendingThemeSwitchOuterFrame: number | null = null;
 let pendingThemeSwitchInnerFrame: number | null = null;

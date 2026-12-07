@@ -14,11 +14,11 @@ export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-accent-fg border border-transparent hover:bg-accent-hover",
+    "bg-[#1f74cc] text-accent-fg border border-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] hover:bg-[#1964b3] dark:bg-[#766ac8] dark:hover:bg-[#6a5eb8]",
   secondary:
     "bg-surface-2 text-text border border-transparent hover:bg-hover",
   outline:
-    "bg-surface text-text border border-border-strong hover:bg-hover",
+    "bg-surface/90 text-text border border-border-strong hover:bg-hover",
   ghost:
     "bg-transparent text-text-secondary border border-transparent hover:bg-hover hover:text-text",
   danger:
@@ -30,10 +30,10 @@ const variantClasses: Record<ButtonVariant, string> = {
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-xs gap-1.5 rounded-[10px]",
-  md: "h-9 px-3.5 text-sm gap-2 rounded-[10px]",
-  lg: "h-10 px-4 text-sm gap-2 rounded-[10px]",
-  icon: "h-9 w-9 p-0 rounded-[10px]",
+  sm: "h-8 px-3.5 text-xs gap-1.5 rounded-full",
+  md: "h-9 px-4 text-sm gap-2 rounded-full",
+  lg: "h-10 px-5 text-sm gap-2 rounded-full",
+  icon: "h-9 w-9 p-0 rounded-full",
 };
 
 export function buttonClasses({
@@ -47,6 +47,7 @@ export function buttonClasses({
 } = {}): string {
   return cn(
     "tap-pressable inline-flex items-center justify-center font-medium whitespace-nowrap select-none cursor-pointer",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/45 focus-visible:ring-offset-1 focus-visible:ring-offset-surface",
     "disabled:pointer-events-none disabled:opacity-45",
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4",
     variantClasses[variant],

@@ -259,10 +259,10 @@ describe("ThemeProvider and Day/Night persistence", () => {
     ).toBeInTheDocument();
   });
 
-  it("dynamically syncs meta[name='theme-color'] between #FFFFFF (Day) and #17212B (Night)", () => {
+  it("dynamically syncs meta[name='theme-color'] between #FFFFFF (Day) and #212121 (Night)", () => {
     const meta = document.createElement("meta");
     meta.name = "theme-color";
-    meta.content = "#17212B";
+    meta.content = "#212121";
     document.head.appendChild(meta);
 
     window.localStorage.setItem(THEME_STORAGE_KEY, "dark");
@@ -275,7 +275,7 @@ describe("ThemeProvider and Day/Night persistence", () => {
 
     expect(
       document.querySelector('meta[name="theme-color"]')?.getAttribute("content"),
-    ).toBe("#17212B");
+    ).toBe("#212121");
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle" }));
 
@@ -287,7 +287,7 @@ describe("ThemeProvider and Day/Night persistence", () => {
 
     expect(
       document.querySelector('meta[name="theme-color"]')?.getAttribute("content"),
-    ).toBe("#17212B");
+    ).toBe("#212121");
   });
 
   it("renders Telegram toast action button, dismisses on click, and guards against double clicks", () => {

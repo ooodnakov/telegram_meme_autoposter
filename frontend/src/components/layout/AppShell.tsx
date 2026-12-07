@@ -148,15 +148,15 @@ export function AppShell({ children }: AppShellProps) {
 
   const renderChatList = (onNavigate?: () => void) => (
     <nav
-      className="flex-1 overflow-y-auto px-1.5 py-2"
+      className="flex-1 overflow-y-auto px-2 py-1.5"
       aria-label={t("navigationGroup")}
     >
       {NAV_GROUPS.map((group, groupIndex) => {
         const groupItems = NAV_ITEMS.filter((item) => item.group === group.id);
         return (
-          <div key={group.id} className={groupIndex > 0 ? "mt-2.5" : undefined}>
+          <div key={group.id} className={groupIndex > 0 ? "mt-2" : undefined}>
             {group.labelKey ? (
-              <div className="px-3 pt-1 pb-1 text-[11.5px] font-medium text-text-secondary">
+              <div className="px-3 pt-1.5 pb-1 text-[11.5px] font-medium text-text-secondary">
                 {t(group.labelKey)}
               </div>
             ) : null}
@@ -167,6 +167,12 @@ export function AppShell({ children }: AppShellProps) {
                   item.countKey && counts ? counts[item.countKey] : undefined;
                 const showBadge = typeof count === "number" && count > 0;
                 const preview = getChatPreview(item, counts, t);
+                const needsActiveRing =
+                  isActive &&
+                  (item.peerColor === "blue" ||
+                    item.peerColor === "sky" ||
+                    item.peerColor === "violet" ||
+                    item.peerColor === "indigo");
 
                 return (
                   <li key={item.to}>
@@ -175,7 +181,7 @@ export function AppShell({ children }: AppShellProps) {
                       onClick={onNavigate}
                       aria-current={isActive ? "page" : undefined}
                       className={cn(
-                        "flex items-center gap-2.5 rounded-[12px] px-2.5 py-2 transition-colors duration-150",
+                        "flex items-center gap-3 rounded-[12px] px-2.5 py-2 transition-colors duration-150",
                         isActive
                           ? "bg-[var(--tg-chat-active)] text-[var(--tg-chat-active-fg)]"
                           : "text-text hover:bg-[var(--tg-chat-hover)]",
@@ -184,19 +190,19 @@ export function AppShell({ children }: AppShellProps) {
                       <TelegramAvatar
                         icon={item.icon}
                         color={item.peerColor}
-                        size="md"
-                        activeRing={isActive && item.peerColor === "blue"}
+                        size="lg"
+                        activeRing={needsActiveRing}
                       />
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[14px] leading-5 font-semibold">
+                          <span className="truncate text-[15px] leading-[1.35] font-semibold">
                             {t(item.labelKey)}
                           </span>
                           {preview.timeHint ? (
                             <span
                               className={cn(
-                                "shrink-0 text-[11px] leading-4 tabular-nums",
+                                "shrink-0 text-[12px] leading-4 tabular-nums",
                                 isActive
                                   ? "text-[var(--tg-chat-active-sub)]"
                                   : "text-text-secondary",
@@ -210,7 +216,7 @@ export function AppShell({ children }: AppShellProps) {
                         <div className="mt-0.5 flex items-center justify-between gap-2">
                           <span
                             className={cn(
-                              "truncate text-[12.5px] leading-4",
+                              "truncate text-[13.5px] leading-[1.35]",
                               isActive
                                 ? "text-[var(--tg-chat-active-sub)]"
                                 : "text-text-secondary",
@@ -222,7 +228,7 @@ export function AppShell({ children }: AppShellProps) {
                           {showBadge ? (
                             <span
                               className={cn(
-                                "inline-flex h-5 min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 text-[11.5px] leading-none font-semibold tabular-nums",
+                                "inline-flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 text-[12px] leading-none font-semibold tabular-nums",
                                 isActive
                                   ? "bg-[var(--tg-chat-active-badge-bg)] text-[var(--tg-chat-active-badge-fg)]"
                                   : item.countTone === "muted"
@@ -307,15 +313,15 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <div className="flex min-h-dvh w-full max-w-full bg-bg text-text">
-      {/* Desktop 292px Telegram Left Chat List */}
-      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-[292px] lg:shrink-0 lg:flex-col lg:border-r lg:border-border lg:bg-surface">
-        {/* Top 56px Telegram Header: ≡ Menu + Rounded Search Pill */}
-        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-2.5">
+      {/* Desktop Telegram Web A Left Column & Chat List */}
+      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-[328px] xl:w-[340px] lg:shrink-0 lg:flex-col lg:border-r lg:border-border lg:bg-surface">
+        {/* Top 56px Telegram Web A LeftMainHeader: 40px ≡ Menu + 42px Rounded Search Pill */}
+        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border/70 px-3">
           <Popover open={menuOpen} onOpenChange={setMenuOpen}>
             <PopoverTrigger
               aria-label={t("telegramMenu")}
               aria-haspopup="menu"
-              className="tap-pressable inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
+              className="tap-pressable inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
             >
               <Menu className="h-5 w-5" />
             </PopoverTrigger>
@@ -323,13 +329,13 @@ export function AppShell({ children }: AppShellProps) {
               align="start"
               side="bottom"
               sideOffset={8}
-              className="w-[264px] overflow-hidden p-0"
+              className="w-[272px] overflow-hidden p-0"
             >
-              {/* Telegram Desktop Profile Banner */}
+              {/* Telegram Web A Profile Banner */}
               <div className="flex items-center gap-3 border-b border-border bg-surface-2/60 px-4 py-3.5">
                 <TelegramAvatar color="blue" size="lg" label={avatarInitial} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[14px] leading-5 font-semibold text-text">
+                  <p className="truncate text-[14.5px] leading-5 font-semibold text-text">
                     {displayName}
                   </p>
                   <p className="truncate text-[12px] leading-4 text-text-secondary tabular-nums">
@@ -340,7 +346,7 @@ export function AppShell({ children }: AppShellProps) {
                 </div>
               </div>
 
-              {/* Telegram Desktop Menu Items */}
+              {/* Telegram Web A Menu Items */}
               <div className="p-1.5">
                 <div className="flex items-center justify-between gap-3 rounded-[10px] px-2.5 py-2 text-sm text-text hover:bg-hover">
                   <span className="flex items-center gap-2.5 font-medium">
@@ -404,13 +410,13 @@ export function AppShell({ children }: AppShellProps) {
             type="button"
             onClick={() => setPaletteOpen(true)}
             aria-label={t("quickJump")}
-            className="tap-pressable flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-full bg-surface-2 px-3.5 text-[13.5px] text-text-secondary hover:bg-hover hover:text-text"
+            className="tap-pressable flex h-[42px] min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-full border border-transparent bg-surface-2 px-3.5 text-[14px] text-text-secondary transition-[border-color,background-color,box-shadow] duration-150 hover:border-border-strong hover:text-text focus-visible:border-accent focus-visible:bg-surface focus-visible:ring-2 focus-visible:ring-accent/25 focus-visible:outline-none"
           >
-            <span className="flex min-w-0 items-center gap-2">
-              <Search className="h-4 w-4 shrink-0 text-text-secondary" />
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Search className="h-[18px] w-[18px] shrink-0 text-text-secondary" />
               <span className="truncate">{t("search")}</span>
             </span>
-            <kbd className="shrink-0 rounded-[6px] border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none text-text-secondary">
+            <kbd className="shrink-0 rounded-full border border-border-strong bg-surface px-2 py-0.5 font-mono text-[10px] leading-none text-text-secondary">
               ⌘K
             </kbd>
           </button>
@@ -420,13 +426,13 @@ export function AppShell({ children }: AppShellProps) {
         {renderProfileFooter()}
       </aside>
 
-      {/* Mobile slide-over Telegram Drawer */}
+      {/* Mobile slide-over Telegram Web A Drawer */}
       <BaseDialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <BaseDialog.Portal>
           <BaseDialog.Backdrop className="tap-dialog-backdrop fixed inset-0 z-40 lg:hidden" />
           <BaseDialog.Popup
             aria-label={t("navigationGroup")}
-            className="tap-drawer fixed inset-y-0 left-0 z-50 flex w-[300px] max-w-[86vw] flex-col border-r border-border bg-surface text-text shadow-[var(--shadow-dialog)] focus-visible:outline-none lg:hidden"
+            className="tap-drawer fixed inset-y-0 left-0 z-50 flex w-[312px] max-w-[86vw] flex-col border-r border-border bg-surface text-text shadow-[var(--shadow-dialog)] focus-visible:outline-none lg:hidden"
           >
             {/* Mobile Telegram Profile Banner */}
             <div className="border-b border-border bg-surface-2/60 px-4 py-3.5">
@@ -434,7 +440,7 @@ export function AppShell({ children }: AppShellProps) {
                 <TelegramAvatar color="blue" size="lg" label={avatarInitial} />
                 <BaseDialog.Close
                   aria-label={t("closeSidebar")}
-                  className="tap-pressable inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
+                  className="tap-pressable inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
                 >
                   <X className="h-4 w-4" />
                 </BaseDialog.Close>
@@ -468,16 +474,16 @@ export function AppShell({ children }: AppShellProps) {
         </BaseDialog.Portal>
       </BaseDialog.Root>
 
-      {/* Main Content Workspace over Telegram Pattern Wallpaper */}
+      {/* Main Content Workspace over Telegram Web A Pattern Wallpaper */}
       <div className="tg-wallpaper flex min-w-0 flex-1 flex-col overflow-x-clip">
-        {/* Mobile 56px Telegram Top Chat Header */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-surface px-2.5 lg:hidden">
+        {/* Mobile 56px Telegram Web A Top Chat Header */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border/70 bg-surface/92 px-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.06)] backdrop-blur-md dark:shadow-[0_1px_3px_rgba(0,0,0,0.35)] lg:hidden">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               aria-label={t("openMenu")}
               onClick={() => setDrawerOpen(true)}
-              className="tap-pressable inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
+              className="tap-pressable inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -489,7 +495,7 @@ export function AppShell({ children }: AppShellProps) {
             />
 
             <div className="min-w-0">
-              <p className="truncate text-[14.5px] leading-tight font-semibold text-text">
+              <p className="truncate text-[15px] leading-tight font-semibold text-text">
                 {currentNav ? t(currentNav.labelKey) : "Meme Autoposter"}
               </p>
               {currentPreview ? (
@@ -540,7 +546,7 @@ export function AppShell({ children }: AppShellProps) {
       {/* Mobile 5-Tab Telegram Bottom Navigation Bar */}
       <nav
         aria-label={t("navigationGroup")}
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-surface/92 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
         {MOBILE_TAB_ITEMS.map((item) => {
           const Icon = item.icon;

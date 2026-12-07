@@ -10,7 +10,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="theme-color" content="#17212B" />
+    <meta name="theme-color" content="#212121" />
     <script>
       (function () {
         try {
@@ -24,7 +24,7 @@
           root.style.colorScheme = resolved;
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) {
-            meta.setAttribute("content", resolved === "dark" ? "#17212B" : "#FFFFFF");
+            meta.setAttribute("content", resolved === "dark" ? "#212121" : "#FFFFFF");
           }
         } catch (_e) {}
       })();

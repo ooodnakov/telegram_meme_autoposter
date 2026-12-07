@@ -16,7 +16,7 @@ export type BadgeStatusVariant = BadgeVariant;
 const variantClasses: Record<BadgeVariant, string> = {
   default: "bg-surface-2 text-text border-border",
   muted: "bg-surface-2 text-text-secondary border-transparent",
-  primary: "bg-accent-soft text-accent border-transparent",
+  primary: "bg-accent-soft text-tg-link border-transparent",
   success: "bg-success-soft text-success-ink border-transparent",
   warning: "bg-warning-soft text-warning-ink border-transparent",
   danger: "bg-danger-soft text-danger-ink border-transparent",

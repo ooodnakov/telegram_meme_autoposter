@@ -12,7 +12,7 @@ export function TabsList({
   return (
     <BaseTabs.List
       className={cn(
-        "relative inline-flex items-center gap-1 rounded-[12px] bg-surface-2 p-1 text-text-secondary",
+        "relative inline-flex items-center gap-1 rounded-full bg-surface-2/90 p-1 text-text-secondary backdrop-blur-sm",
         className,
       )}
       {...props}
@@ -20,7 +20,7 @@ export function TabsList({
       {children}
       <BaseTabs.Indicator
         className={cn(
-          "pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-[9px] bg-surface border border-border",
+          "pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-full border border-border bg-surface shadow-[0_1px_3px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.35)]",
           "transition-transform duration-200 [transition-timing-function:var(--ease-in-out)]",
           "w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)]",
           "motion-reduce:transition-none",
@@ -37,9 +37,10 @@ export function TabsTrigger({
   return (
     <BaseTabs.Tab
       className={cn(
-        "relative z-10 inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] px-3 text-sm font-medium whitespace-nowrap select-none",
+        "relative z-10 inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-sm font-medium whitespace-nowrap select-none",
         "text-text-secondary transition-colors duration-150",
-        "hover:text-text data-[active]:text-text",
+        "hover:text-text data-[active]:text-tg-link",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/45",
         "disabled:pointer-events-none disabled:opacity-45",
         className,
       )}

@@ -25,7 +25,7 @@ export function DialogContent({
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
         <BaseDialog.Popup
           className={cn(
-            "tap-dialog-popup pointer-events-auto relative w-full max-w-lg rounded-[14px] border border-border-strong bg-surface p-5 text-text focus-visible:outline-none",
+            "tap-dialog-popup pointer-events-auto relative w-full max-w-lg rounded-[20px] border border-border bg-surface/94 p-6 text-text backdrop-blur-xl focus-visible:outline-none",
             className,
           )}
           {...props}
@@ -34,7 +34,7 @@ export function DialogContent({
           {!hideCloseButton ? (
             <BaseDialog.Close
               aria-label={closeLabel}
-              className="tap-pressable absolute top-3.5 right-3.5 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] text-text-secondary hover:bg-hover hover:text-text"
+              className="tap-pressable absolute top-4 right-4 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-hover hover:text-text"
             >
               <X className="h-4 w-4" />
             </BaseDialog.Close>

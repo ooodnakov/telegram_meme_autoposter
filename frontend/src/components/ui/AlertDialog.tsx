@@ -17,7 +17,7 @@ export function AlertDialogContent({
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
         <BaseAlertDialog.Popup
           className={cn(
-            "tap-dialog-popup pointer-events-auto w-full max-w-md rounded-[14px] border border-border-strong bg-surface p-5 text-text focus-visible:outline-none",
+            "tap-dialog-popup pointer-events-auto w-full max-w-md rounded-[20px] border border-border bg-surface/94 p-6 text-text backdrop-blur-xl focus-visible:outline-none",
             className,
           )}
           {...props}

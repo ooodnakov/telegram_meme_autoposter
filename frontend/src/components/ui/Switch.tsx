@@ -8,9 +8,11 @@ export function Switch({ className, ...props }: SwitchProps) {
   return (
     <BaseSwitch.Root
       className={cn(
-        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-0 bg-surface-2 p-0.5 ring-1 ring-inset ring-border-strong",
-        "transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
-        "data-[checked]:bg-accent data-[checked]:ring-transparent",
+        "relative inline-flex h-[14px] w-[34px] shrink-0 cursor-pointer items-center rounded-full border-0 bg-[var(--tg-switcher-off)] p-0",
+        "after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']",
+        "transition-colors duration-150 motion-reduce:transition-none",
+        "data-[checked]:bg-accent",
+        "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent",
         "disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
@@ -18,9 +20,9 @@ export function Switch({ className, ...props }: SwitchProps) {
     >
       <BaseSwitch.Thumb
         className={cn(
-          "pointer-events-none block h-5 w-5 rounded-full bg-white shadow-sm",
-          "transition-transform duration-150 [transition-timing-function:var(--ease-out)] motion-reduce:transition-none",
-          "translate-x-0 data-[checked]:translate-x-5",
+          "pointer-events-none block h-[18px] w-[18px] rounded-full border-2 border-[var(--tg-switcher-off)] bg-surface",
+          "transition-[transform,border-color] duration-200 [transition-timing-function:var(--ease-out)] motion-reduce:transition-none",
+          "translate-x-0 data-[checked]:translate-x-4 data-[checked]:border-accent",
         )}
       />
     </BaseSwitch.Root>
