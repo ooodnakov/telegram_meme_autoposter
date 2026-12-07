@@ -676,4 +676,47 @@ describe("SwipeReviewPage & SwipeDeck", () => {
     expect(onAction).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("applies lightweight WebP poster and preload='none' on SwipeDeck videos when poster_url is set", async () => {
+    const onAction = vi.fn().mockResolvedValue(undefined);
+    const videoGroup: MediaGroup = {
+      group_id: "vid-1",
+      caption: "Video meme with poster",
+      source: "@video_memes",
+      count: 1,
+      is_group: false,
+      items: [
+        {
+          path: "videos/vid-1.mp4",
+          name: "vid-1.mp4",
+          url: "https://example.com/vid-1.mp4",
+          poster_url: "/media/posters/vid-1.webp",
+          kind: "video",
+          caption: "Video meme with poster",
+          source: "@video_memes",
+        },
+      ],
+    };
+    const queryClient = createAppQueryClient();
+
+    const { container } = render(
+      <ThemeProvider>
+        <QueryClientProvider client={queryClient}>
+          <SessionProvider>
+            <SwipeDeck
+              groups={[videoGroup]}
+              onAction={onAction}
+              emptyTitle="No posts pending."
+            />
+          </SessionProvider>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+
+    await screen.findByTestId("swipe-active-card");
+    const video = container.querySelector("video") as HTMLVideoElement;
+    expect(video).not.toBeNull();
+    expect(video).toHaveAttribute("poster", "/media/posters/vid-1.webp");
+    expect(video).toHaveAttribute("preload", "none");
+  });
 });

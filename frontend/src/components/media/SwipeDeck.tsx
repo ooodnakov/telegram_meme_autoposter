@@ -679,8 +679,9 @@ export function SwipeDeck({
                 >
                   <video
                     src={activeItem.url}
+                    poster={activeItem.poster_url ?? undefined}
                     controls
-                    preload="metadata"
+                    preload={activeItem.poster_url ? "none" : "metadata"}
                     playsInline
                     className="h-full w-full object-contain"
                   />

@@ -399,8 +399,9 @@ export const MediaGroupCard = memo(function MediaGroupCard({
               >
                 <HoverPreviewVideo
                   src={activeItem.url}
+                  poster={activeItem.poster_url ?? undefined}
                   controls
-                  preload="metadata"
+                  preload={activeItem.poster_url ? "none" : "metadata"}
                   playsInline
                   title={activeItem.name}
                   className={

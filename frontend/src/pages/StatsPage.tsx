@@ -822,6 +822,7 @@ export function StatsPage() {
     decision_total_24h: decisionTotal24h,
     deliveries_per_post_24h: deliveriesPerPost,
     error_rate_24h: errorRate24h,
+    filtered_ads: filteredAdsTop,
     hourly_activity: hourlyActivity,
     performance,
     processing_histogram: processingHistogram,
@@ -874,6 +875,12 @@ export function StatsPage() {
     Number(daily.photos_approved ?? 0) + Number(daily.videos_approved ?? 0);
   const dailyRejected =
     Number(daily.photos_rejected ?? 0) + Number(daily.videos_rejected ?? 0);
+  const filteredAdsCount =
+    typeof filteredAdsTop === "number"
+      ? filteredAdsTop
+      : typeof daily.filtered_ads === "number"
+        ? daily.filtered_ads
+        : undefined;
   const queuePressure = currentBatchCount + currentScheduledCount;
   const published14d = dailyPostCounts.reduce((total, item) => total + item.count, 0);
   const busiestHourLabel =
@@ -955,9 +962,16 @@ export function StatsPage() {
             <h2 className="text-[13.5px] font-semibold text-tg-link">
               {t("operationalKpis")}
             </h2>
-            <span className="text-[12px] text-text-secondary tabular-nums">
-              {t("posts14d")}: {formatNumber(published14d, locale)}
-            </span>
+            <div className="flex flex-wrap items-center gap-3 text-[12px] text-text-secondary tabular-nums">
+              {filteredAdsCount !== undefined ? (
+                <span>
+                  {t("filteredAds")}: {formatNumber(filteredAdsCount, locale)}
+                </span>
+              ) : null}
+              <span>
+                {t("posts14d")}: {formatNumber(published14d, locale)}
+              </span>
+            </div>
           </div>
 
           <div className="overflow-hidden">
@@ -1280,6 +1294,12 @@ export function StatsPage() {
                   label={t("posts14d")}
                   value={formatNumber(published14d, locale)}
                 />
+                {filteredAdsCount !== undefined ? (
+                  <OperationalKpiRow
+                    label={t("filteredAds")}
+                    value={formatNumber(filteredAdsCount, locale)}
+                  />
+                ) : null}
               </dl>
             </div>
           </div>

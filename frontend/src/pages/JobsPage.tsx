@@ -2,7 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
+  ArchiveX,
   CheckCircle2,
+  CopyMinus,
+  Film,
   Pause,
   Play,
   RefreshCw,
@@ -68,6 +71,42 @@ const statLabels: Partial<Record<string, TranslationKey>> = {
   reset_performed: "resetPerformed",
   message_length: "messageLength",
   failed: "errors",
+  pending_total: "pendingTotal",
+  duplicates_found: "duplicatesFound",
+  trashed: "trashedItems",
+  kept_unique: "keptUnique",
+  videos_total: "videosTotal",
+  videos_missing_poster: "videosMissingPoster",
+  posters_generated: "postersGenerated",
+  retention_days: "retentionDays",
+  stale_found: "staleFound",
+  kept_fresh: "keptFresh",
+  missing_timestamp: "missingTimestamp",
+};
+
+const NEW_JOB_LABELS: Record<
+  string,
+  {
+    titleKey: TranslationKey;
+    descriptionKey: TranslationKey;
+    icon: LucideIcon;
+  }
+> = {
+  deduplicate_pending_media: {
+    titleKey: "jobTitleDeduplicatePendingMedia",
+    descriptionKey: "jobDescDeduplicatePendingMedia",
+    icon: CopyMinus,
+  },
+  generate_video_posters: {
+    titleKey: "jobTitleGenerateVideoPosters",
+    descriptionKey: "jobDescGenerateVideoPosters",
+    icon: Film,
+  },
+  purge_stale_pending_media: {
+    titleKey: "jobTitlePurgeStalePendingMedia",
+    descriptionKey: "jobDescPurgeStalePendingMedia",
+    icon: ArchiveX,
+  },
 };
 
 type TranslateFn = (
@@ -155,7 +194,10 @@ function statusVariant(status: JobRecord["status"]): BadgeVariant {
   }
 }
 
-function statusAvatarMeta(status: JobRecord["status"]): {
+function statusAvatarMeta(
+  status: JobRecord["status"],
+  jobName?: string,
+): {
   color: TelegramPeerColor;
   icon: LucideIcon;
 } {
@@ -168,8 +210,10 @@ function statusAvatarMeta(status: JobRecord["status"]): {
       return { color: "green", icon: CheckCircle2 };
     case "failed":
       return { color: "rose", icon: AlertTriangle };
-    default:
-      return { color: "slate", icon: Workflow };
+    default: {
+      const custom = jobName ? NEW_JOB_LABELS[jobName] : undefined;
+      return { color: "slate", icon: custom?.icon ?? Workflow };
+    }
   }
 }
 
@@ -426,7 +470,12 @@ export function JobsPage() {
               const progress = resolveProgress(job, stats);
               const diagnosticRows = buildRuntimeDiagnosticRows(job, t);
               const statEntries = Object.entries(stats);
-              const avatarMeta = statusAvatarMeta(job.status);
+              const avatarMeta = statusAvatarMeta(job.status, job.name);
+              const jobMeta = NEW_JOB_LABELS[job.name];
+              const jobTitle = jobMeta ? t(jobMeta.titleKey) : job.title;
+              const jobDescription = jobMeta
+                ? t(jobMeta.descriptionKey)
+                : job.description;
 
               const isThisJobRunningAction =
                 (runMutation.isPending && runMutation.variables === job.name) ||
@@ -458,7 +507,7 @@ export function JobsPage() {
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-text">
-                            {job.title}
+                            {jobTitle}
                           </h2>
                           <Badge
                             variant={statusVariant(job.status)}
@@ -477,9 +526,9 @@ export function JobsPage() {
                             <span>{t(statusLabelKey(job.status))}</span>
                           </Badge>
                         </div>
-                        {job.description ? (
+                        {jobDescription ? (
                           <p className="text-[12.5px] leading-5 text-text-secondary">
-                            {job.description}
+                            {jobDescription}
                           </p>
                         ) : null}
                       </div>

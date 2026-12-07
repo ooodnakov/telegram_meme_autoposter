@@ -48,6 +48,7 @@ export interface PostsSearch extends PaginatedSearch {
   layout: "all" | "single" | "group";
   source: string;
   sort: "newest" | "oldest";
+  age: "all" | "24h" | "7d" | "30d" | "older_30d";
 }
 
 export interface EventsSearch extends PaginatedSearch {
@@ -70,6 +71,18 @@ function parseKind(value: unknown): "all" | "image" | "video" {
 
 function parseLayout(value: unknown): "all" | "single" | "group" {
   return value === "single" || value === "group" ? value : "all";
+}
+
+function parseAge(value: unknown): PostsSearch["age"] {
+  if (
+    value === "24h" ||
+    value === "7d" ||
+    value === "30d" ||
+    value === "older_30d"
+  ) {
+    return value;
+  }
+  return "all";
 }
 
 function parseString(value: unknown, fallback = ""): string {
@@ -99,6 +112,7 @@ export function validatePostsSearch(search: Record<string, unknown>): PostsSearc
     layout: parseLayout(search.layout),
     source: parseString(search.source, "all") || "all",
     sort: parseSort(search.sort),
+    age: parseAge(search.age),
   };
 }
 

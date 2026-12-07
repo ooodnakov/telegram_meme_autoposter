@@ -14,11 +14,14 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  ScanSearch,
   ScanText,
   Send,
   Shield,
+  ShieldAlert,
   Tag,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -40,7 +43,12 @@ import { tgToast } from "@/lib/telegram-toast";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 
-type ConfigTab = "publishing" | "schedule" | "media" | "watermarks";
+type ConfigTab =
+  | "publishing"
+  | "schedule"
+  | "protection"
+  | "media"
+  | "watermarks";
 
 function cloneConfig(cfg: EditableAppConfig): EditableAppConfig {
   return {
@@ -53,7 +61,35 @@ function cloneConfig(cfg: EditableAppConfig): EditableAppConfig {
       admin_ids: [...cfg.bot.admin_ids],
       prompt_target_channel: cfg.bot.prompt_target_channel,
     },
-    schedule: { ...cfg.schedule },
+    schedule: {
+      quiet_hours_start: cfg.schedule.quiet_hours_start,
+      quiet_hours_end: cfg.schedule.quiet_hours_end,
+      interval_minutes: cfg.schedule.interval_minutes ?? 60,
+      jitter_minutes: cfg.schedule.jitter_minutes ?? 0,
+      low_queue_threshold: cfg.schedule.low_queue_threshold ?? 3,
+      low_queue_alert_enabled: cfg.schedule.low_queue_alert_enabled ?? true,
+    },
+    filter: cfg.filter
+      ? {
+          enabled: cfg.filter.enabled,
+          stop_words: [...cfg.filter.stop_words],
+          stop_regex: cfg.filter.stop_regex,
+          skip_links: cfg.filter.skip_links,
+          skip_buttons: cfg.filter.skip_buttons,
+          skip_erid: cfg.filter.skip_erid,
+        }
+      : {
+          enabled: false,
+          stop_words: [],
+          stop_regex: "",
+          skip_links: false,
+          skip_buttons: false,
+          skip_erid: true,
+        },
+    deduplication: cfg.deduplication
+      ? { ...cfg.deduplication }
+      : { enabled: true, hamming_threshold: 5 },
+    backlog: cfg.backlog ? { ...cfg.backlog } : { auto_trash_days: 0 },
     analytics: { ...cfg.analytics },
     trash: { ...cfg.trash },
     rate_limit: { ...cfg.rate_limit },
@@ -64,6 +100,20 @@ function cloneConfig(cfg: EditableAppConfig): EditableAppConfig {
     i18n: { ...cfg.i18n },
     timezone: cfg.timezone,
   };
+}
+
+function normalizeStopWordTokens(raw: string): string[] {
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const part of raw.split(/[\n,]+/)) {
+    const cleaned = part.trim();
+    if (!cleaned || seen.has(cleaned)) {
+      continue;
+    }
+    seen.add(cleaned);
+    tokens.push(cleaned);
+  }
+  return tokens;
 }
 
 function areArraysEqual<T>(left: readonly T[], right: readonly T[]): boolean {
@@ -133,6 +183,111 @@ function buildConfigPatch(
       ...(patch.schedule ?? {}),
       quiet_hours_end: draft.schedule.quiet_hours_end,
     };
+    changedCount += 1;
+  }
+  const baseInterval = base.schedule.interval_minutes ?? 60;
+  if (draft.schedule.interval_minutes !== baseInterval) {
+    patch.schedule = {
+      ...(patch.schedule ?? {}),
+      interval_minutes: draft.schedule.interval_minutes,
+    };
+    changedCount += 1;
+  }
+  const baseJitter = base.schedule.jitter_minutes ?? 0;
+  if (draft.schedule.jitter_minutes !== baseJitter) {
+    patch.schedule = {
+      ...(patch.schedule ?? {}),
+      jitter_minutes: draft.schedule.jitter_minutes,
+    };
+    changedCount += 1;
+  }
+  const baseLowQueueThreshold = base.schedule.low_queue_threshold ?? 3;
+  if (draft.schedule.low_queue_threshold !== baseLowQueueThreshold) {
+    patch.schedule = {
+      ...(patch.schedule ?? {}),
+      low_queue_threshold: draft.schedule.low_queue_threshold,
+    };
+    changedCount += 1;
+  }
+  const baseLowQueueAlert = base.schedule.low_queue_alert_enabled ?? true;
+  if (draft.schedule.low_queue_alert_enabled !== baseLowQueueAlert) {
+    patch.schedule = {
+      ...(patch.schedule ?? {}),
+      low_queue_alert_enabled: draft.schedule.low_queue_alert_enabled,
+    };
+    changedCount += 1;
+  }
+
+  const baseFilter = base.filter ?? {
+    enabled: false,
+    stop_words: [],
+    stop_regex: "",
+    skip_links: false,
+    skip_buttons: false,
+    skip_erid: true,
+  };
+  if (draft.filter.enabled !== baseFilter.enabled) {
+    patch.filter = { ...(patch.filter ?? {}), enabled: draft.filter.enabled };
+    changedCount += 1;
+  }
+  if (!areArraysEqual(baseFilter.stop_words, draft.filter.stop_words)) {
+    patch.filter = {
+      ...(patch.filter ?? {}),
+      stop_words: draft.filter.stop_words,
+    };
+    changedCount += 1;
+  }
+  if (draft.filter.stop_regex.trim() !== baseFilter.stop_regex.trim()) {
+    patch.filter = {
+      ...(patch.filter ?? {}),
+      stop_regex: draft.filter.stop_regex.trim(),
+    };
+    changedCount += 1;
+  }
+  if (draft.filter.skip_links !== baseFilter.skip_links) {
+    patch.filter = {
+      ...(patch.filter ?? {}),
+      skip_links: draft.filter.skip_links,
+    };
+    changedCount += 1;
+  }
+  if (draft.filter.skip_buttons !== baseFilter.skip_buttons) {
+    patch.filter = {
+      ...(patch.filter ?? {}),
+      skip_buttons: draft.filter.skip_buttons,
+    };
+    changedCount += 1;
+  }
+  if (draft.filter.skip_erid !== baseFilter.skip_erid) {
+    patch.filter = {
+      ...(patch.filter ?? {}),
+      skip_erid: draft.filter.skip_erid,
+    };
+    changedCount += 1;
+  }
+
+  const baseDedup = base.deduplication ?? {
+    enabled: true,
+    hamming_threshold: 5,
+  };
+  if (draft.deduplication.enabled !== baseDedup.enabled) {
+    patch.deduplication = {
+      ...(patch.deduplication ?? {}),
+      enabled: draft.deduplication.enabled,
+    };
+    changedCount += 1;
+  }
+  if (draft.deduplication.hamming_threshold !== baseDedup.hamming_threshold) {
+    patch.deduplication = {
+      ...(patch.deduplication ?? {}),
+      hamming_threshold: draft.deduplication.hamming_threshold,
+    };
+    changedCount += 1;
+  }
+
+  const baseBacklog = base.backlog ?? { auto_trash_days: 0 };
+  if (draft.backlog.auto_trash_days !== baseBacklog.auto_trash_days) {
+    patch.backlog = { auto_trash_days: draft.backlog.auto_trash_days };
     changedCount += 1;
   }
 
@@ -379,7 +534,12 @@ export function ConfigSettingsSection() {
   const [draft, setDraft] = useState<EditableAppConfig | null>(null);
   const [targetChannelInput, setTargetChannelInput] = useState("");
   const [adminIdInput, setAdminIdInput] = useState("");
+  const [stopWordInput, setStopWordInput] = useState("");
+  const [wmUploadTarget, setWmUploadTarget] = useState<"both" | "image" | "video">("both");
+  const [wmCacheBust, setWmCacheBust] = useState<number>(0);
+  const [wmPreviewError, setWmPreviewError] = useState(false);
 
+  const wmFileInputRef = useRef<HTMLInputElement | null>(null);
   const syncedSnapshotRef = useRef<string | null>(null);
 
   const query = useQuery<ConfigSettingsPayload | undefined>({
@@ -418,6 +578,23 @@ export function ConfigSettingsSection() {
         queryClient.invalidateQueries({ queryKey: ["channel-settings"] }),
         queryClient.invalidateQueries({ queryKey: ["events"] }),
         queryClient.invalidateQueries({ queryKey: ["session"] }),
+      ]);
+    },
+    onError: (error: Error) => tgToast.error(error.message),
+  });
+
+  const uploadWmMutation = useMutation({
+    mutationFn: (formData: FormData) => api.uploadWatermark(formData),
+    onSuccess: async () => {
+      setWmCacheBust(Date.now());
+      setWmPreviewError(false);
+      if (wmFileInputRef.current) {
+        wmFileInputRef.current.value = "";
+      }
+      tgToast.success(t("configWmUploadSuccess"));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["config-settings"] }),
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
       ]);
     },
     onError: (error: Error) => tgToast.error(error.message),
@@ -499,6 +676,35 @@ export function ConfigSettingsSection() {
     setDraft(cloneConfig(serverConfig));
   };
 
+  const handleAddStopWords = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!draft) {
+      return;
+    }
+    const incoming = normalizeStopWordTokens(stopWordInput);
+    if (incoming.length === 0) {
+      return;
+    }
+    setDraft((current) => {
+      if (!current) {
+        return current;
+      }
+      const existing = new Set(current.filter.stop_words);
+      const next = [...current.filter.stop_words];
+      for (const word of incoming) {
+        if (!existing.has(word)) {
+          existing.add(word);
+          next.push(word);
+        }
+      }
+      return {
+        ...current,
+        filter: { ...current.filter, stop_words: next },
+      };
+    });
+    setStopWordInput("");
+  };
+
   if (query.isLoading) {
     return (
       <section aria-labelledby="settings-config-heading">
@@ -532,6 +738,9 @@ export function ConfigSettingsSection() {
       fieldKey.startsWith("bot.admin_ids") ||
       fieldKey.startsWith("bot.prompt_target_channel") ||
       fieldKey.startsWith("schedule.") ||
+      fieldKey.startsWith("filter.") ||
+      fieldKey.startsWith("deduplication.") ||
+      fieldKey.startsWith("backlog.") ||
       fieldKey.startsWith("analytics.") ||
       fieldKey.startsWith("trash.") ||
       fieldKey.startsWith("rate_limit.") ||
@@ -656,6 +865,10 @@ export function ConfigSettingsSection() {
             <TabsTrigger value="schedule" className="rounded-full text-[13px]">
               <Clock className="h-3.5 w-3.5 shrink-0" />
               <span>{t("configTabSchedule")}</span>
+            </TabsTrigger>
+            <TabsTrigger value="protection" className="rounded-full text-[13px]">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("configTabProtection")}</span>
             </TabsTrigger>
             <TabsTrigger value="media" className="rounded-full text-[13px]">
               <Tag className="h-3.5 w-3.5 shrink-0" />
@@ -1032,6 +1245,173 @@ export function ConfigSettingsSection() {
           </SettingCard>
 
           <SettingCard
+            icon={Clock}
+            color="blue"
+            title={t("configScheduleIntervalsTitle")}
+            subtitle={t("configScheduleIntervalsHint")}
+          >
+            <div className="grid grid-cols-1 gap-3 py-3.5 sm:grid-cols-2">
+              <label className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-medium text-text">
+                    {t("configScheduleIntervalMinutes")}
+                  </span>
+                  <EnvOverrideBadge
+                    envName={envOverrides["schedule.interval_minutes"]}
+                    label={t("configEnvBadge", {
+                      name: envOverrides["schedule.interval_minutes"] ?? "",
+                    })}
+                  />
+                </div>
+                <Input
+                  type="number"
+                  min={5}
+                  max={1440}
+                  value={draft.schedule.interval_minutes}
+                  disabled={isFieldLocked("schedule.interval_minutes")}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isNaN(value)) {
+                      return;
+                    }
+                    setDraft((current) =>
+                      current
+                        ? {
+                            ...current,
+                            schedule: {
+                              ...current.schedule,
+                              interval_minutes: Math.max(
+                                5,
+                                Math.min(1440, Math.round(value)),
+                              ),
+                            },
+                          }
+                        : current,
+                    );
+                  }}
+                />
+                <p className="text-[11.5px] text-text-secondary">
+                  {t("configScheduleIntervalMinutesHint")}
+                </p>
+              </label>
+
+              <label className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-medium text-text">
+                    {t("configScheduleJitterMinutes")}
+                  </span>
+                  <EnvOverrideBadge
+                    envName={envOverrides["schedule.jitter_minutes"]}
+                    label={t("configEnvBadge", {
+                      name: envOverrides["schedule.jitter_minutes"] ?? "",
+                    })}
+                  />
+                </div>
+                <Input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={draft.schedule.jitter_minutes}
+                  disabled={isFieldLocked("schedule.jitter_minutes")}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isNaN(value)) {
+                      return;
+                    }
+                    setDraft((current) =>
+                      current
+                        ? {
+                            ...current,
+                            schedule: {
+                              ...current.schedule,
+                              jitter_minutes: Math.max(
+                                0,
+                                Math.min(60, Math.round(value)),
+                              ),
+                            },
+                          }
+                        : current,
+                    );
+                  }}
+                />
+                <p className="text-[11.5px] text-text-secondary">
+                  {t("configScheduleJitterMinutesHint")}
+                </p>
+              </label>
+            </div>
+
+            <SettingRow
+              label={t("configLowQueueAlertEnabled")}
+              hint={t("configLowQueueAlertEnabledHint")}
+              envName={envOverrides["schedule.low_queue_alert_enabled"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["schedule.low_queue_alert_enabled"] ?? "",
+              })}
+              control={
+                <div className="flex sm:justify-end">
+                  <Switch
+                    checked={draft.schedule.low_queue_alert_enabled}
+                    disabled={isFieldLocked("schedule.low_queue_alert_enabled")}
+                    aria-label={t("configLowQueueAlertEnabled")}
+                    onCheckedChange={(checked) =>
+                      setDraft((current) =>
+                        current
+                          ? {
+                              ...current,
+                              schedule: {
+                                ...current.schedule,
+                                low_queue_alert_enabled: checked,
+                              },
+                            }
+                          : current,
+                      )
+                    }
+                  />
+                </div>
+              }
+            />
+
+            <SettingRow
+              label={t("configLowQueueThreshold")}
+              hint={t("configLowQueueThresholdHint")}
+              envName={envOverrides["schedule.low_queue_threshold"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["schedule.low_queue_threshold"] ?? "",
+              })}
+              control={
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  aria-label={t("configLowQueueThreshold")}
+                  value={draft.schedule.low_queue_threshold}
+                  disabled={isFieldLocked("schedule.low_queue_threshold")}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isNaN(value)) {
+                      return;
+                    }
+                    setDraft((current) =>
+                      current
+                        ? {
+                            ...current,
+                            schedule: {
+                              ...current.schedule,
+                              low_queue_threshold: Math.max(
+                                0,
+                                Math.min(100, Math.round(value)),
+                              ),
+                            },
+                          }
+                        : current,
+                    );
+                  }}
+                />
+              }
+            />
+          </SettingCard>
+
+          <SettingCard
             icon={Trash2}
             color="orange"
             title={t("configTrashRetention")}
@@ -1223,6 +1603,362 @@ export function ConfigSettingsSection() {
           </SettingCard>
         </TabsContent>
 
+        {/* Tab: Anti-Ad Filter, Deduplication & Backlog */}
+        <TabsContent value="protection" className="mt-3.5 space-y-4">
+          <SettingCard
+            icon={ShieldAlert}
+            color="rose"
+            title={t("configFilterTitle")}
+            subtitle={t("configFilterHint")}
+          >
+            <SettingRow
+              label={t("configFilterEnabled")}
+              envName={envOverrides["filter.enabled"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["filter.enabled"] ?? "",
+              })}
+              control={
+                <div className="flex sm:justify-end">
+                  <Switch
+                    checked={draft.filter.enabled}
+                    disabled={isFieldLocked("filter.enabled")}
+                    aria-label={t("configFilterEnabled")}
+                    onCheckedChange={(checked) =>
+                      setDraft((current) =>
+                        current
+                          ? {
+                              ...current,
+                              filter: { ...current.filter, enabled: checked },
+                            }
+                          : current,
+                      )
+                    }
+                  />
+                </div>
+              }
+            />
+
+            <SettingRow
+              label={t("configFilterSkipErid")}
+              hint={t("configFilterSkipEridHint")}
+              envName={envOverrides["filter.skip_erid"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["filter.skip_erid"] ?? "",
+              })}
+              control={
+                <div className="flex sm:justify-end">
+                  <Switch
+                    checked={draft.filter.skip_erid}
+                    disabled={isFieldLocked("filter.skip_erid")}
+                    aria-label={t("configFilterSkipErid")}
+                    onCheckedChange={(checked) =>
+                      setDraft((current) =>
+                        current
+                          ? {
+                              ...current,
+                              filter: { ...current.filter, skip_erid: checked },
+                            }
+                          : current,
+                      )
+                    }
+                  />
+                </div>
+              }
+            />
+
+            <SettingRow
+              label={t("configFilterSkipLinks")}
+              hint={t("configFilterSkipLinksHint")}
+              envName={envOverrides["filter.skip_links"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["filter.skip_links"] ?? "",
+              })}
+              control={
+                <div className="flex sm:justify-end">
+                  <Switch
+                    checked={draft.filter.skip_links}
+                    disabled={isFieldLocked("filter.skip_links")}
+                    aria-label={t("configFilterSkipLinks")}
+                    onCheckedChange={(checked) =>
+                      setDraft((current) =>
+                        current
+                          ? {
+                              ...current,
+                              filter: { ...current.filter, skip_links: checked },
+                            }
+                          : current,
+                      )
+                    }
+                  />
+                </div>
+              }
+            />
+
+            <SettingRow
+              label={t("configFilterSkipButtons")}
+              hint={t("configFilterSkipButtonsHint")}
+              envName={envOverrides["filter.skip_buttons"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["filter.skip_buttons"] ?? "",
+              })}
+              control={
+                <div className="flex sm:justify-end">
+                  <Switch
+                    checked={draft.filter.skip_buttons}
+                    disabled={isFieldLocked("filter.skip_buttons")}
+                    aria-label={t("configFilterSkipButtons")}
+                    onCheckedChange={(checked) =>
+                      setDraft((current) =>
+                        current
+                          ? {
+                              ...current,
+                              filter: {
+                                ...current.filter,
+                                skip_buttons: checked,
+                              },
+                            }
+                          : current,
+                      )
+                    }
+                  />
+                </div>
+              }
+            />
+
+            <div className="space-y-3 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[14px] font-medium text-text">
+                    {t("configFilterStopWords")}
+                  </span>
+                  <p className="text-[12.5px] leading-5 text-text-secondary">
+                    {t("configFilterStopWordsHint")}
+                  </p>
+                </div>
+                <EnvOverrideBadge
+                  envName={envOverrides["filter.stop_words"]}
+                  label={t("configEnvBadge", {
+                    name: envOverrides["filter.stop_words"] ?? "",
+                  })}
+                />
+              </div>
+
+              <form
+                onSubmit={handleAddStopWords}
+                className="flex items-center gap-2 rounded-full border border-border/60 bg-surface-2/65 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06]"
+              >
+                <input
+                  type="text"
+                  value={stopWordInput}
+                  onChange={(event) => setStopWordInput(event.target.value)}
+                  placeholder={t("configFilterStopWordsPlaceholder")}
+                  aria-label={t("configFilterStopWords")}
+                  disabled={isFieldLocked("filter.stop_words")}
+                  className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  aria-label={t("confirm")}
+                  disabled={
+                    !stopWordInput.trim() || isFieldLocked("filter.stop_words")
+                  }
+                  className="tap-pressable inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#3390EC] text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-[#766AC8]"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </form>
+
+              {draft.filter.stop_words.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {draft.filter.stop_words.map((word) => (
+                    <span
+                      key={word}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface/75 py-1 pr-1.5 pl-3 text-[12.5px] text-text dark:bg-white/[0.08]"
+                    >
+                      <span>{word}</span>
+                      <button
+                        type="button"
+                        aria-label={`${t("remove")} ${word}`}
+                        disabled={isFieldLocked("filter.stop_words")}
+                        onClick={() =>
+                          setDraft((current) =>
+                            current
+                              ? {
+                                  ...current,
+                                  filter: {
+                                    ...current.filter,
+                                    stop_words:
+                                      current.filter.stop_words.filter(
+                                        (item) => item !== word,
+                                      ),
+                                  },
+                                }
+                              : current,
+                          )
+                        }
+                        className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger-ink disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <SettingRow
+              label={t("configFilterStopRegex")}
+              hint={t("configFilterStopRegexHint")}
+              envName={envOverrides["filter.stop_regex"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["filter.stop_regex"] ?? "",
+              })}
+              control={
+                <Input
+                  value={draft.filter.stop_regex}
+                  aria-label={t("configFilterStopRegex")}
+                  disabled={isFieldLocked("filter.stop_regex")}
+                  onChange={(event) =>
+                    setDraft((current) =>
+                      current
+                        ? {
+                            ...current,
+                            filter: {
+                              ...current.filter,
+                              stop_regex: event.target.value,
+                            },
+                          }
+                        : current,
+                    )
+                  }
+                  className="font-mono text-[13px]"
+                />
+              }
+            />
+          </SettingCard>
+
+          <SettingCard
+            icon={ScanSearch}
+            color="indigo"
+            title={t("configDedupTitle")}
+            subtitle={t("configDedupHint")}
+          >
+            <SettingRow
+              label={t("configDedupEnabled")}
+              envName={envOverrides["deduplication.enabled"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["deduplication.enabled"] ?? "",
+              })}
+              control={
+                <div className="flex sm:justify-end">
+                  <Switch
+                    checked={draft.deduplication.enabled}
+                    disabled={isFieldLocked("deduplication.enabled")}
+                    aria-label={t("configDedupEnabled")}
+                    onCheckedChange={(checked) =>
+                      setDraft((current) =>
+                        current
+                          ? {
+                              ...current,
+                              deduplication: {
+                                ...current.deduplication,
+                                enabled: checked,
+                              },
+                            }
+                          : current,
+                      )
+                    }
+                  />
+                </div>
+              }
+            />
+
+            <SettingRow
+              label={t("configDedupThreshold")}
+              hint={t("configDedupThresholdHint")}
+              envName={envOverrides["deduplication.hamming_threshold"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["deduplication.hamming_threshold"] ?? "",
+              })}
+              control={
+                <Input
+                  type="number"
+                  min={0}
+                  max={32}
+                  aria-label={t("configDedupThreshold")}
+                  value={draft.deduplication.hamming_threshold}
+                  disabled={isFieldLocked("deduplication.hamming_threshold")}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isNaN(value)) {
+                      return;
+                    }
+                    setDraft((current) =>
+                      current
+                        ? {
+                            ...current,
+                            deduplication: {
+                              ...current.deduplication,
+                              hamming_threshold: Math.max(
+                                0,
+                                Math.min(32, Math.round(value)),
+                              ),
+                            },
+                          }
+                        : current,
+                    );
+                  }}
+                />
+              }
+            />
+          </SettingCard>
+
+          <SettingCard
+            icon={Trash2}
+            color="orange"
+            title={t("configBacklogTitle")}
+            subtitle={t("configBacklogHint")}
+          >
+            <SettingRow
+              label={t("configBacklogAutoTrashDays")}
+              hint={t("configBacklogAutoTrashDaysHint")}
+              envName={envOverrides["backlog.auto_trash_days"]}
+              envBadgeText={t("configEnvBadge", {
+                name: envOverrides["backlog.auto_trash_days"] ?? "",
+              })}
+              control={
+                <Input
+                  type="number"
+                  min={0}
+                  max={3650}
+                  aria-label={t("configBacklogAutoTrashDays")}
+                  value={draft.backlog.auto_trash_days}
+                  disabled={isFieldLocked("backlog.auto_trash_days")}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isNaN(value)) {
+                      return;
+                    }
+                    setDraft((current) =>
+                      current
+                        ? {
+                            ...current,
+                            backlog: {
+                              auto_trash_days: Math.max(
+                                0,
+                                Math.min(3650, Math.round(value)),
+                              ),
+                            },
+                          }
+                        : current,
+                    );
+                  }}
+                />
+              }
+            />
+          </SettingCard>
+        </TabsContent>
+
         {/* Tab 3: Branding & OCR */}
         <TabsContent value="media" className="mt-3.5 space-y-4">
           <SettingCard
@@ -1349,6 +2085,87 @@ export function ConfigSettingsSection() {
         {/* Tab 4: Photo & Video Watermarks */}
         <TabsContent value="watermarks" className="mt-3.5 space-y-4">
           <SettingCard
+            icon={Upload}
+            color="teal"
+            title={t("configWmUploadTitle")}
+            subtitle={t("configWmUploadHint")}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13px] font-medium text-text-secondary">
+                  {t("configWmUploadTarget")}:
+                </span>
+                <div
+                  role="group"
+                  aria-label={t("configWmUploadTarget")}
+                  className="inline-flex items-center gap-0.5 rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
+                >
+                  {(
+                    [
+                      { value: "both", labelKey: "configWmTargetBoth" },
+                      { value: "image", labelKey: "configWmTargetImage" },
+                      { value: "video", labelKey: "configWmTargetVideo" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = wmUploadTarget === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={uploadWmMutation.isPending}
+                        onClick={() => setWmUploadTarget(opt.value)}
+                        className={cn(
+                          "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-medium transition-colors duration-150",
+                          active
+                            ? "bg-surface text-tg-link shadow-[0_1px_3px_rgba(0,0,0,0.1)] dark:bg-white/[0.14] dark:text-white"
+                            : "text-text/75 hover:text-text",
+                        )}
+                      >
+                        {t(opt.labelKey)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <input
+                  ref={wmFileInputRef}
+                  type="file"
+                  data-testid="watermark-upload-input"
+                  accept=".png,.webp,.jpg,.jpeg,image/png,image/webp,image/jpeg"
+                  className="sr-only"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) {
+                      return;
+                    }
+                    const formData = new FormData();
+                    formData.append("file", file);
+                    formData.append("target", wmUploadTarget);
+                    uploadWmMutation.mutate(formData);
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={!writable || uploadWmMutation.isPending}
+                  onClick={() => wmFileInputRef.current?.click()}
+                >
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {uploadWmMutation.isPending
+                      ? t("uploadUploading")
+                      : t("configWmUploadButton")}
+                  </span>
+                </Button>
+              </div>
+            </div>
+          </SettingCard>
+
+          <SettingCard
             icon={ImageIcon}
             color="blue"
             title={t("configWmImageTitle")}
@@ -1466,6 +2283,63 @@ export function ConfigSettingsSection() {
                   }}
                 />
               </label>
+            </div>
+
+            {/* Live 16:9 Watermark Preview */}
+            <div className="space-y-2 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[13px] font-medium text-text">
+                    {t("configWmPreviewTitle")}
+                  </p>
+                  <p className="text-[12px] text-text-secondary">
+                    {t("configWmPreviewHint")}
+                  </p>
+                </div>
+                <span className="font-mono text-[11.5px] text-text-secondary tabular-nums">
+                  {Math.round(draft.watermark_image.size_ratio * 100)}% ·{" "}
+                  {draft.watermark_image.opacity}/255
+                </span>
+              </div>
+
+              <div
+                data-testid="watermark-live-preview"
+                className="relative aspect-video w-full overflow-hidden rounded-[16px] border border-border/60 bg-gradient-to-br from-[#3390ec]/35 via-[#8774e1]/30 to-[#4cc764]/35"
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_25%_30%,rgba(255,255,255,0.28),transparent_55%),radial-gradient(circle_at_80%_75%,rgba(0,0,0,0.22),transparent_55%)]"
+                />
+                <div className="pointer-events-none absolute top-3 left-3 rounded-full bg-black/40 px-2.5 py-0.5 font-mono text-[11px] font-medium text-white/90 backdrop-blur-xs">
+                  16:9
+                </div>
+                {wmPreviewError ? (
+                  <div className="flex h-full w-full items-center justify-center px-4 text-center text-xs font-medium text-text-secondary">
+                    {t("configWmPreviewUnavailable")}
+                  </div>
+                ) : (
+                  <img
+                    src={api.getWatermarkAssetUrl(
+                      "image",
+                      wmCacheBust || undefined,
+                    )}
+                    alt={t("configWmPreviewTitle")}
+                    data-testid="watermark-live-preview-img"
+                    onError={() => setWmPreviewError(true)}
+                    style={{
+                      width: `${Math.max(
+                        1,
+                        Math.min(100, draft.watermark_image.size_ratio * 100),
+                      )}%`,
+                      opacity: Math.max(
+                        0,
+                        Math.min(1, draft.watermark_image.opacity / 255),
+                      ),
+                    }}
+                    className="pointer-events-none absolute right-3 bottom-3 max-h-[80%] object-contain select-none"
+                  />
+                )}
+              </div>
             </div>
           </SettingCard>
 

@@ -142,6 +142,25 @@ export function BatchPage() {
     },
   });
 
+  const scheduleAllMutation = useMutation({
+    mutationFn: () => api.scheduleAllBatch(),
+    onSuccess: async (result) => {
+      tgToast.action(
+        t("toastBatchScheduledAll", {
+          count: result?.scheduled_count ?? 0,
+        }),
+        { intent: "schedule" },
+      );
+      if (page !== 1) {
+        void navigate({ to: "/batch", search: { page: 1 }, replace: true });
+      }
+      await invalidateBatchCaches();
+    },
+    onError: (error: Error) => {
+      tgToast.error(t("toastScheduleFailed"), { description: error.message });
+    },
+  });
+
   const handleManualSchedule = (
     group: MediaGroup,
     groupKey: string,
@@ -282,7 +301,7 @@ export function BatchPage() {
     );
   }
 
-  const isGlobalBusy = sendMutation.isPending;
+  const isGlobalBusy = sendMutation.isPending || scheduleAllMutation.isPending;
   const hasItems = visible.totalItems > 0 && visible.items.length > 0;
   const isWaitingForRefill =
     visible.items.length === 0 &&
@@ -327,6 +346,40 @@ export function BatchPage() {
                     onClick={() => sendMutation.mutate()}
                   >
                     {t("sendBatchNow")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+
+            <AlertDialog>
+              <AlertDialogTrigger
+                disabled={isGlobalBusy || !hasItems}
+                className={buttonClasses({ variant: "outline", size: "sm" })}
+              >
+                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {scheduleAllMutation.isPending
+                    ? t("loading")
+                    : t("scheduleAllBatch")}
+                </span>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {t("confirmScheduleAllBatchTitle")}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t("confirmScheduleAllBatchDescription")}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
+                  <AlertDialogAction
+                    variant="primary"
+                    disabled={isGlobalBusy}
+                    onClick={() => scheduleAllMutation.mutate()}
+                  >
+                    {t("scheduleAllBatch")}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>

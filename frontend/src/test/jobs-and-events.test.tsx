@@ -25,6 +25,7 @@ const apiMock = vi.hoisted(() => ({
   updateChannelSettings: vi.fn(),
   getConfigSettings: vi.fn(),
   updateConfigSettings: vi.fn(),
+  uploadWatermark: vi.fn(),
 }));
 
 const tgToastMock = vi.hoisted(() => ({
@@ -61,6 +62,7 @@ vi.mock("@/lib/api", async () => {
       updateChannelSettings: apiMock.updateChannelSettings,
       getConfigSettings: apiMock.getConfigSettings,
       updateConfigSettings: apiMock.updateConfigSettings,
+      uploadWatermark: apiMock.uploadWatermark,
     },
   };
 });
@@ -491,7 +493,24 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
         telegram: { target_channels: ["@target_memes"] },
         chats: { selected_chats: ["@memes_alpha", "-1001234567890"], luba_chat: "@luba" },
         bot: { admin_ids: [101], prompt_target_channel: false },
-        schedule: { quiet_hours_start: 22, quiet_hours_end: 10 },
+        schedule: {
+          quiet_hours_start: 22,
+          quiet_hours_end: 10,
+          interval_minutes: 60,
+          jitter_minutes: 0,
+          low_queue_threshold: 3,
+          low_queue_alert_enabled: true,
+        },
+        filter: {
+          enabled: false,
+          stop_words: [],
+          stop_regex: "",
+          skip_links: false,
+          skip_buttons: false,
+          skip_erid: true,
+        },
+        deduplication: { enabled: true, hamming_threshold: 5 },
+        backlog: { auto_trash_days: 0 },
         analytics: { enabled: true, refresh_interval_minutes: 60 },
         trash: { retention_hours: 24 },
         rate_limit: { rate: 1, capacity: 5 },
@@ -583,7 +602,24 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
         telegram: { target_channels: ["@target_memes"] },
         chats: { selected_chats: ["@memes_alpha"], luba_chat: "@luba" },
         bot: { admin_ids: [101, 202], prompt_target_channel: false },
-        schedule: { quiet_hours_start: 22, quiet_hours_end: 10 },
+        schedule: {
+          quiet_hours_start: 22,
+          quiet_hours_end: 10,
+          interval_minutes: 60,
+          jitter_minutes: 0,
+          low_queue_threshold: 3,
+          low_queue_alert_enabled: true,
+        },
+        filter: {
+          enabled: false,
+          stop_words: ["casino"],
+          stop_regex: "",
+          skip_links: false,
+          skip_buttons: false,
+          skip_erid: true,
+        },
+        deduplication: { enabled: true, hamming_threshold: 5 },
+        backlog: { auto_trash_days: 0 },
         analytics: { enabled: true, refresh_interval_minutes: 60 },
         trash: { retention_hours: 24 },
         rate_limit: { rate: 1, capacity: 5 },
@@ -611,7 +647,11 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
       updated_sections: ["Schedule", "Trash"],
       config: {
         ...baseConfigPayload.config,
-        schedule: { quiet_hours_start: 23, quiet_hours_end: 10 },
+        schedule: {
+          ...baseConfigPayload.config.schedule,
+          quiet_hours_start: 23,
+          quiet_hours_end: 10,
+        },
         trash: { retention_hours: 48 },
       },
     });
@@ -643,5 +683,188 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
         trash: { retention_hours: 48 },
       });
     });
+  });
+
+  it("renders the 3 new Wave 2 background jobs with clean labels and stats", async () => {
+    apiMock.getJobs.mockResolvedValue({
+      items: [
+        makeJob({
+          name: "deduplicate_pending_media",
+          title: "Deduplicate pending media",
+          description: "Raw backend description",
+          last_run_stats: { pending_total: 12, duplicates_found: 3, trashed: 3 },
+          runtime: {
+            can_run: true,
+            details: [
+              {
+                label: "Hamming threshold",
+                label_key: "jobDetailHammingThreshold",
+                value: "5",
+              },
+            ],
+          },
+        }),
+        makeJob({
+          name: "generate_video_posters",
+          title: "Generate video posters",
+          description: "Raw backend description",
+          last_run_stats: { videos_total: 8, posters_generated: 6 },
+          runtime: {
+            can_run: true,
+            details: [
+              {
+                label: "FFmpeg",
+                label_key: "jobDetailFfmpeg",
+                value: "Available",
+              },
+            ],
+          },
+        }),
+        makeJob({
+          name: "purge_stale_pending_media",
+          title: "Purge stale pending media",
+          description: "Raw backend description",
+          last_run_stats: { pending_total: 20, stale_found: 4, trashed: 4 },
+          runtime: {
+            can_run: true,
+            details: [
+              {
+                label: "Retention (days)",
+                label_key: "jobDetailRetentionDays",
+                value: "30",
+              },
+            ],
+          },
+        }),
+      ],
+    });
+
+    renderAtRoute("/jobs");
+
+    expect(await screen.findByText("Deduplicate pending media")).toBeInTheDocument();
+    expect(screen.getByText("Generate video posters")).toBeInTheDocument();
+    expect(screen.getByText("Purge stale pending media")).toBeInTheDocument();
+    expect(screen.getByText("Duplicates found")).toBeInTheDocument();
+    expect(screen.getByText("Posters generated")).toBeInTheDocument();
+    expect(screen.getByText("Stale found")).toBeInTheDocument();
+  });
+
+  it("edits Anti-Ad & Dedup, Schedule intervals, and Watermarks upload + live preview in ConfigSettingsSection", async () => {
+    apiMock.getChannelSettings.mockResolvedValue({
+      selected_chats: ["@memes_alpha"],
+      config_path: "config.ini",
+      writable: true,
+      writable_error: null,
+    });
+    const fullConfig = {
+      config_path: "config.ini",
+      writable: true,
+      writable_error: null,
+      env_overrides: {},
+      config: {
+        telegram: { target_channels: ["@target_memes"] },
+        chats: { selected_chats: ["@memes_alpha"], luba_chat: "@luba" },
+        bot: { admin_ids: [101], prompt_target_channel: false },
+        schedule: {
+          quiet_hours_start: 22,
+          quiet_hours_end: 10,
+          interval_minutes: 60,
+          jitter_minutes: 5,
+          low_queue_threshold: 3,
+          low_queue_alert_enabled: true,
+        },
+        filter: {
+          enabled: false,
+          stop_words: ["bet"],
+          stop_regex: "",
+          skip_links: false,
+          skip_buttons: false,
+          skip_erid: true,
+        },
+        deduplication: { enabled: true, hamming_threshold: 5 },
+        backlog: { auto_trash_days: 0 },
+        analytics: { enabled: true, refresh_interval_minutes: 60 },
+        trash: { retention_hours: 24 },
+        rate_limit: { rate: 1, capacity: 5 },
+        branding: {
+          attribution: "t.me/memes",
+          suggestion_caption: "Post from @suggest_bot",
+        },
+        ocr: { enabled: true, languages: "eng+rus" },
+        watermark_image: { path: "wm.png", size_ratio: 0.2, opacity: 128 },
+        watermark_video: {
+          path: "wm.png",
+          min_size_percent: 15,
+          max_size_percent: 25,
+          min_speed: 80,
+          max_speed: 120,
+        },
+        i18n: { default: "ru" },
+        timezone: "Europe/Moscow",
+      },
+    };
+    apiMock.getConfigSettings.mockResolvedValue(fullConfig);
+    apiMock.updateConfigSettings.mockResolvedValue({
+      ...fullConfig,
+      status: "ok",
+      updated_sections: ["Filter", "Deduplication", "Backlog"],
+    });
+    apiMock.uploadWatermark.mockResolvedValue({
+      status: "ok",
+      path: "watermarks/wm_both.png",
+      target: "both",
+    });
+
+    renderAtRoute("/settings");
+    expect(await screen.findByTestId("config-settings-section")).toBeInTheDocument();
+
+    // Anti-Ad & Dedup tab
+    fireEvent.click(screen.getByRole("tab", { name: "Anti-Ad & Dedup" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Enable content filter" }));
+
+    const stopWordInput = screen.getByRole("textbox", { name: "Stop words" });
+    fireEvent.change(stopWordInput, { target: { value: "promo" } });
+    fireEvent.submit(stopWordInput.closest("form")!);
+    expect(screen.getByText("promo")).toBeInTheDocument();
+
+    const hammingInput = screen.getByRole("spinbutton", {
+      name: "Hamming distance threshold (0–32)",
+    });
+    fireEvent.change(hammingInput, { target: { value: "7" } });
+
+    const autoTrashInput = screen.getByRole("spinbutton", {
+      name: "Auto-trash after (days)",
+    });
+    fireEvent.change(autoTrashInput, { target: { value: "14" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save config.ini" }));
+    await waitFor(() => {
+      expect(apiMock.updateConfigSettings).toHaveBeenCalledWith({
+        filter: { enabled: true, stop_words: ["bet", "promo"] },
+        deduplication: { hamming_threshold: 7 },
+        backlog: { auto_trash_days: 14 },
+      });
+    });
+
+    // Watermarks tab: live preview scaling + upload wm.png
+    fireEvent.click(screen.getByRole("tab", { name: "Watermarks" }));
+    const previewImg = await screen.findByTestId("watermark-live-preview-img");
+    expect(previewImg).toHaveStyle({ width: "20%" });
+
+    const sizeInput = screen.getByLabelText("Size ratio (0.01–1.0)");
+    fireEvent.change(sizeInput, { target: { value: "0.35" } });
+    expect(previewImg).toHaveStyle({ width: "35%" });
+
+    const wmFileInput = screen.getByTestId("watermark-upload-input") as HTMLInputElement;
+    const pngFile = new File(["pngdata"], "wm.png", { type: "image/png" });
+    fireEvent.change(wmFileInput, { target: { files: [pngFile] } });
+
+    await waitFor(() => {
+      expect(apiMock.uploadWatermark).toHaveBeenCalledTimes(1);
+    });
+    const uploadedForm = apiMock.uploadWatermark.mock.calls[0][0] as FormData;
+    expect(uploadedForm.get("target")).toBe("both");
+    expect(uploadedForm.get("file")).toBe(pngFile);
+    expect(tgToastMock.success).toHaveBeenCalledWith("Watermark uploaded");
   });
 });

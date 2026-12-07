@@ -188,6 +188,56 @@ describe("api client & search validation", () => {
     expect(init?.credentials).toBe("same-origin");
   });
 
+  it("supports Wave 2 API methods and omits JSON Content-Type for FormData uploads", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ status: "ok" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const mediaForm = new FormData();
+    mediaForm.append("destination", "posts");
+    await api.uploadMedia(mediaForm);
+
+    const [uploadUrl, uploadInit] = fetchSpy.mock.calls[0];
+    expect(uploadUrl).toBe("/api/upload");
+    expect(new Headers(uploadInit?.headers).has("Content-Type")).toBe(false);
+
+    const wmForm = new FormData();
+    wmForm.append("target", "both");
+    await api.uploadWatermark(wmForm);
+
+    const [wmUrl, wmInit] = fetchSpy.mock.calls[1];
+    expect(wmUrl).toBe("/api/settings/watermark");
+    expect(new Headers(wmInit?.headers).has("Content-Type")).toBe(false);
+
+    const actualApi = (
+      await vi.importActual<typeof import("@/lib/api")>("@/lib/api")
+    ).api;
+    await actualApi.getPosts(1, { age: "7d" });
+    expect(fetchSpy.mock.calls[2][0]).toBe("/api/posts?page=1&age=7d");
+
+    await api.purgeStalePosts(14);
+    expect(fetchSpy.mock.calls[3][0]).toBe("/api/posts/purge-stale");
+
+    await api.getQueuePause();
+    expect(fetchSpy.mock.calls[4][0]).toBe("/api/queue/pause");
+
+    await api.setQueuePause({ paused: true, duration_hours: 2 });
+    expect(fetchSpy.mock.calls[5][0]).toBe("/api/queue/pause");
+
+    await api.reorderQueue(["scheduled/a.jpg", "scheduled/b.jpg"]);
+    expect(fetchSpy.mock.calls[6][0]).toBe("/api/queue/reorder");
+
+    await api.scheduleAllBatch();
+    expect(fetchSpy.mock.calls[7][0]).toBe("/api/batch/schedule-all");
+
+    expect(api.getWatermarkAssetUrl("image", 1234)).toBe(
+      "/api/settings/watermark/asset?kind=image&t=1234",
+    );
+  });
+
   it("validates URL search parameters with safe defaults", () => {
     expect(validatePaginatedSearch({ page: "3" })).toEqual({ page: 3 });
     expect(validatePaginatedSearch({ page: "-5" })).toEqual({ page: 1 });
@@ -202,6 +252,16 @@ describe("api client & search validation", () => {
       layout: "group",
       source: "all",
       sort: "newest",
+      age: "all",
+    });
+    expect(validatePostsSearch({ age: "7d" })).toEqual({
+      page: 1,
+      q: "",
+      kind: "all",
+      layout: "all",
+      source: "all",
+      sort: "newest",
+      age: "7d",
     });
     expect(validateEventsSearch({ origin: "queue", q: "push" })).toEqual({
       page: 1,

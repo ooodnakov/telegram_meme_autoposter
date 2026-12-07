@@ -134,6 +134,7 @@ export function MediaLightbox({
           ) : (
             <video
               src={activeItem.url}
+              poster={activeItem.poster_url ?? undefined}
               controls
               autoPlay
               playsInline
@@ -198,8 +199,9 @@ export function MediaLightbox({
                   ) : (
                     <video
                       src={item.url}
+                      poster={item.poster_url ?? undefined}
                       muted
-                      preload="metadata"
+                      preload={item.poster_url ? "none" : "metadata"}
                       className="h-full w-full object-cover"
                     />
                   )}

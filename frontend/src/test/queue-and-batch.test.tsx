@@ -22,8 +22,12 @@ const apiMock = vi.hoisted(() => ({
   getQueue: vi.fn(),
   scheduleQueue: vi.fn(),
   unscheduleQueue: vi.fn(),
+  getQueuePause: vi.fn(),
+  setQueuePause: vi.fn(),
+  reorderQueue: vi.fn(),
   getBatch: vi.fn(),
   sendBatch: vi.fn(),
+  scheduleAllBatch: vi.fn(),
   manualSchedule: vi.fn(),
   postAction: vi.fn(),
   getTrash: vi.fn(),
@@ -57,8 +61,12 @@ vi.mock("@/lib/api", async () => {
       getQueue: apiMock.getQueue,
       scheduleQueue: apiMock.scheduleQueue,
       unscheduleQueue: apiMock.unscheduleQueue,
+      getQueuePause: apiMock.getQueuePause,
+      setQueuePause: apiMock.setQueuePause,
+      reorderQueue: apiMock.reorderQueue,
       getBatch: apiMock.getBatch,
       sendBatch: apiMock.sendBatch,
+      scheduleAllBatch: apiMock.scheduleAllBatch,
       manualSchedule: apiMock.manualSchedule,
       postAction: apiMock.postAction,
       getTrash: apiMock.getTrash,
@@ -122,6 +130,12 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
       scheduled_count: 1,
       daily: {},
       recent_events: [],
+    });
+
+    apiMock.getQueuePause.mockResolvedValue({
+      paused: false,
+      paused_until: null,
+      indefinite: false,
     });
   });
 
@@ -581,6 +595,161 @@ describe("QueuePage, BatchPage, and TrashPage", () => {
         "events",
         "leaderboard",
       ]),
+    );
+  });
+
+  it("supports QueuePage auto-posting pause bar and queue item reorder controls", async () => {
+    const q1: QueueItem = {
+      path: "scheduled/first.jpg",
+      name: "first.jpg",
+      url: "https://example.com/first.jpg",
+      kind: "image",
+      caption: "First queued",
+      scheduled_at: "2026-08-15T10:00:00Z",
+      scheduled_ts: 1786788000,
+    };
+    const q2: QueueItem = {
+      path: "scheduled/second.jpg",
+      name: "second.jpg",
+      url: "https://example.com/second.jpg",
+      kind: "image",
+      caption: "Second queued",
+      scheduled_at: "2026-08-15T12:00:00Z",
+      scheduled_ts: 1786795200,
+    };
+
+    apiMock.getQueue.mockResolvedValue({
+      items: [q1, q2],
+      page: 1,
+      per_page: 20,
+      total_pages: 1,
+      total_items: 2,
+    });
+    apiMock.getQueuePause
+      .mockResolvedValueOnce({
+        paused: false,
+        paused_until: null,
+        indefinite: false,
+      })
+      .mockResolvedValueOnce({
+        paused: true,
+        paused_until: 1786802400,
+        indefinite: false,
+      })
+      .mockResolvedValueOnce({
+        paused: false,
+        paused_until: null,
+        indefinite: false,
+      });
+    apiMock.setQueuePause
+      .mockResolvedValueOnce({
+        status: "ok",
+        paused: true,
+        paused_until: 1786802400,
+        indefinite: false,
+      })
+      .mockResolvedValueOnce({
+        status: "ok",
+        paused: false,
+        paused_until: null,
+        indefinite: false,
+      });
+    apiMock.reorderQueue.mockResolvedValue({ status: "ok", count: 2 });
+
+    renderAtRoute("/queue");
+    expect(await screen.findByText("First queued")).toBeInTheDocument();
+
+    const pauseBar = screen.getByTestId("queue-pause-bar");
+    expect(within(pauseBar).getByText("Active")).toBeInTheDocument();
+
+    fireEvent.click(within(pauseBar).getByRole("button", { name: "Pause 2h" }));
+    await waitFor(() => {
+      expect(apiMock.setQueuePause).toHaveBeenCalledWith({
+        paused: true,
+        duration_hours: 2,
+      });
+      expect(tgToastMock.info).toHaveBeenCalledWith("Auto-posting paused");
+    });
+
+    const resumeBtn = await within(pauseBar).findByRole("button", {
+      name: "Resume",
+    });
+    fireEvent.click(resumeBtn);
+    await waitFor(() => {
+      expect(apiMock.setQueuePause).toHaveBeenCalledWith({ paused: false });
+      expect(tgToastMock.success).toHaveBeenCalledWith("Auto-posting resumed");
+    });
+
+    // Move first item down -> calls reorderQueue with swapped order
+    const moveDownButtons = screen.getAllByRole("button", { name: "Move down" });
+    fireEvent.click(moveDownButtons[0]);
+
+    await waitFor(() => {
+      expect(apiMock.reorderQueue).toHaveBeenCalledWith([
+        "scheduled/second.jpg",
+        "scheduled/first.jpg",
+      ]);
+      expect(tgToastMock.success).toHaveBeenCalledWith("Queue order updated");
+    });
+  });
+
+  it("supports BatchPage 'Schedule entire batch' confirmation and invalidates batch, queue, and dashboard", async () => {
+    const g1: MediaGroup = {
+      items: [
+        {
+          path: "photos/b1.jpg",
+          name: "b1.jpg",
+          url: "https://example.com/b1.jpg",
+          kind: "image",
+          caption: "Batch auto-schedule item",
+        },
+      ],
+      count: 1,
+      is_group: false,
+      caption: "Batch auto-schedule item",
+    };
+
+    apiMock.getBatch.mockResolvedValue({
+      items: [g1],
+      page: 1,
+      per_page: 20,
+      total_pages: 1,
+      total_items: 1,
+    });
+    apiMock.scheduleAllBatch.mockResolvedValue({
+      status: "ok",
+      scheduled_count: 3,
+    });
+
+    const { invalidateSpy } = renderAtRoute("/batch");
+    expect(
+      await screen.findByText("Batch auto-schedule item"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Schedule entire batch" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByText("Schedule entire batch?"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Schedule entire batch" }),
+    );
+
+    await waitFor(() => {
+      expect(apiMock.scheduleAllBatch).toHaveBeenCalledTimes(1);
+      expect(tgToastMock.action).toHaveBeenCalledWith("Scheduled 3 batch items", {
+        intent: "schedule",
+      });
+    });
+
+    const invalidatedKeys = invalidateSpy.mock.calls.map(
+      (call) => (call[0]?.queryKey as string[] | undefined)?.[0],
+    );
+    expect(invalidatedKeys).toEqual(
+      expect.arrayContaining(["batch", "queue", "dashboard"]),
     );
   });
 });

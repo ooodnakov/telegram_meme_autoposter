@@ -27,6 +27,10 @@ const apiMock = vi.hoisted(() => ({
   getPosts: vi.fn(),
   getSuggestions: vi.fn(),
   postAction: vi.fn(),
+  purgeStalePosts: vi.fn(),
+  uploadMedia: vi.fn(),
+  getQueuePause: vi.fn(),
+  setQueuePause: vi.fn(),
 }));
 
 const tgToastMock = vi.hoisted(() => ({
@@ -55,6 +59,10 @@ vi.mock("@/lib/api", async () => {
       getPosts: apiMock.getPosts,
       getSuggestions: apiMock.getSuggestions,
       postAction: apiMock.postAction,
+      purgeStalePosts: apiMock.purgeStalePosts,
+      uploadMedia: apiMock.uploadMedia,
+      getQueuePause: apiMock.getQueuePause,
+      setQueuePause: apiMock.setQueuePause,
     },
   };
 });
@@ -117,6 +125,15 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     apiMock.getPosts.mockReset();
     apiMock.getSuggestions.mockReset();
     apiMock.postAction.mockReset();
+    apiMock.purgeStalePosts.mockReset();
+    apiMock.uploadMedia.mockReset();
+    apiMock.getQueuePause.mockReset();
+    apiMock.setQueuePause.mockReset();
+    apiMock.getQueuePause.mockResolvedValue({
+      paused: false,
+      paused_until: null,
+      indefinite: false,
+    });
     tgToastMock.action.mockReset();
     tgToastMock.success.mockReset();
     tgToastMock.info.mockReset();
@@ -466,12 +483,122 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
       await dApprove.promise;
     });
 
-    await waitFor(() => {
+      await waitFor(() => {
       expect(tgToastMock.action).toHaveBeenCalledWith("Sent to batch", {
         description: "Fresh user suggestion",
         source: "@submitter",
         intent: "batch",
       });
     });
+  });
+
+  it("supports PostsPage age filter, Purge stale confirmation dialog, and UploadMediaDialog", async () => {
+    const post1 = makeGroup("p1", "Recent post", "@alpha");
+    apiMock.getPosts.mockResolvedValue({
+      items: [post1],
+      page: 1,
+      per_page: 20,
+      total_pages: 1,
+      total_items: 1,
+      filters: {
+        q: "",
+        kind: "all",
+        layout: "all",
+        source: "all",
+        sort: "newest",
+        sources: ["@alpha"],
+      },
+    });
+    apiMock.purgeStalePosts.mockResolvedValue({
+      status: "ok",
+      trashed_count: 4,
+      older_than_days: 14,
+    });
+    apiMock.uploadMedia.mockResolvedValue({
+      status: "ok",
+      path: "photos/uploaded.jpg",
+      kind: "image",
+      destination: "batch",
+    });
+
+    const { router } = renderAtRoute("/posts");
+    expect(await screen.findByText("Recent post")).toBeInTheDocument();
+
+    // Age filter pill group updates URL and calls getPosts with age
+    fireEvent.click(screen.getByRole("button", { name: "7d" }));
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ age: "7d", page: 1 });
+      expect(apiMock.getPosts).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ age: "7d" }),
+      );
+    });
+
+    // Purge stale dialog: select 14d preset and confirm
+    fireEvent.click(screen.getByRole("button", { name: "Purge stale" }));
+    const purgeDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(purgeDialog).getByRole("button", { name: "14d" }));
+    fireEvent.click(
+      within(purgeDialog).getByRole("button", { name: "Move to trash" }),
+    );
+
+    await waitFor(() => {
+      expect(apiMock.purgeStalePosts).toHaveBeenCalledWith(14);
+      expect(tgToastMock.action).toHaveBeenCalledWith(
+        "Moved 4 stale posts to trash",
+        { intent: "reject" },
+      );
+    });
+
+    // Open UploadMediaDialog, pick image, choose Batch destination, submit
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }));
+    const uploadDialog = await screen.findByRole("dialog");
+    const fileInput = within(uploadDialog).getByTestId(
+      "upload-media-file-input",
+    ) as HTMLInputElement;
+    const imgFile = new File(["img"], "fresh.png", { type: "image/png" });
+    fireEvent.change(fileInput, { target: { files: [imgFile] } });
+
+    fireEvent.click(within(uploadDialog).getByRole("button", { name: "Batch" }));
+    fireEvent.click(
+      within(uploadDialog).getByRole("button", { name: "Upload media" }),
+    );
+
+    await waitFor(() => {
+      expect(apiMock.uploadMedia).toHaveBeenCalledTimes(1);
+    });
+    const uploadedForm = apiMock.uploadMedia.mock.calls[0][0] as FormData;
+    expect(uploadedForm.get("destination")).toBe("batch");
+    expect(uploadedForm.get("apply_watermark")).toBe("true");
+    expect(tgToastMock.success).toHaveBeenCalledWith("Media uploaded");
+  });
+
+  it("shows DashboardPage auto-posting paused banner and allows quick Resume + Upload", async () => {
+    apiMock.getQueuePause.mockResolvedValue({
+      paused: true,
+      paused_until: null,
+      indefinite: true,
+    });
+    apiMock.setQueuePause.mockResolvedValue({
+      status: "ok",
+      paused: false,
+      paused_until: null,
+      indefinite: false,
+    });
+
+    renderAtRoute("/");
+
+    const banner = await screen.findByTestId("dashboard-pause-banner");
+    expect(within(banner).getByText("Paused indefinitely")).toBeInTheDocument();
+
+    fireEvent.click(within(banner).getByRole("button", { name: "Resume" }));
+    await waitFor(() => {
+      expect(apiMock.setQueuePause).toHaveBeenCalledWith({ paused: false });
+      expect(tgToastMock.success).toHaveBeenCalledWith("Auto-posting resumed");
+    });
+
+    // Quick upload button on Dashboard
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 });

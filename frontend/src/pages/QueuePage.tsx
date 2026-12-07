@@ -1,13 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  ArrowDown,
+  ArrowUp,
   Clock3,
   Expand,
   Film,
   Forward,
+  GripVertical,
   Images,
+  Pause,
   Pencil,
+  Play,
   RefreshCw,
   RotateCcw,
   Save,
@@ -31,7 +43,13 @@ import {
   TelegramInlineButton,
   TelegramInlineKeyboard,
 } from "@/components/ui/TelegramInlineKeyboard";
-import { api, type MediaAsset, type QueueItem } from "@/lib/api";
+import {
+  api,
+  type MediaAsset,
+  type PaginatedResponse,
+  type QueueItem,
+  type QueuePauseUpdatePayload,
+} from "@/lib/api";
 import {
   formatDisplayDate,
   getLocalTimeZoneLabel,
@@ -52,6 +70,7 @@ import {
   useOptimisticModeration,
 } from "@/lib/optimistic-moderation";
 import { resolveMediaPeer } from "@/lib/telegram-peer";
+import { tgToast } from "@/lib/telegram-toast";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { queueRoute } from "@/router";
@@ -226,6 +245,17 @@ interface QueueRowProps {
   item: QueueItem;
   draftValue: string;
   canSave: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  isReordering: boolean;
+  isDragging: boolean;
+  isDragOver: boolean;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onDragStart: () => void;
+  onDragOver: (event: DragEvent<HTMLElement>) => void;
+  onDrop: (event: DragEvent<HTMLElement>) => void;
+  onDragEnd: () => void;
   onDraftChange: (nextIso: string) => void;
   onSave: () => void;
   onUnschedule: () => void;
@@ -237,6 +267,17 @@ function QueueRow({
   item,
   draftValue,
   canSave,
+  canMoveUp,
+  canMoveDown,
+  isReordering,
+  isDragging,
+  isDragOver,
+  onMoveUp,
+  onMoveDown,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
   onDraftChange,
   onSave,
   onUnschedule,
@@ -257,7 +298,15 @@ function QueueRow({
   };
 
   return (
-    <article className="tg-feed-card flex flex-col">
+    <article
+      data-testid="queue-row"
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      className={cn(
+        "tg-feed-card flex flex-col transition-opacity duration-150",
+        isDragging && "opacity-55",
+      )}
+    >
       <div className="flex items-end gap-2">
         <TelegramAvatar
           color={peer.color}
@@ -270,31 +319,71 @@ function QueueRow({
         {/* Authentic Telegram Web A 16px Borderless Scheduled Media Message Bubble */}
         <div className="relative min-w-0 max-w-[440px] flex-1">
           <TelegramBubbleTail />
-          <div className="tg-bubble tg-bubble-with-tail !border-0 relative z-[2] flex flex-1 flex-col overflow-hidden !rounded-[16px] !rounded-bl-none shadow-[var(--tg-bubble-shadow)]">
+          <div
+            className={cn(
+              "tg-bubble tg-bubble-with-tail !border-0 relative z-[2] flex flex-1 flex-col overflow-hidden !rounded-[16px] !rounded-bl-none shadow-[var(--tg-bubble-shadow)]",
+              isDragOver && "ring-2 ring-[#3390EC] dark:ring-[#8774E1]",
+            )}
+          >
             {/* TOP Header INSIDE bubble ABOVE media */}
-            {item.source || relative ? (
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-2 pb-1.5 text-[12.5px] leading-4">
-                {item.source ? (
-                  <span className="inline-flex max-w-full min-w-0 items-center gap-1 font-semibold text-tg-link">
-                    <Forward
-                      className="h-3.5 w-3.5 shrink-0 opacity-85"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      {t("forwardedFrom", { source: item.source })}
-                    </span>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-2 pb-1.5 text-[12.5px] leading-4">
+              {item.source ? (
+                <span className="inline-flex max-w-full min-w-0 items-center gap-1 font-semibold text-tg-link">
+                  <Forward
+                    className="h-3.5 w-3.5 shrink-0 opacity-85"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {t("forwardedFrom", { source: item.source })}
                   </span>
-                ) : null}
+                </span>
+              ) : null}
+              <div className="ml-auto flex shrink-0 items-center gap-1">
                 {relative ? (
                   <Badge
                     variant={relative.isOverdue ? "warning" : "scheduled"}
-                    className="ml-auto shrink-0 tabular-nums"
+                    className="shrink-0 tabular-nums"
                   >
                     {relative.label}
                   </Badge>
                 ) : null}
+                <div className="inline-flex items-center gap-0.5 rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.08]">
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    draggable={!isReordering}
+                    data-testid="queue-drag-handle"
+                    aria-label={t("dragToReorder")}
+                    title={t("dragToReorder")}
+                    onDragStart={onDragStart}
+                    onDragEnd={onDragEnd}
+                    className="inline-flex h-6 w-6 cursor-grab items-center justify-center rounded-full text-text-secondary hover:bg-black/[0.06] hover:text-text active:cursor-grabbing dark:hover:bg-white/[0.1]"
+                  >
+                    <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={t("moveUp")}
+                    title={t("moveUp")}
+                    disabled={!canMoveUp || isReordering}
+                    onClick={onMoveUp}
+                    className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-black/[0.06] hover:text-text disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-white/[0.1]"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("moveDown")}
+                    title={t("moveDown")}
+                    disabled={!canMoveDown || isReordering}
+                    onClick={onMoveDown}
+                    className="tap-pressable inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-text-secondary hover:bg-black/[0.06] hover:text-text disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-white/[0.1]"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-            ) : null}
+            </div>
 
             {/* Uncropped natural-aspect edge-to-edge media preview */}
             <div className="w-full bg-black/[0.06] dark:bg-black/25">
@@ -328,8 +417,9 @@ function QueueRow({
                   <div className="relative w-full bg-black">
                     <HoverPreviewVideo
                       src={item.url}
+                      poster={item.poster_url ?? undefined}
                       controls
-                      preload="metadata"
+                      preload={item.poster_url ? "none" : "metadata"}
                       playsInline
                       title={item.name}
                       className="block max-h-[540px] w-full bg-black object-contain"
@@ -443,12 +533,92 @@ export function QueuePage() {
 
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [previewItem, setPreviewItem] = useState<QueueItem | null>(null);
+  const [draggedPath, setDraggedPath] = useState<string | null>(null);
+  const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const lastRefillKeyRef = useRef<string>("");
 
   const query = useQuery({
     queryKey: ["queue", page],
     queryFn: () => api.getQueue(page),
     placeholderData: (previousData) => previousData,
+  });
+
+  const pauseQuery = useQuery({
+    queryKey: ["queue-pause"],
+    queryFn: api.getQueuePause,
+    retry: false,
+  });
+
+  const pauseMutation = useMutation({
+    mutationFn: (payload: QueuePauseUpdatePayload) => api.setQueuePause(payload),
+    onSuccess: async (nextState) => {
+      queryClient.setQueryData(["queue-pause"], {
+        paused: nextState.paused,
+        paused_until: nextState.paused_until,
+        indefinite: nextState.indefinite,
+      });
+      if (nextState.paused) {
+        tgToast.info(t("toastPostingPaused"));
+      } else {
+        tgToast.success(t("toastPostingResumed"));
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["queue-pause"] }),
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+      ]);
+    },
+    onError: (error: Error) => {
+      tgToast.error(t("toastActionFailed"), { description: error.message });
+    },
+  });
+
+  const reorderMutation = useMutation({
+    mutationFn: async ({
+      paths,
+      reorderedItems,
+    }: {
+      paths: string[];
+      reorderedItems: QueueItem[];
+      snapshot: Array<[readonly unknown[], PaginatedResponse<QueueItem> | undefined]>;
+    }) => {
+      void reorderedItems;
+      return api.reorderQueue(paths);
+    },
+    onMutate: async ({ reorderedItems }) => {
+      const snapshot = queryClient.getQueriesData<PaginatedResponse<QueueItem>>({
+        queryKey: ["queue"],
+      });
+      queryClient.setQueryData<PaginatedResponse<QueueItem>>(
+        ["queue", page],
+        (current) => {
+          if (!current) {
+            return current;
+          }
+          const byPath = new Map(reorderedItems.map((item) => [item.path, item]));
+          const nextItems = current.items.map(
+            (existing) => byPath.get(existing.path) ?? existing,
+          );
+          nextItems.sort((a, b) => a.scheduled_ts - b.scheduled_ts);
+          return { ...current, items: nextItems };
+        },
+      );
+      return { snapshot };
+    },
+    onSuccess: async () => {
+      tgToast.success(t("toastQueueReordered"));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["queue"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+      ]);
+    },
+    onError: (error: Error, variables, context) => {
+      const rollbackEntries = context?.snapshot ?? variables.snapshot;
+      for (const [queryKey, data] of rollbackEntries) {
+        queryClient.setQueryData(queryKey, data);
+      }
+      tgToast.error(t("toastScheduleFailed"), { description: error.message });
+    },
   });
 
   useEffect(() => {
@@ -618,6 +788,87 @@ export function QueuePage() {
     [visible.items, language, t],
   );
 
+  const orderedItems = useMemo(
+    () => dayGroups.flatMap((group) => group.items),
+    [dayGroups],
+  );
+
+  const itemIndexByPath = useMemo(() => {
+    const map = new Map<string, number>();
+    orderedItems.forEach((item, index) => {
+      map.set(item.path, index);
+    });
+    return map;
+  }, [orderedItems]);
+
+  const submitReorder = useCallback(
+    (nextOrder: QueueItem[]) => {
+      const slots = orderedItems.map((item) => ({
+        scheduled_at: item.scheduled_at,
+        scheduled_ts: item.scheduled_ts,
+      }));
+      const reorderedItems = nextOrder.map((item, idx) => ({
+        ...item,
+        scheduled_at: slots[idx]?.scheduled_at ?? item.scheduled_at,
+        scheduled_ts: slots[idx]?.scheduled_ts ?? item.scheduled_ts,
+      }));
+      const snapshot = queryClient.getQueriesData<PaginatedResponse<QueueItem>>({
+        queryKey: ["queue"],
+      });
+      reorderMutation.mutate({
+        paths: reorderedItems.map((item) => item.path),
+        reorderedItems,
+        snapshot,
+      });
+    },
+    [orderedItems, queryClient, reorderMutation],
+  );
+
+  const handleMoveByOffset = useCallback(
+    (path: string, offset: -1 | 1) => {
+      const idx = itemIndexByPath.get(path);
+      if (idx === undefined) {
+        return;
+      }
+      const targetIdx = idx + offset;
+      if (targetIdx < 0 || targetIdx >= orderedItems.length) {
+        return;
+      }
+      const next = [...orderedItems];
+      const [moved] = next.splice(idx, 1);
+      if (!moved) {
+        return;
+      }
+      next.splice(targetIdx, 0, moved);
+      submitReorder(next);
+    },
+    [itemIndexByPath, orderedItems, submitReorder],
+  );
+
+  const handleDropOnPath = useCallback(
+    (targetPath: string) => {
+      const sourcePath = draggedPath;
+      setDraggedPath(null);
+      setDragOverPath(null);
+      if (!sourcePath || sourcePath === targetPath) {
+        return;
+      }
+      const fromIdx = itemIndexByPath.get(sourcePath);
+      const toIdx = itemIndexByPath.get(targetPath);
+      if (fromIdx === undefined || toIdx === undefined) {
+        return;
+      }
+      const next = [...orderedItems];
+      const [moved] = next.splice(fromIdx, 1);
+      if (!moved) {
+        return;
+      }
+      next.splice(toIdx, 0, moved);
+      submitReorder(next);
+    },
+    [draggedPath, itemIndexByPath, orderedItems, submitReorder],
+  );
+
   if (query.isLoading) {
     return (
       <div>
@@ -684,6 +935,90 @@ export function QueuePage() {
 
       {/* Real Telegram Scheduled Messages stream over wallpaper */}
       <div className="mx-auto w-full max-w-[680px] space-y-4 pt-3.5 sm:pt-4">
+        {/* Floating Auto-Posting Pause Liquid Glass bar */}
+        <section
+          aria-label={t("autoPostingStatus")}
+          data-testid="queue-pause-bar"
+          className="weba-glass-island flex flex-wrap items-center justify-between gap-2.5 rounded-[24px] px-4 py-3"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className={cn(
+                "h-2.5 w-2.5 shrink-0 rounded-full",
+                pauseQuery.data?.paused ? "bg-warning" : "bg-success",
+              )}
+            />
+            <div className="min-w-0">
+              <p className="text-[11.5px] font-medium text-text-secondary">
+                {t("autoPostingStatus")}
+              </p>
+              <p className="truncate text-[13px] font-semibold text-text">
+                {pauseQuery.data?.paused
+                  ? pauseQuery.data.indefinite || !pauseQuery.data.paused_until
+                    ? t("autoPostingPausedIndefinite")
+                    : t("autoPostingPausedUntil", {
+                        time: formatDisplayDate(
+                          new Date(
+                            pauseQuery.data.paused_until * 1000,
+                          ).toISOString(),
+                        ),
+                      })
+                  : t("autoPostingActive")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pauseMutation.isPending}
+              onClick={() =>
+                pauseMutation.mutate({ paused: true, duration_hours: 2 })
+              }
+            >
+              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t("pause2h")}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pauseMutation.isPending}
+              onClick={() =>
+                pauseMutation.mutate({ paused: true, until_tomorrow: true })
+              }
+            >
+              <span>{t("pauseUntilTomorrow")}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pauseMutation.isPending}
+              onClick={() =>
+                pauseMutation.mutate({ paused: true, indefinite: true })
+              }
+            >
+              <span>{t("pauseIndefinite")}</span>
+            </Button>
+            {pauseQuery.data?.paused ? (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                disabled={pauseMutation.isPending}
+                onClick={() => pauseMutation.mutate({ paused: false })}
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("resumePosting")}</span>
+              </Button>
+            ) : null}
+          </div>
+        </section>
+
         {isWaitingForRefill ? (
           <LoadingState
             label={t("loading")}
@@ -714,6 +1049,7 @@ export function QueuePage() {
                 const canSave =
                   Boolean(normalizedDraft) &&
                   normalizedDraft !== normalizedOriginal;
+                const flatIdx = itemIndexByPath.get(item.path) ?? 0;
 
                 return (
                   <QueueRow
@@ -721,6 +1057,30 @@ export function QueuePage() {
                     item={item}
                     draftValue={draftValue}
                     canSave={canSave}
+                    canMoveUp={flatIdx > 0}
+                    canMoveDown={flatIdx < orderedItems.length - 1}
+                    isReordering={reorderMutation.isPending}
+                    isDragging={draggedPath === item.path}
+                    isDragOver={
+                      dragOverPath === item.path && draggedPath !== item.path
+                    }
+                    onMoveUp={() => handleMoveByOffset(item.path, -1)}
+                    onMoveDown={() => handleMoveByOffset(item.path, 1)}
+                    onDragStart={() => setDraggedPath(item.path)}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      if (draggedPath && draggedPath !== item.path) {
+                        setDragOverPath(item.path);
+                      }
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      handleDropOnPath(item.path);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedPath(null);
+                      setDragOverPath(null);
+                    }}
                     onDraftChange={(nextIso) =>
                       setDrafts((current) => ({
                         ...current,

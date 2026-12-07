@@ -73,4 +73,12 @@ if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = ResizeObserverStub;
 }
 
+if (typeof window !== "undefined" && typeof window.PointerEvent === "undefined") {
+  Object.defineProperty(window, "PointerEvent", {
+    writable: true,
+    configurable: true,
+    value: window.MouseEvent,
+  });
+}
+
 window.scrollTo = () => {};

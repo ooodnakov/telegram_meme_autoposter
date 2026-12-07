@@ -829,4 +829,17 @@ describe("StatsPage and LeaderboardPage UI integration", () => {
     renderWithProviders(<LeaderboardPage />);
     expect(await screen.findByText("No leaderboard data yet.")).toBeInTheDocument();
   });
+
+  it("displays filtered_ads metric cleanly on StatsPage when present", async () => {
+    apiMock.getStats.mockResolvedValue(
+      createStatsFixture({
+        filtered_ads: 17,
+      }),
+    );
+
+    renderWithProviders(<StatsPage />);
+    expect(await screen.findByRole("heading", { name: "Analytics" })).toBeInTheDocument();
+    expect(screen.getByText("Filtered ads: 17")).toBeInTheDocument();
+    expect(screen.getByText("Filtered ads")).toBeInTheDocument();
+  });
 });

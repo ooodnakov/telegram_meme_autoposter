@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Activity,
@@ -14,16 +14,20 @@ import {
   Hand,
   Layers,
   Lightbulb,
+  PauseCircle,
+  Play,
   RefreshCw,
   RotateCcw,
   Send,
   Settings2,
   Trash2,
+  Upload,
   User,
   Workflow,
   XCircle,
   type LucideIcon,
 } from "lucide-react";
+import { UploadMediaDialog } from "@/components/media/UploadMediaDialog";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { buttonClasses } from "@/components/ui/button-styles";
@@ -54,6 +58,7 @@ import {
   type SupportedLanguage,
   type TranslationKey,
 } from "@/lib/i18n";
+import { tgToast } from "@/lib/telegram-toast";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 
@@ -92,6 +97,7 @@ const DEFAULT_POSTS_SEARCH = {
   layout: "all" as const,
   source: "all",
   sort: "newest" as const,
+  age: "all" as const,
 };
 
 const DEFAULT_SUGGESTIONS_SEARCH = {
@@ -472,9 +478,37 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
 
 export function DashboardPage() {
   const { language, t } = useSession();
+  const queryClient = useQueryClient();
+  const [uploadOpen, setUploadOpen] = useState(false);
+
   const query = useQuery({
     queryKey: ["dashboard"],
     queryFn: api.getDashboard,
+  });
+
+  const pauseQuery = useQuery({
+    queryKey: ["queue-pause"],
+    queryFn: api.getQueuePause,
+    retry: false,
+  });
+
+  const resumeMutation = useMutation({
+    mutationFn: () => api.setQueuePause({ paused: false }),
+    onSuccess: async (nextState) => {
+      queryClient.setQueryData(["queue-pause"], {
+        paused: nextState.paused,
+        paused_until: nextState.paused_until,
+        indefinite: nextState.indefinite,
+      });
+      tgToast.success(t("toastPostingResumed"));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["queue-pause"] }),
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+      ]);
+    },
+    onError: (error: Error) => {
+      tgToast.error(t("toastActionFailed"), { description: error.message });
+    },
   });
 
   const eventDayGroups = useMemo(
@@ -611,6 +645,15 @@ export function DashboardPage() {
               <span>{t("queue")}</span>
             </Link>
             <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setUploadOpen(true)}
+            >
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              <span>{t("uploadMedia")}</span>
+            </Button>
+            <Button
               variant="ghost"
               size="sm"
               disabled={query.isFetching}
@@ -630,6 +673,58 @@ export function DashboardPage() {
       />
 
       <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
+        {pauseQuery.data?.paused ? (
+          <div
+            role="status"
+            data-testid="dashboard-pause-banner"
+            className="weba-glass-island flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-warning/30 px-4 py-3 sm:px-5"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <TelegramAvatar
+                icon={PauseCircle}
+                color="amber"
+                size="sm"
+                className="h-9 w-9 shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="text-[13.5px] font-semibold text-text">
+                  {t("autoPostingStatus")}
+                </p>
+                <p className="truncate text-xs text-warning-ink">
+                  {pauseQuery.data.indefinite || !pauseQuery.data.paused_until
+                    ? t("autoPostingPausedIndefinite")
+                    : t("autoPostingPausedUntil", {
+                        time: formatDisplayDate(
+                          new Date(
+                            pauseQuery.data.paused_until * 1000,
+                          ).toISOString(),
+                        ),
+                      })}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to="/queue"
+                search={DEFAULT_PAGINATED_SEARCH}
+                className={buttonClasses({ variant: "outline", size: "sm" })}
+              >
+                <span>{t("queue")}</span>
+              </Link>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                disabled={resumeMutation.isPending}
+                onClick={() => resumeMutation.mutate()}
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("resumePosting")}</span>
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         {/* Telegram Web A Liquid Glass folder islands over wallpaper */}
         <section aria-label={t("operationalKpis")}>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
@@ -925,6 +1020,12 @@ export function DashboardPage() {
           </section>
         </div>
       </div>
+
+      <UploadMediaDialog
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        defaultDestination="posts"
+      />
     </div>
   );
 }

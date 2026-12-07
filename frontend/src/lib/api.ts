@@ -31,6 +31,7 @@ export interface MediaAsset {
   path: string;
   name: string;
   url: string;
+  poster_url?: string | null;
   mime_type?: string | null;
   kind: "image" | "video";
   caption?: string | null;
@@ -40,6 +41,8 @@ export interface MediaAsset {
   trashed_at?: string | null;
   expires_at?: string | null;
 }
+
+export type MediaItem = MediaAsset;
 
 export interface MediaGroup {
   items: MediaAsset[];
@@ -62,12 +65,15 @@ export interface PaginatedResponse<T> {
   total_items: number;
 }
 
+export type PostsAgeFilter = "all" | "24h" | "7d" | "30d" | "older_30d";
+
 export interface PostsFilters {
   q: string;
   kind: "all" | "image" | "video";
   layout: "all" | "single" | "group";
   source: string;
   sort: "newest" | "oldest";
+  age?: PostsAgeFilter;
 }
 
 export interface PostsFiltersPayload extends PostsFilters {
@@ -93,6 +99,7 @@ export interface QueueItem {
   path: string;
   name: string;
   url: string;
+  poster_url?: string | null;
   mime_type?: string | null;
   kind: "image" | "video";
   caption?: string | null;
@@ -100,6 +107,38 @@ export interface QueueItem {
   source?: string | null;
   scheduled_at: string;
   scheduled_ts: number;
+}
+
+export interface QueuePauseState {
+  paused: boolean;
+  paused_until: number | null;
+  indefinite: boolean;
+}
+
+export interface QueuePauseUpdatePayload {
+  paused: boolean;
+  duration_hours?: number | null;
+  until_tomorrow?: boolean;
+  indefinite?: boolean;
+}
+
+export interface PurgeStalePostsResponse {
+  status: string;
+  trashed_count: number;
+  older_than_days: number;
+}
+
+export interface UploadMediaResponse {
+  status: string;
+  path: string;
+  kind: "image" | "video";
+  destination: string;
+}
+
+export interface WatermarkUploadResponse {
+  status: string;
+  path: string;
+  target: string;
 }
 
 export interface StreamSnapshot {
@@ -249,6 +288,7 @@ export interface StatsPayload {
   error_rate_24h: number;
   publish_per_approval_24h: number;
   deliveries_per_post_24h: number;
+  filtered_ads?: number;
   telegram_channel_analytics?: {
     fetched_at: string;
     expires_at: string;
@@ -354,6 +394,25 @@ export interface EditableAppConfig {
   schedule: {
     quiet_hours_start: number;
     quiet_hours_end: number;
+    interval_minutes: number;
+    jitter_minutes: number;
+    low_queue_threshold: number;
+    low_queue_alert_enabled: boolean;
+  };
+  filter: {
+    enabled: boolean;
+    stop_words: string[];
+    stop_regex: string;
+    skip_links: boolean;
+    skip_buttons: boolean;
+    skip_erid: boolean;
+  };
+  deduplication: {
+    enabled: boolean;
+    hamming_threshold: number;
+  };
+  backlog: {
+    auto_trash_days: number;
   };
   analytics: {
     enabled: boolean;
@@ -417,6 +476,25 @@ export interface ConfigSettingsUpdatePayload {
   schedule?: {
     quiet_hours_start?: number;
     quiet_hours_end?: number;
+    interval_minutes?: number;
+    jitter_minutes?: number;
+    low_queue_threshold?: number;
+    low_queue_alert_enabled?: boolean;
+  };
+  filter?: {
+    enabled?: boolean;
+    stop_words?: string[];
+    stop_regex?: string;
+    skip_links?: boolean;
+    skip_buttons?: boolean;
+    skip_erid?: boolean;
+  };
+  deduplication?: {
+    enabled?: boolean;
+    hamming_threshold?: number;
+  };
+  backlog?: {
+    auto_trash_days?: number;
   };
   analytics?: {
     enabled?: boolean;
@@ -508,7 +586,9 @@ async function apiRequest<T>(
   init?: RequestInit,
 ): Promise<T> {
   const headers = new Headers(init?.headers);
-  if (!headers.has("Content-Type")) {
+  const isFormData =
+    typeof FormData !== "undefined" && init?.body instanceof FormData;
+  if (!isFormData && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -577,8 +657,16 @@ export const api = {
     if (filters?.sort) {
       params.set("sort", filters.sort);
     }
+    if (filters?.age && filters.age !== "all") {
+      params.set("age", filters.age);
+    }
     return apiRequest<PostsResponse>(`/api/posts?${params.toString()}`);
   },
+  purgeStalePosts: (older_than_days: number) =>
+    apiRequest<PurgeStalePostsResponse>("/api/posts/purge-stale", {
+      method: "POST",
+      body: JSON.stringify({ older_than_days }),
+    }),
   getBatch: (page: number) =>
     apiRequest<PaginatedResponse<MediaGroup>>(`/api/batch?page=${page}`),
   getTrash: (page: number) =>
@@ -612,6 +700,13 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  uploadWatermark: (formData: FormData) =>
+    apiRequest<WatermarkUploadResponse>("/api/settings/watermark", {
+      method: "POST",
+      body: formData,
+    }),
+  getWatermarkAssetUrl: (kind: "image" | "video", cacheBust?: number) =>
+    `/api/settings/watermark/asset?kind=${kind}${cacheBust ? `&t=${cacheBust}` : ""}`,
   runJob: (jobName: string) =>
     apiRequest<JobRecord>(`/api/jobs/${jobName}/run`, {
       method: "POST",
@@ -666,6 +761,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+  scheduleAllBatch: () =>
+    apiRequest<{ status: string; scheduled_count: number }>(
+      "/api/batch/schedule-all",
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    ),
+  uploadMedia: (formData: FormData) =>
+    apiRequest<UploadMediaResponse>("/api/upload", {
+      method: "POST",
+      body: formData,
+    }),
   manualSchedule: (payload: {
     scheduled_at: string;
     origin: string;
@@ -688,6 +796,17 @@ export const api = {
     apiRequest<{ status: string }>("/api/queue/unschedule", {
       method: "POST",
       body: JSON.stringify({ path }),
+    }),
+  getQueuePause: () => apiRequest<QueuePauseState>("/api/queue/pause"),
+  setQueuePause: (payload: QueuePauseUpdatePayload) =>
+    apiRequest<{ status: string } & QueuePauseState>("/api/queue/pause", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  reorderQueue: (paths: string[]) =>
+    apiRequest<{ status: string; count: number }>("/api/queue/reorder", {
+      method: "POST",
+      body: JSON.stringify({ paths }),
     }),
   restoreTrash: (paths: string[]) =>
     apiRequest<{ status: string; restored: number }>("/api/trash/restore", {

@@ -367,4 +367,55 @@ describe("MediaGroupCard", () => {
       });
     }
   });
+
+  it("renders video poster and preload='none' when poster_url is provided, and falls back to preload='metadata'", () => {
+    const { container, rerender } = render(
+      <MediaGroupCard
+        group={{
+          items: [
+            {
+              path: "videos/poster-clip.mp4",
+              name: "poster-clip.mp4",
+              url: "https://example.com/poster-clip.mp4",
+              poster_url: "/media/posters/poster-clip.webp",
+              kind: "video",
+            },
+          ],
+          count: 1,
+          is_group: false,
+          caption: "With poster",
+        }}
+      />,
+    );
+
+    const videoWithPoster = container.querySelector("video") as HTMLVideoElement;
+    expect(videoWithPoster).toHaveAttribute(
+      "poster",
+      "/media/posters/poster-clip.webp",
+    );
+    expect(videoWithPoster).toHaveAttribute("preload", "none");
+
+    rerender(
+      <MediaGroupCard
+        group={{
+          items: [
+            {
+              path: "videos/no-poster-clip.mp4",
+              name: "no-poster-clip.mp4",
+              url: "https://example.com/no-poster-clip.mp4",
+              poster_url: null,
+              kind: "video",
+            },
+          ],
+          count: 1,
+          is_group: false,
+          caption: "Without poster",
+        }}
+      />,
+    );
+
+    const videoWithoutPoster = container.querySelector("video") as HTMLVideoElement;
+    expect(videoWithoutPoster).not.toHaveAttribute("poster");
+    expect(videoWithoutPoster).toHaveAttribute("preload", "metadata");
+  });
 });

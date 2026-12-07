@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   keepPreviousData,
+  useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -18,6 +19,7 @@ import {
   Search,
   Send,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import type { CaptionSavePayload } from "@/components/media/CaptionEditor";
@@ -27,7 +29,20 @@ import {
   TelegramInlineRow,
 } from "@/components/media/MediaGroupCard";
 import { SelectionActionBar } from "@/components/media/SelectionActionBar";
+import { UploadMediaDialog } from "@/components/media/UploadMediaDialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/AlertDialog";
 import { Button } from "@/components/ui/Button";
+import { buttonClasses } from "@/components/ui/button-styles";
 import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
@@ -40,6 +55,7 @@ import {
   api,
   type BulkActionResponse,
   type MediaGroup,
+  type PostsAgeFilter,
   type PostsFilters,
 } from "@/lib/api";
 import {
@@ -58,6 +74,7 @@ import {
   scaleDashboardDeltas,
   useOptimisticModeration,
 } from "@/lib/optimistic-moderation";
+import { tgToast } from "@/lib/telegram-toast";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { postsRoute } from "@/router";
@@ -85,6 +102,19 @@ const LAYOUT_OPTIONS: ReadonlyArray<{
   { value: "single", labelKey: "singlePosts" },
   { value: "group", labelKey: "groupedPosts" },
 ];
+
+const AGE_OPTIONS: ReadonlyArray<{
+  value: PostsAgeFilter;
+  labelKey: TranslationKey;
+}> = [
+  { value: "all", labelKey: "ageAll" },
+  { value: "24h", labelKey: "age24h" },
+  { value: "7d", labelKey: "age7d" },
+  { value: "30d", labelKey: "age30d" },
+  { value: "older_30d", labelKey: "ageOlder30d" },
+];
+
+const STALE_DAY_PRESETS = [7, 14, 30, 60] as const;
 
 const SHORTCUT_ITEMS: ReadonlyArray<{
   keys: string[];
@@ -155,6 +185,8 @@ export function PostsPage() {
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
   const [editingGroupKey, setEditingGroupKey] = useState<string | null>(null);
   const [lightboxGroupKey, setLightboxGroupKey] = useState<string | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [purgeDays, setPurgeDays] = useState<number>(30);
   const lastRefillKeyRef = useRef<string>("");
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
 
@@ -188,6 +220,7 @@ export function PostsPage() {
       search.layout,
       search.source,
       search.sort,
+      search.age,
     ],
     queryFn: () =>
       api.getPosts(search.page, {
@@ -196,8 +229,32 @@ export function PostsPage() {
         layout: search.layout,
         source: search.source,
         sort: search.sort,
+        ...(search.age !== "all" ? { age: search.age } : {}),
       }),
     placeholderData: keepPreviousData,
+  });
+
+  const purgeStaleMutation = useMutation({
+    mutationFn: (days: number) => api.purgeStalePosts(days),
+    onSuccess: async (result) => {
+      if (result.trashed_count > 0) {
+        tgToast.action(t("purgeStaleSuccess", { count: result.trashed_count }), {
+          intent: "reject",
+        });
+      } else {
+        tgToast.info(t("purgeStaleNone", { days: result.older_than_days }));
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["posts"] }),
+        queryClient.invalidateQueries({ queryKey: ["trash"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["swipe-review"] }),
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+      ]);
+    },
+    onError: (error: Error) => {
+      tgToast.error(t("toastActionFailed"), { description: error.message });
+    },
   });
 
   // Sync URL when server clamps page number after filtering or moderating
@@ -519,7 +576,8 @@ export function PostsPage() {
       search.kind !== "all" ||
       search.layout !== "all" ||
       search.source !== "all" ||
-      search.sort !== "newest",
+      search.sort !== "newest" ||
+      search.age !== "all",
   );
 
   const updateFilter = <K extends keyof PostsFilters>(
@@ -541,6 +599,7 @@ export function PostsPage() {
         layout: "all",
         source: "all",
         sort: "newest",
+        age: "all",
       },
     });
   };
@@ -728,6 +787,95 @@ export function PostsPage() {
             </Popover>
 
             <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => setUploadOpen(true)}
+            >
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              <span>{t("uploadMedia")}</span>
+            </Button>
+
+            <AlertDialog>
+              <AlertDialogTrigger
+                disabled={purgeStaleMutation.isPending}
+                className={buttonClasses({ variant: "outline", size: "sm" })}
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                <span>{t("purgeStale")}</span>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{t("purgeStaleTitle")}</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t("purgeStaleDescription")}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+
+                <div className="mt-4 space-y-3">
+                  <div
+                    role="group"
+                    aria-label={t("purgeStaleDaysLabel")}
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    {STALE_DAY_PRESETS.map((days) => {
+                      const active = purgeDays === days;
+                      return (
+                        <button
+                          key={days}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setPurgeDays(days)}
+                          className={cn(
+                            "tap-pressable inline-flex h-8 cursor-pointer items-center justify-center rounded-full px-3 text-xs font-semibold tabular-nums transition-colors duration-150",
+                            active
+                              ? "bg-[#3390EC] text-white dark:bg-[#8774E1]"
+                              : "bg-black/[0.06] text-text hover:bg-black/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]",
+                          )}
+                        >
+                          {t("purgeStaleDaysOption", { days })}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <label className="flex items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-text-secondary">
+                      {t("purgeStaleDaysLabel")}
+                    </span>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      aria-label={t("purgeStaleDaysLabel")}
+                      value={purgeDays}
+                      onChange={(event) => {
+                        const val = Number(event.target.value);
+                        if (!Number.isNaN(val)) {
+                          setPurgeDays(Math.max(1, Math.min(3650, Math.round(val))));
+                        }
+                      }}
+                      className="h-8 w-24 text-center font-mono text-xs tabular-nums"
+                    />
+                  </label>
+                </div>
+
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={purgeStaleMutation.isPending}>
+                    {t("cancel")}
+                  </AlertDialogCancel>
+                  <AlertDialogAction
+                    variant="danger"
+                    disabled={purgeStaleMutation.isPending || purgeDays < 1}
+                    onClick={() => purgeStaleMutation.mutate(purgeDays)}
+                  >
+                    {t("purgeStaleConfirm")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+
+            <Button
               variant="outline"
               size="sm"
               disabled={query.isFetching}
@@ -908,6 +1056,33 @@ export function PostsPage() {
               />
             </div>
 
+            {/* Age filter pills */}
+            <div
+              role="group"
+              aria-label={t("ageFilter")}
+              className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
+            >
+              {AGE_OPTIONS.map((option) => {
+                const active = search.age === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updateFilter("age", option.value)}
+                    className={cn(
+                      "tap-pressable inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-2.5 text-xs font-medium transition-colors duration-150",
+                      active
+                        ? "bg-surface text-tg-link shadow-[0_1px_3px_rgba(0,0,0,0.1)] dark:bg-white/[0.14] dark:text-white"
+                        : "text-text/75 hover:text-text",
+                    )}
+                  >
+                    {t(option.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+
             {hasActiveFilters ? (
               <Button
                 variant="ghost"
@@ -1085,6 +1260,12 @@ export function PostsPage() {
           className="weba-glass rounded-[22px] px-4 py-2.5"
         />
       </div>
+
+      <UploadMediaDialog
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        defaultDestination="posts"
+      />
     </div>
   );
 }
