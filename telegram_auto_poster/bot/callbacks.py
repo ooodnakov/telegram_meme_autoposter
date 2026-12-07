@@ -429,7 +429,12 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
             # 1. Find next available slot (refresh scheduled posts each time)
             scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
             next_slot = find_next_available_slot(
-                now, scheduled_posts, quiet_start, quiet_end
+                now,
+                scheduled_posts,
+                quiet_start,
+                quiet_end,
+                interval_minutes=CONFIG.schedule.interval_minutes,
+                jitter_minutes=CONFIG.schedule.jitter_minutes,
             )
             now = next_slot
 

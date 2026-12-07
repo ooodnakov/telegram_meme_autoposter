@@ -79,6 +79,7 @@ class MediaStats:
                 "scheduled_posts",
                 "rescheduled_posts",
                 "unscheduled_posts",
+                "filtered_ads",
             ]
             cls._instance.processing_histogram_bounds = (1.0, 2.0, 5.0, 10.0)
             cls._instance.processing_histogram_labels = (
@@ -319,6 +320,12 @@ class MediaStats:
         """Record that an update was dropped due to rate limiting."""
         await self._increment("rate_limit_drops")
         await self._increment("rate_limit_drops", scope="total")
+
+    async def record_filtered_ad(self, *, source: str | None = None) -> None:
+        """Record that an incoming post was skipped by the anti-ad content filter."""
+        del source
+        await self._increment("filtered_ads")
+        await self._increment("filtered_ads", scope="total")
 
     async def record_error(self, error_type: str, error_message: str) -> None:
         """Record an error occurrence by ``error_type``."""
@@ -684,6 +691,7 @@ class MediaStats:
                 f"{daily.get('photos_rejected', 0)} photos, {daily.get('videos_rejected', 0)} videos",
             ),
             fmt("📦", "Batches Sent", daily.get("batch_sent", 0)),
+            fmt("🛡️", "Filtered Ads", daily.get("filtered_ads", 0)),
             fmt("📈", "Approval Rate", f"{approval_24h:.1f}%"),
             fmt("✨", "Success Rate", f"{success_24h:.1f}%"),
             fmt("🛑", "Errors", errors_24h),
@@ -719,6 +727,7 @@ class MediaStats:
                 f"{total.get('photos_rejected', 0)} photos, {total.get('videos_rejected', 0)} videos",
             ),
             fmt("📦", "Batches Sent", total.get("batch_sent", 0)),
+            fmt("🛡️", "Filtered Ads", total.get("filtered_ads", 0)),
             fmt("📈", "Approval Rate", f"{approval_total:.1f}%"),
             fmt("🛑", "Errors", errors_total),
             fmt("🗃️", "List Operations", total.get("list_operations", 0)),

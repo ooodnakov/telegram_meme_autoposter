@@ -15,6 +15,7 @@ services:
       - ${SESSION_FILE:-./telegram.session}:/workspace/${SESSION_NAME:-telegram.session}
       - ./wm.png:/workspace/wm.png:ro
       - ./wm.jpg:/workspace/wm.jpg:ro
+      - ./watermarks:/workspace/watermarks
     env_file: .env
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${WEB_PORT:-8000}/health >/dev/null"]

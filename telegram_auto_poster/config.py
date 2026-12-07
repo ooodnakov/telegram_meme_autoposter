@@ -64,6 +64,34 @@ class ScheduleConfig(BaseModel):
 
     quiet_hours_start: int = Field(default=22, ge=0, le=23)
     quiet_hours_end: int = Field(default=10, ge=0, le=23)
+    interval_minutes: int = Field(default=60, ge=5, le=1440)
+    jitter_minutes: int = Field(default=0, ge=0, le=60)
+    low_queue_threshold: int = Field(default=3, ge=0, le=100)
+    low_queue_alert_enabled: bool = True
+
+
+class FilterConfig(BaseModel):
+    """Anti-ad and spam content filtering configuration."""
+
+    enabled: bool = False
+    stop_words: list[str] = Field(default_factory=list)
+    stop_regex: str = ""
+    skip_links: bool = False
+    skip_buttons: bool = False
+    skip_erid: bool = True
+
+
+class DeduplicationConfig(BaseModel):
+    """Perceptual media deduplication settings."""
+
+    enabled: bool = True
+    hamming_threshold: int = Field(default=5, ge=0, le=32)
+
+
+class BacklogConfig(BaseModel):
+    """Pending backlog retention configuration."""
+
+    auto_trash_days: int = Field(default=0, ge=0, le=3650)
 
 
 class AnalyticsConfig(BaseModel):
@@ -177,6 +205,9 @@ class Config(BaseModel):
     web: WebConfig
     chats: ChatsConfig
     schedule: ScheduleConfig = ScheduleConfig()
+    filter: FilterConfig = FilterConfig()
+    deduplication: DeduplicationConfig = DeduplicationConfig()
+    backlog: BacklogConfig = BacklogConfig()
     analytics: AnalyticsConfig = AnalyticsConfig()
     trash: TrashConfig = TrashConfig()
     minio: MinioConfig = MinioConfig()
@@ -207,6 +238,19 @@ ENV_MAP: dict[str, tuple[str, str | None]] = {
     "CHATS_LUBA_CHAT": ("chats", "luba_chat"),
     "SCHEDULE_QUIET_HOURS_START": ("schedule", "quiet_hours_start"),
     "SCHEDULE_QUIET_HOURS_END": ("schedule", "quiet_hours_end"),
+    "SCHEDULE_INTERVAL_MINUTES": ("schedule", "interval_minutes"),
+    "SCHEDULE_JITTER_MINUTES": ("schedule", "jitter_minutes"),
+    "SCHEDULE_LOW_QUEUE_THRESHOLD": ("schedule", "low_queue_threshold"),
+    "SCHEDULE_LOW_QUEUE_ALERT_ENABLED": ("schedule", "low_queue_alert_enabled"),
+    "FILTER_ENABLED": ("filter", "enabled"),
+    "FILTER_STOP_WORDS": ("filter", "stop_words"),
+    "FILTER_STOP_REGEX": ("filter", "stop_regex"),
+    "FILTER_SKIP_LINKS": ("filter", "skip_links"),
+    "FILTER_SKIP_BUTTONS": ("filter", "skip_buttons"),
+    "FILTER_SKIP_ERID": ("filter", "skip_erid"),
+    "DEDUPLICATION_ENABLED": ("deduplication", "enabled"),
+    "DEDUPLICATION_HAMMING_THRESHOLD": ("deduplication", "hamming_threshold"),
+    "BACKLOG_AUTO_TRASH_DAYS": ("backlog", "auto_trash_days"),
     "ANALYTICS_ENABLED": ("analytics", "enabled"),
     "ANALYTICS_REFRESH_INTERVAL_MINUTES": (
         "analytics",
@@ -265,6 +309,9 @@ def _parse_config_parser(parser: configparser.ConfigParser) -> dict[str, Any]:
         "Telegram": ("telegram", TelegramConfig),
         "Web": ("web", WebConfig),
         "Schedule": ("schedule", ScheduleConfig),
+        "Filter": ("filter", FilterConfig),
+        "Deduplication": ("deduplication", DeduplicationConfig),
+        "Backlog": ("backlog", BacklogConfig),
         "Analytics": ("analytics", AnalyticsConfig),
         "Trash": ("trash", TrashConfig),
         "Minio": ("minio", MinioConfig),
@@ -283,7 +330,9 @@ def _parse_config_parser(parser: configparser.ConfigParser) -> dict[str, Any]:
                 if not parser.has_option(section_name, field):
                     continue
                 value = parser.get(section_name, field)
-                if section_name == "Telegram" and field == "target_channels":
+                if (section_name == "Telegram" and field == "target_channels") or (
+                    section_name == "Filter" and field == "stop_words"
+                ):
                     section_data[field] = [
                         c.strip() for c in value.split(",") if c.strip()
                     ]
@@ -359,7 +408,7 @@ def _load_env() -> dict[str, Any]:
             env_data[section] = value
             continue
         env_section = env_data.setdefault(section, {})
-        if field in {"selected_chats", "target_channels"}:
+        if field in {"selected_chats", "target_channels", "stop_words"}:
             env_section[field] = [x.strip() for x in value.split(",") if x.strip()]
         elif field == "admin_ids":
             parsed_ids = [int(x.strip()) for x in value.split(",") if x.strip()]

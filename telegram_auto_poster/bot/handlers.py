@@ -18,7 +18,11 @@ from telegram_auto_poster.config import (
     VIDEOS_PATH,
 )
 from telegram_auto_poster.media.photo import add_watermark_to_image
-from telegram_auto_poster.media.video import add_watermark_to_video
+from telegram_auto_poster.media.video import (
+    add_watermark_to_video,
+    generate_video_poster,
+    video_poster_object_name,
+)
 from telegram_auto_poster.utils.caption import extract_ocr_text
 from telegram_auto_poster.utils.deduplication import (
     calculate_image_hash,
@@ -177,7 +181,16 @@ async def handle_media_type(
         )
 
         media_hash = await asyncio.to_thread(hash_function, temp_path)
-        if media_hash and await asyncio.to_thread(is_duplicate_hash, media_hash):
+        dedup_cfg = CONFIG.deduplication
+        if (
+            dedup_cfg.enabled
+            and media_hash
+            and await asyncio.to_thread(
+                is_duplicate_hash,
+                media_hash,
+                threshold=dedup_cfg.hamming_threshold,
+            )
+        ):
             logger.info(
                 f"Duplicate {media_type} detected, hash: {media_hash}. Skipping."
             )
@@ -510,6 +523,25 @@ async def process_photo(
     return False
 
 
+async def _upload_video_poster(video_path: str, video_object_name: str) -> None:
+    """Best-effort generate and upload a WebP poster for a processed video."""
+    temp_poster_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".webp") as tmp_poster:
+            temp_poster_path = tmp_poster.name
+        generated = await generate_video_poster(video_path, temp_poster_path)
+        if not generated:
+            return
+        poster_object = video_poster_object_name(video_object_name)
+        await storage.upload_file(generated, BUCKET_MAIN, poster_object)
+    except Exception as exc:
+        logger.warning(
+            f"Failed to generate or upload poster for {video_object_name}: {exc}"
+        )
+    finally:
+        cleanup_temp_file(temp_poster_path)
+
+
 async def process_video(
     custom_text: str,
     input_path: str,
@@ -558,6 +590,8 @@ async def process_video(
                 "processing", f"Processed video not found: {processed_name}"
             )
             raise MinioError(f"Processed video not found in MinIO: {processed_name}")
+
+        await _upload_video_poster(input_path, f"{VIDEOS_PATH}/{processed_name}")
 
         async def _send(
             media_file: IO[bytes], caption: str, keyboard: object
@@ -651,6 +685,10 @@ async def process_media_group(
                 media_hash=item_hash,
                 group_id=group_id,
             )
+            if media_type == "video":
+                await _upload_video_poster(
+                    input_path, f"{VIDEOS_PATH}/{processed_name}"
+                )
             processing_time = time.time() - start_time
             await stats.record_processed(media_type, processing_time)
             processed.append((processed_name, media_type))

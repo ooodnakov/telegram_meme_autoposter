@@ -206,3 +206,96 @@ async def test_handle_video_wrapper(mocker: MockerFixture, mock_config):
     handle_media_type_mock.assert_awaited_once_with(
         "update", "context", 1, "video", ".mp4", handlers.calculate_video_hash
     )
+
+
+@pytest.mark.asyncio
+async def test_handle_media_type_passes_hamming_threshold_and_respects_disabled(
+    mocker: MockerFixture, mock_config
+):
+    msg = SimpleNamespace(
+        message_id=91,
+        photo=[SimpleNamespace(file_id="fid")],
+        reply_text=mocker.AsyncMock(),
+    )
+    update = SimpleNamespace(
+        message=msg,
+        effective_user=SimpleNamespace(id=7, username="alice"),
+        effective_chat=SimpleNamespace(id=7, username="alice"),
+    )
+    file_obj = SimpleNamespace(download_to_drive=mocker.AsyncMock())
+    context = SimpleNamespace(
+        bot=SimpleNamespace(get_file=mocker.AsyncMock(return_value=file_obj)),
+        bot_data={"chat_id": 1},
+        application=SimpleNamespace(bot_data={"chat_id": 1}),
+    )
+    process_mock = mocker.AsyncMock(return_value=True)
+    mocker.patch.dict(
+        handlers.MEDIA_TYPE_CONFIG,
+        {
+            "photo": {
+                "get_file_id": lambda m: m.photo[-1].file_id,
+                "process_func": process_mock,
+            }
+        },
+    )
+    mocker.patch.object(handlers.CONFIG.deduplication, "enabled", True)
+    mocker.patch.object(handlers.CONFIG.deduplication, "hamming_threshold", 7)
+    dup_mock = mocker.patch.object(handlers, "is_duplicate_hash", return_value=True)
+
+    await handlers.handle_media_type(
+        update, context, 7, "photo", ".jpg", lambda _p: "hash_x"
+    )
+    dup_mock.assert_called_once_with("hash_x", threshold=7)
+    process_mock.assert_not_awaited()
+
+    dup_mock.reset_mock()
+    mocker.patch.object(handlers.CONFIG.deduplication, "enabled", False)
+    await handlers.handle_media_type(
+        update, context, 7, "photo", ".jpg", lambda _p: "hash_x"
+    )
+    dup_mock.assert_not_called()
+    process_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_process_video_uploads_poster_and_handles_none_gracefully(
+    tmp_path, mocker: MockerFixture, mock_config
+):
+    poster_file = tmp_path / "poster.webp"
+    poster_file.write_bytes(b"RIFFwebp")
+
+    mocker.patch.object(handlers, "add_watermark_to_video", new=mocker.AsyncMock())
+    mocker.patch.object(handlers.stats, "record_processed", new=mocker.AsyncMock())
+    mocker.patch.object(
+        handlers.storage, "file_exists", new=mocker.AsyncMock(return_value=True)
+    )
+    mocker.patch.object(
+        handlers, "_send_to_review", new=mocker.AsyncMock(return_value=True)
+    )
+    upload_mock = mocker.patch.object(
+        handlers.storage, "upload_file", new=mocker.AsyncMock(return_value=True)
+    )
+    gen_poster = mocker.patch.object(
+        handlers,
+        "generate_video_poster",
+        new=mocker.AsyncMock(return_value=str(poster_file)),
+    )
+    cleanup_mock = mocker.patch.object(handlers, "cleanup_temp_file")
+
+    app = SimpleNamespace(bot=mocker.AsyncMock(), bot_data={})
+    ok = await handlers.process_video("New post", "/tmp/in.mp4", "clip.mp4", 1, app)
+    assert ok is True
+    gen_poster.assert_awaited_once()
+    upload_mock.assert_awaited_once_with(
+        str(poster_file), handlers.BUCKET_MAIN, "posters/processed_clip.webp"
+    )
+    assert cleanup_mock.call_count >= 1
+
+    # When poster generation returns None, ingestion still succeeds without uploading poster
+    upload_mock.reset_mock()
+    gen_poster.return_value = None
+    ok_no_poster = await handlers.process_video(
+        "New post", "/tmp/in.mp4", "clip2.mp4", 1, app
+    )
+    assert ok_no_poster is True
+    upload_mock.assert_not_awaited()

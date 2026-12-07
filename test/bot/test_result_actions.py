@@ -1,3 +1,4 @@
+import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -121,6 +122,44 @@ async def test_schedule_callback_attaches_result_keyboard(mocker: MockerFixture)
     assert first_row[1].callback_data.startswith(f"{CALLBACK_RESCHEDULE}:")
     assert markup.inline_keyboard[-1][0].text == "Scheduled posts"
     assert not callbacks._IN_FLIGHT_KEYS
+
+
+@pytest.mark.asyncio
+async def test_schedule_callback_forwards_interval_and_jitter(mocker: MockerFixture):
+    query = _query(
+        mocker,
+        CALLBACK_SCHEDULE,
+        caption="New post found\nphotos/processed_slot.jpg",
+    )
+    context = _context(mocker)
+
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks._add_media_hash", new=mocker.AsyncMock()
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.db.get_scheduled_posts", return_value=[]
+    )
+    mocker.patch("telegram_auto_poster.bot.callbacks.db.add_scheduled_post")
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.stats.record_scheduled",
+        new=mocker.AsyncMock(),
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.storage.move_file",
+        new=mocker.AsyncMock(return_value=True),
+    )
+    mocker.patch.object(callbacks.CONFIG.schedule, "interval_minutes", 45)
+    mocker.patch.object(callbacks.CONFIG.schedule, "jitter_minutes", 12)
+    slot_mock = mocker.patch(
+        "telegram_auto_poster.bot.callbacks.find_next_available_slot",
+        return_value=datetime.datetime(2026, 4, 1, 12, 0, tzinfo=datetime.UTC),
+    )
+
+    await schedule_callback(_update(query), context)
+
+    slot_mock.assert_called_once()
+    assert slot_mock.call_args.kwargs["interval_minutes"] == 45
+    assert slot_mock.call_args.kwargs["jitter_minutes"] == 12
 
 
 @pytest.mark.asyncio

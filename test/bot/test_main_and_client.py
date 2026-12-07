@@ -451,3 +451,144 @@ async def test_client_start_parses_numeric_peer_and_cancels_analytics_task_on_ca
 
     assert seen_peers == [-1001234567890, "@source_ch"]
     assert analytics_cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_client_filters_ads_in_message_and_album_before_download(
+    mocker: MockerFixture,
+):
+    """Wave 2: Content filter blocks ad messages/albums before downloading and increments filtered_ads."""
+    cfg = _make_config()
+    cfg.filter.enabled = True
+    cfg.filter.skip_erid = True
+    cfg.filter.skip_buttons = True
+    cfg.filter.skip_links = True
+    cfg.filter.stop_words = ["casino"]
+
+    fake_tl = SimpleNamespace(download_media=mocker.AsyncMock())
+    mocker.patch(
+        "telegram_auto_poster.client.client.TelegramClient", return_value=fake_tl
+    )
+    mocker.patch("telegram_auto_poster.client.client.CONFIG", cfg)
+    client = TelegramMemeClient(SimpleNamespace(bot_data={}), cfg)
+    client._selected_chat_ids = {-1001234567890, 1001234567890}
+    mocker.patch.object(client, "_refresh_selected_chats", new=mocker.AsyncMock())
+
+    rec_filtered = mocker.patch(
+        "telegram_auto_poster.client.client.stats_module.stats.record_filtered_ad",
+        new=mocker.AsyncMock(),
+    )
+    download_spy = mocker.spy(client, "_download_media")
+
+    # 1. Single message with erid marker
+    erid_event = SimpleNamespace(
+        chat_id=-1001234567890,
+        id=10,
+        chat=SimpleNamespace(id=-1001234567890, username="ad_src"),
+        message=SimpleNamespace(
+            id=10,
+            grouped_id=None,
+            message="Реклама erid: 2Vtzqabc",
+            entities=[],
+            reply_markup=None,
+            media=tl_types.MessageMediaPhoto(photo=SimpleNamespace(id=10)),
+        ),
+    )
+    await client._handle_new_message_event(erid_event)
+
+    # 2. Single message with hidden MessageEntityTextUrl link
+    hidden_link_event = SimpleNamespace(
+        chat_id=-1001234567890,
+        id=11,
+        chat=SimpleNamespace(id=-1001234567890, username="ad_src"),
+        message=SimpleNamespace(
+            id=11,
+            grouped_id=None,
+            message="Tap here",
+            entities=[
+                tl_types.MessageEntityTextUrl(
+                    offset=0, length=8, url="https://promo.example"
+                )
+            ],
+            reply_markup=None,
+            media=tl_types.MessageMediaPhoto(photo=SimpleNamespace(id=11)),
+        ),
+    )
+    await client._handle_new_message_event(hidden_link_event)
+
+    # 3. Album with inline button on one of the messages
+    album_event = SimpleNamespace(
+        chat_id=-1001234567890,
+        grouped_id=777,
+        chat=SimpleNamespace(id=-1001234567890, username="ad_src"),
+        messages=[
+            SimpleNamespace(
+                id=12,
+                message="Clean part",
+                entities=[],
+                reply_markup=SimpleNamespace(rows=[]),
+                media=tl_types.MessageMediaPhoto(photo=SimpleNamespace(id=12)),
+            ),
+            SimpleNamespace(
+                id=13,
+                message="",
+                entities=[],
+                reply_markup=None,
+                media=tl_types.MessageMediaPhoto(photo=SimpleNamespace(id=13)),
+            ),
+        ],
+    )
+    await client._handle_album_event(album_event)
+
+    assert download_spy.call_count == 0
+    fake_tl.download_media.assert_not_awaited()
+    assert rec_filtered.await_count == 3
+    rec_filtered.assert_awaited_with(source="ad_src")
+
+
+@pytest.mark.asyncio
+async def test_client_dedup_respects_enabled_flag_and_hamming_threshold(
+    mocker: MockerFixture,
+):
+    """Wave 2: _compute_and_check_duplicate passes hamming_threshold and honors enabled=False."""
+    cfg = _make_config()
+    cfg.deduplication.enabled = True
+    cfg.deduplication.hamming_threshold = 9
+    mocker.patch("telegram_auto_poster.client.client.CONFIG", cfg)
+    mocker.patch(
+        "telegram_auto_poster.client.client.TelegramClient",
+        return_value=SimpleNamespace(),
+    )
+    client = TelegramMemeClient(SimpleNamespace(bot_data={}), cfg)
+
+    mocker.patch(
+        "telegram_auto_poster.client.client.calculate_image_hash",
+        return_value="abcdef01",
+    )
+    dup_mock = mocker.patch(
+        "telegram_auto_poster.client.client.is_duplicate_hash",
+        return_value=True,
+    )
+    rec_rejected = mocker.patch(
+        "telegram_auto_poster.client.client.stats_module.stats.record_rejected",
+        new=mocker.AsyncMock(),
+    )
+
+    is_dup, media_hash = await client._compute_and_check_duplicate(
+        "/tmp/p.jpg", "p.jpg", "photo", "@src", mocker.MagicMock()
+    )
+    assert is_dup is True
+    assert media_hash == "abcdef01"
+    dup_mock.assert_called_once_with("abcdef01", threshold=9)
+    rec_rejected.assert_awaited_once()
+
+    dup_mock.reset_mock()
+    rec_rejected.reset_mock()
+    cfg.deduplication.enabled = False
+    is_dup_disabled, media_hash_disabled = await client._compute_and_check_duplicate(
+        "/tmp/p.jpg", "p.jpg", "photo", "@src", mocker.MagicMock()
+    )
+    assert is_dup_disabled is False
+    assert media_hash_disabled == "abcdef01"
+    dup_mock.assert_not_called()
+    rec_rejected.assert_not_awaited()

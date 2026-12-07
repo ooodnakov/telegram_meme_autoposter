@@ -6,6 +6,7 @@ import os
 import tempfile
 import time
 import uuid
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -22,6 +23,7 @@ from telegram_auto_poster.bot.handlers import (
     process_video,
 )
 from telegram_auto_poster.config import (
+    CONFIG,
     Config,
     apply_config_to_bot_data,
     reload_config_if_changed,
@@ -32,6 +34,7 @@ from telegram_auto_poster.utils.channel_analytics import (
     mark_channel_analytics_refresh_completed,
     refresh_channel_analytics_cache,
 )
+from telegram_auto_poster.utils.content_filter import evaluate_content_filter
 from telegram_auto_poster.utils.deduplication import (
     calculate_image_hash,
     calculate_video_hash,
@@ -57,6 +60,33 @@ _IMAGE_MIME_EXTS: dict[str, str] = {
     "image/png": "png",
     "image/webp": "webp",
 }
+
+_LINK_ENTITY_TYPES: tuple[type[Any], ...] = tuple(
+    entity_type
+    for entity_type in (
+        getattr(types, "MessageEntityUrl", None),
+        getattr(types, "MessageEntityTextUrl", None),
+        getattr(types, "MessageEntityMention", None),
+    )
+    if entity_type is not None
+)
+
+
+def _extract_message_text(message: Any) -> str:
+    """Return text or caption content from a Telethon message."""
+    for attr in ("message", "raw_text", "text", "caption"):
+        value = getattr(message, attr, None)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+def _message_has_links(message: Any) -> bool:
+    """Return ``True`` when message entities contain links or mentions."""
+    entities = getattr(message, "entities", None) or []
+    if not _LINK_ENTITY_TYPES:
+        return False
+    return any(isinstance(entity, _LINK_ENTITY_TYPES) for entity in entities)
 
 
 def _parse_channel_peer(channel: str) -> int | str:
@@ -405,7 +435,16 @@ class TelegramMemeClient:
             calculate_image_hash if media_type == "photo" else calculate_video_hash
         )
         media_hash = await asyncio.to_thread(hash_func, file_path)
-        if media_hash and await asyncio.to_thread(is_duplicate_hash, media_hash):
+        dedup_cfg = CONFIG.deduplication
+        if (
+            dedup_cfg.enabled
+            and media_hash
+            and await asyncio.to_thread(
+                is_duplicate_hash,
+                media_hash,
+                threshold=dedup_cfg.hamming_threshold,
+            )
+        ):
             log.info(
                 f"Duplicate {media_type} detected from channel, hash: {media_hash}. Skipping."
             )
@@ -415,6 +454,39 @@ class TelegramMemeClient:
                 )
             return True, media_hash
         return False, media_hash
+
+    async def _filter_and_record(
+        self,
+        messages: Sequence[Any],
+        source_name: str,
+        log: "Logger",
+    ) -> bool:
+        """Evaluate incoming messages against ``CONFIG.filter`` and record drops."""
+        filter_cfg = CONFIG.filter
+        combined_text = "\n".join(
+            text for text in (_extract_message_text(msg) for msg in messages) if text
+        )
+        has_buttons = any(bool(getattr(msg, "reply_markup", None)) for msg in messages)
+        has_links = any(_message_has_links(msg) for msg in messages)
+        result = evaluate_content_filter(
+            text=combined_text or None,
+            has_buttons=has_buttons,
+            has_links=has_links,
+            enabled=filter_cfg.enabled,
+            stop_words=filter_cfg.stop_words,
+            stop_regex=filter_cfg.stop_regex,
+            skip_links=filter_cfg.skip_links,
+            skip_buttons=filter_cfg.skip_buttons,
+            skip_erid=filter_cfg.skip_erid,
+        )
+        if not result.blocked:
+            return False
+        log.info(
+            f"Filtered incoming post from {source_name} ({result.reason}). Skipping."
+        )
+        if stats_module.stats:
+            await stats_module.stats.record_filtered_ad(source=source_name)
+        return True
 
     async def _get_source_name(self, event: EventCommon) -> str:
         """Return a human-readable name for the originating chat."""
@@ -437,11 +509,16 @@ class TelegramMemeClient:
         if not await self._check_rate_limit(event.chat_id, log):
             return
 
+        source_name = await self._get_source_name(event)
+        if await self._filter_and_record(
+            getattr(event, "messages", []), source_name, log
+        ):
+            return
+
         files: list[tuple[str, str, str]] = []
         media_hashes: dict[str, str | None] = {}
         downloaded_paths: list[str] = []
         downloaded_any = False
-        source_name = await self._get_source_name(event)
         try:
             for message in event.messages:
                 log, file_info = await self._download_media(
@@ -491,9 +568,12 @@ class TelegramMemeClient:
         if not await self._check_rate_limit(event.chat_id, log):
             return
 
+        source_name = await self._get_source_name(event)
+        if await self._filter_and_record([event.message], source_name, log):
+            return
+
         path: str | None = None
         try:
-            source_name = await self._get_source_name(event)
             log, file_info = await self._download_media(
                 event.message, log, chat_id=event.chat_id
             )

@@ -3,7 +3,6 @@ import datetime
 import fakeredis.aioredis
 import pytest
 import pytest_asyncio
-
 from telegram_auto_poster.utils.db import _redis_key, _redis_meta_key
 from telegram_auto_poster.utils.stats import MediaStats
 
@@ -326,3 +325,28 @@ async def test_activity_series_and_schedule_metrics(stats_instance, mocker):
 
     delay_distribution = await stats_instance.get_schedule_delay_distribution()
     assert delay_distribution[0] == {"label": "<=5m", "count": 1}
+
+
+@pytest.mark.asyncio
+async def test_record_filtered_ad_updates_daily_total_and_report(stats_instance):
+    initial_daily = await stats_instance.get_daily_stats(reset_if_new_day=False)
+    initial_total = await stats_instance.get_total_stats()
+    assert initial_daily["filtered_ads"] == 0
+    assert initial_total["filtered_ads"] == 0
+
+    await stats_instance.record_filtered_ad(source="@spam_channel")
+    await stats_instance.record_filtered_ad()
+
+    daily = await stats_instance.get_daily_stats(reset_if_new_day=False)
+    total = await stats_instance.get_total_stats()
+    assert daily["filtered_ads"] == 2
+    assert total["filtered_ads"] == 2
+
+    report = await stats_instance.generate_stats_report(reset_daily=False)
+    assert "<b>Filtered Ads:</b> 2" in report
+
+    await stats_instance.reset_daily_stats()
+    daily_after_reset = await stats_instance.get_daily_stats(reset_if_new_day=False)
+    total_after_reset = await stats_instance.get_total_stats()
+    assert daily_after_reset["filtered_ads"] == 0
+    assert total_after_reset["filtered_ads"] == 2

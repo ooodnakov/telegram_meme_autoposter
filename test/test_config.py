@@ -478,3 +478,117 @@ def test_legacy_removed_ini_sections_are_ignored_cleanly(tmp_path, monkeypatch):
     assert conf.ocr.enabled is True
     assert conf.ocr.languages == "eng+rus"
     assert not hasattr(conf, "caption")
+
+
+def test_wave2_filter_dedup_backlog_and_schedule_defaults_ini_and_env(
+    tmp_path, monkeypatch
+):
+    from telegram_auto_poster.config import (
+        BacklogConfig,
+        DeduplicationConfig,
+        FilterConfig,
+    )
+
+    write_config(tmp_path / "config.ini", BASE_CONFIG)
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "config.ini"))
+    defaults = config_module.load_config()
+    assert defaults.filter == FilterConfig()
+    assert defaults.filter.enabled is False
+    assert defaults.filter.stop_words == []
+    assert defaults.filter.skip_erid is True
+    assert defaults.deduplication == DeduplicationConfig()
+    assert defaults.deduplication.enabled is True
+    assert defaults.deduplication.hamming_threshold == 5
+    assert defaults.backlog == BacklogConfig()
+    assert defaults.backlog.auto_trash_days == 0
+    assert defaults.schedule.interval_minutes == 60
+    assert defaults.schedule.jitter_minutes == 0
+    assert defaults.schedule.low_queue_threshold == 3
+    assert defaults.schedule.low_queue_alert_enabled is True
+
+    write_config(
+        tmp_path / "config.ini",
+        BASE_CONFIG
+        + """
+[Schedule]
+quiet_hours_start = 23
+quiet_hours_end = 9
+interval_minutes = 45
+jitter_minutes = 10
+low_queue_threshold = 5
+low_queue_alert_enabled = false
+
+[Filter]
+enabled = true
+stop_words = casino, bet, promo
+stop_regex = \\berid\\b
+skip_links = true
+skip_buttons = true
+skip_erid = false
+
+[Deduplication]
+enabled = false
+hamming_threshold = 8
+
+[Backlog]
+auto_trash_days = 14
+""",
+    )
+    ini_cfg = config_module.load_config()
+    assert ini_cfg.schedule.interval_minutes == 45
+    assert ini_cfg.schedule.jitter_minutes == 10
+    assert ini_cfg.schedule.low_queue_threshold == 5
+    assert ini_cfg.schedule.low_queue_alert_enabled is False
+    assert ini_cfg.filter.enabled is True
+    assert ini_cfg.filter.stop_words == ["casino", "bet", "promo"]
+    assert ini_cfg.filter.stop_regex == r"\berid\b"
+    assert ini_cfg.filter.skip_links is True
+    assert ini_cfg.filter.skip_buttons is True
+    assert ini_cfg.filter.skip_erid is False
+    assert ini_cfg.deduplication.enabled is False
+    assert ini_cfg.deduplication.hamming_threshold == 8
+    assert ini_cfg.backlog.auto_trash_days == 14
+
+    monkeypatch.setenv("FILTER_ENABLED", "false")
+    monkeypatch.setenv("FILTER_STOP_WORDS", "spam, ads")
+    monkeypatch.setenv("FILTER_STOP_REGEX", "vip")
+    monkeypatch.setenv("FILTER_SKIP_LINKS", "false")
+    monkeypatch.setenv("FILTER_SKIP_BUTTONS", "false")
+    monkeypatch.setenv("FILTER_SKIP_ERID", "true")
+    monkeypatch.setenv("DEDUPLICATION_ENABLED", "true")
+    monkeypatch.setenv("DEDUPLICATION_HAMMING_THRESHOLD", "12")
+    monkeypatch.setenv("BACKLOG_AUTO_TRASH_DAYS", "30")
+    monkeypatch.setenv("SCHEDULE_INTERVAL_MINUTES", "90")
+    monkeypatch.setenv("SCHEDULE_JITTER_MINUTES", "15")
+    monkeypatch.setenv("SCHEDULE_LOW_QUEUE_THRESHOLD", "7")
+    monkeypatch.setenv("SCHEDULE_LOW_QUEUE_ALERT_ENABLED", "true")
+
+    env_cfg = config_module.load_config()
+    assert env_cfg.filter.enabled is False
+    assert env_cfg.filter.stop_words == ["spam", "ads"]
+    assert env_cfg.filter.stop_regex == "vip"
+    assert env_cfg.filter.skip_links is False
+    assert env_cfg.filter.skip_buttons is False
+    assert env_cfg.filter.skip_erid is True
+    assert env_cfg.deduplication.enabled is True
+    assert env_cfg.deduplication.hamming_threshold == 12
+    assert env_cfg.backlog.auto_trash_days == 30
+    assert env_cfg.schedule.interval_minutes == 90
+    assert env_cfg.schedule.jitter_minutes == 15
+    assert env_cfg.schedule.low_queue_threshold == 7
+    assert env_cfg.schedule.low_queue_alert_enabled is True
+
+
+def test_wave2_config_bounds_validation():
+    from telegram_auto_poster.config import BacklogConfig, DeduplicationConfig
+
+    with pytest.raises(ValidationError):
+        ScheduleConfig(interval_minutes=4)
+    with pytest.raises(ValidationError):
+        ScheduleConfig(jitter_minutes=61)
+    with pytest.raises(ValidationError):
+        ScheduleConfig(low_queue_threshold=101)
+    with pytest.raises(ValidationError):
+        DeduplicationConfig(hamming_threshold=33)
+    with pytest.raises(ValidationError):
+        BacklogConfig(auto_trash_days=3651)

@@ -169,6 +169,7 @@ async def test_purge_stale_pending_media_moves_only_old_pending_items(mocker) ->
     stat_old_dt = now - datetime.timedelta(days=35)
 
     mocker.patch("telegram_auto_poster.utils.jobs.now_utc", return_value=now)
+    mocker.patch("telegram_auto_poster.utils.jobs.CONFIG.backlog.auto_trash_days", 30)
     mocker.patch(
         "telegram_auto_poster.utils.jobs.storage.list_files",
         new=mocker.AsyncMock(

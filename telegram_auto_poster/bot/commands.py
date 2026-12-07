@@ -3,6 +3,7 @@
 import asyncio
 import datetime
 import os
+import time
 from typing import IO, Any, cast
 
 from loguru import logger
@@ -29,6 +30,7 @@ from telegram_auto_poster.config import (
     apply_config_to_bot_data,
     reload_config_if_changed,
 )
+from telegram_auto_poster.utils.db import _redis_key, get_async_redis_client
 from telegram_auto_poster.utils.general import (
     MinioError,
     TelegramMediaError,
@@ -38,12 +40,13 @@ from telegram_auto_poster.utils.general import (
     send_media_to_telegram,
 )
 from telegram_auto_poster.utils.i18n import _, resolve_locale, set_locale
-from telegram_auto_poster.utils.scheduler import get_due_posts
+from telegram_auto_poster.utils.scheduler import get_due_posts, is_schedule_paused
 from telegram_auto_poster.utils.stats import stats
 from telegram_auto_poster.utils.storage import storage
 from telegram_auto_poster.utils.timezone import (
     UTC,
     format_display,
+    now_utc,
     parse_to_utc_timestamp,
 )
 from telegram_auto_poster.utils.trash import (
@@ -54,6 +57,9 @@ from telegram_auto_poster.utils.trash import (
 
 _VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
 _PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+_MAINTENANCE_INTERVAL_SECONDS = 30 * 60
+_LOW_QUEUE_ALERT_COOLDOWN_SECONDS = 6 * 60 * 60
+_LAST_MAINTENANCE_RUN_MONO: float | None = None
 
 
 def _get_message(update: Update) -> Any:
@@ -670,6 +676,142 @@ async def send_luba_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await message.reply_text(f"Error: {str(e)}")
 
 
+def _is_pending_media_path(path: str) -> bool:
+    """Return whether ``path`` is a pending (non-batch) photo or video."""
+    if path.startswith((f"{PHOTOS_PATH}/batch_", f"{VIDEOS_PATH}/batch_")):
+        return False
+    ext = os.path.splitext(path)[1].lower()
+    if path.startswith(f"{PHOTOS_PATH}/"):
+        return ext in _PHOTO_EXTENSIONS
+    if path.startswith(f"{VIDEOS_PATH}/"):
+        return ext in _VIDEO_EXTENSIONS
+    return False
+
+
+def _parse_iso_utc(raw_value: object) -> datetime.datetime | None:
+    """Parse an ISO datetime string and normalize it to UTC."""
+    if not isinstance(raw_value, str) or not raw_value:
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(raw_value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+async def _resolve_pending_created_at(path: str) -> datetime.datetime | None:
+    """Resolve creation timestamp from metadata first, falling back to MinIO stat."""
+    meta = await storage.get_submission_metadata(path)
+    if meta:
+        parsed = _parse_iso_utc(meta.get("timestamp"))
+        if parsed is not None:
+            return parsed
+
+    try:
+        stat = await storage.client.stat_object(
+            bucket_name=BUCKET_MAIN, object_name=path
+        )
+        last_modified = getattr(stat, "last_modified", None)
+        if isinstance(last_modified, datetime.datetime):
+            if last_modified.tzinfo is None:
+                return last_modified.replace(tzinfo=UTC)
+            return last_modified.astimezone(UTC)
+    except Exception:
+        return None
+    return None
+
+
+async def _claim_cooldown_slot(key_scope: str, key_name: str, ttl_seconds: int) -> bool:
+    """Claim a Valkey-backed cooldown key using ``SET NX EX``."""
+    try:
+        client = get_async_redis_client()
+        key = _redis_key(key_scope, key_name)
+        return bool(await client.set(key, "1", nx=True, ex=ttl_seconds))
+    except Exception as exc:
+        logger.debug(f"Cooldown key {key_scope}:{key_name} check failed: {exc}")
+        return False
+
+
+async def _maybe_run_periodic_maintenance() -> bool:
+    """Run trash expiry and stale-backlog cleanup at most once every 30 minutes."""
+    global _LAST_MAINTENANCE_RUN_MONO
+    now_mono = time.monotonic()
+    if (
+        _LAST_MAINTENANCE_RUN_MONO is not None
+        and (now_mono - _LAST_MAINTENANCE_RUN_MONO) < _MAINTENANCE_INTERVAL_SECONDS
+    ):
+        return False
+
+    claimed = await _claim_cooldown_slot(
+        "maintenance", "last_run", _MAINTENANCE_INTERVAL_SECONDS
+    )
+    if not claimed:
+        _LAST_MAINTENANCE_RUN_MONO = now_mono
+        return False
+
+    _LAST_MAINTENANCE_RUN_MONO = now_mono
+    try:
+        await purge_expired_trash()
+    except Exception as exc:
+        logger.warning(f"Periodic expired trash purge failed: {exc}")
+
+    auto_trash_days = int(CONFIG.backlog.auto_trash_days)
+    if auto_trash_days > 0:
+        try:
+            cutoff = now_utc() - datetime.timedelta(days=auto_trash_days)
+            objects = await storage.list_files(BUCKET_MAIN)
+            for path in objects:
+                if not _is_pending_media_path(path):
+                    continue
+                created_at = await _resolve_pending_created_at(path)
+                if created_at is not None and created_at <= cutoff:
+                    await move_to_trash(path)
+        except Exception as exc:
+            logger.warning(f"Periodic stale pending media cleanup failed: {exc}")
+    return True
+
+
+async def _maybe_send_low_queue_alert(context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """Notify admin chat once per 6h when remaining scheduled queue drops below threshold."""
+    schedule_cfg = CONFIG.schedule
+    if (
+        not schedule_cfg.low_queue_alert_enabled
+        or schedule_cfg.low_queue_threshold <= 0
+    ):
+        return False
+
+    remaining = await asyncio.to_thread(db.get_scheduled_posts_count)
+    if remaining >= schedule_cfg.low_queue_threshold:
+        return False
+
+    bot_data = getattr(context, "bot_data", None)
+    chat_id = bot_data.get("chat_id") if isinstance(bot_data, dict) else None
+    bot = getattr(context, "bot", None)
+    if not chat_id or bot is None or not hasattr(bot, "send_message"):
+        return False
+
+    claimed = await _claim_cooldown_slot(
+        "schedule", "low_queue_alert_sent", _LOW_QUEUE_ALERT_COOLDOWN_SECONDS
+    )
+    if not claimed:
+        return False
+
+    try:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"⚠️ Low scheduled queue: {remaining} post(s) remaining "
+                f"(threshold: {schedule_cfg.low_queue_threshold})."
+            ),
+        )
+        return True
+    except Exception as exc:
+        logger.warning(f"Failed to send low-queue alert: {exc}")
+        return False
+
+
 async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Job to post scheduled media."""
     logger.info("Running scheduled media job...")
@@ -680,6 +822,12 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                 apply_config_to_bot_data(context.bot_data, cfg)
         except Exception as exc:
             logger.warning(f"Failed to reload runtime config in scheduled job: {exc}")
+
+        await _maybe_run_periodic_maintenance()
+
+        if await asyncio.to_thread(is_schedule_paused):
+            logger.info("Scheduled posting is paused; skipping due posts.")
+            return
 
         scheduled_posts = await asyncio.to_thread(get_due_posts)
 
@@ -692,6 +840,7 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
             logger.error("Target channel ID not set! Cannot post scheduled media.")
             return
 
+        published_count = 0
         for post in scheduled_posts:
             file_path, timestamp = post
             logger.info(
@@ -790,11 +939,15 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                         f"Failed to delete scheduled file {file_path}: {del_exc}"
                     )
 
+                published_count += 1
                 logger.info(f"Successfully posted scheduled media: {file_path}")
             except Exception as e:
                 logger.error(f"Error processing scheduled post {file_path}: {e}")
             finally:
                 cleanup_temp_file(temp_path)
+
+        if published_count > 0:
+            await _maybe_send_low_queue_alert(context)
 
     except Exception as e:
         logger.error(f"Error in post_scheduled_media_job: {e}")
