@@ -32,10 +32,6 @@ from telegram_auto_poster.utils.channel_analytics import (
     mark_channel_analytics_refresh_completed,
     refresh_channel_analytics_cache,
 )
-from telegram_auto_poster.utils.channels import (
-    ensure_selected_chats_cached,
-    fetch_selected_chats,
-)
 from telegram_auto_poster.utils.deduplication import (
     calculate_image_hash,
     calculate_video_hash,
@@ -98,14 +94,11 @@ class TelegramMemeClient:
             config.telegram.api_hash.get_secret_value(),
         )
         self.application = application
-        self.target_channels = config.telegram.target_channels
+        self.target_channels = list(config.telegram.target_channels)
         self.bot_chat_id = config.bot.bot_chat_id
-        self._default_selected_chats = list(config.chats.selected_chats)
         self.selected_chats = list(config.chats.selected_chats)
         self._selected_chat_ids: set[int] = set()
         self._selected_chat_usernames: set[str] = set()
-        self._selected_chat_last_refresh = 0.0
-        self._selected_chat_refresh_interval = 30.0
         self._update_selected_chat_lookup(self.selected_chats)
         self._running = False
         self.rate_limiters: dict[int, RateLimiter] = {}
@@ -156,7 +149,11 @@ class TelegramMemeClient:
             return
 
         self.target_channels = list(cfg.telegram.target_channels)
-        self._default_selected_chats = list(cfg.chats.selected_chats)
+        updated_chats = list(cfg.chats.selected_chats)
+        if updated_chats != self.selected_chats:
+            rendered = ", ".join(updated_chats) if updated_chats else "<empty>"
+            logger.info(f"Selected chats updated from config.ini: {rendered}")
+            self._update_selected_chat_lookup(updated_chats)
         self.analytics_config = cfg.analytics
         if cfg.rate_limit != self.rate_limit_config:
             self.rate_limit_config = cfg.rate_limit
@@ -167,23 +164,10 @@ class TelegramMemeClient:
             apply_config_to_bot_data(bot_data, cfg)
 
     async def _refresh_selected_chats(self, *, force: bool = False) -> None:
-        """Refresh selected chats from Valkey, updating caches if needed."""
+        """Reload ``config.ini`` when modified on disk to refresh monitored chats."""
 
+        del force
         self._sync_runtime_config()
-        now = time.monotonic()
-        if (
-            not force
-            and now - self._selected_chat_last_refresh
-            < self._selected_chat_refresh_interval
-        ):
-            return
-
-        channels = await fetch_selected_chats(fallback=self.selected_chats)
-        if channels != self.selected_chats:
-            rendered = ", ".join(channels) if channels else "<empty>"
-            logger.info(f"Selected chats updated from Valkey: {rendered}")
-        self._update_selected_chat_lookup(channels)
-        self._selected_chat_last_refresh = now
 
     async def _is_selected_chat(self, event: EventCommon) -> bool:
         """Return ``True`` when the event is from a monitored chat."""
@@ -570,10 +554,6 @@ class TelegramMemeClient:
                 start_result = self.client.start()
                 if inspect.isawaitable(start_result):
                     await start_result
-                cached_channels = await asyncio.to_thread(
-                    ensure_selected_chats_cached, self._default_selected_chats
-                )
-                self._update_selected_chat_lookup(cached_channels)
                 await self._refresh_selected_chats(force=True)
                 logger.info("TelegramClient started successfully")
                 analytics_task = asyncio.create_task(

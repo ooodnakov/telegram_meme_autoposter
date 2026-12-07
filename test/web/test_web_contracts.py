@@ -8,8 +8,6 @@ from fastapi.testclient import TestClient
 from loguru import logger
 from miniopy_async.error import S3Error
 from telegram.error import TelegramError
-from valkey.exceptions import ValkeyError
-
 from telegram_auto_poster.config import (
     PHOTOS_PATH,
     SCHEDULED_PATH,
@@ -654,14 +652,14 @@ def test_send_batch_error_reporting_push_none_and_domain_error_mapping(
     )
 
     mocker.patch(
-        "telegram_auto_poster.web.app.store_selected_chats",
-        new=mocker.AsyncMock(side_effect=ValkeyError("redis down")),
+        "telegram_auto_poster.web.app.update_config_ini",
+        side_effect=web_app_module.ConfigWriteError("config.ini is read-only"),
     )
     assert (
         auth_client.post(
             "/api/settings/channels", json={"selected_chats": ["@chan"]}
         ).status_code
-        == 503
+        == 409
     )
 
 

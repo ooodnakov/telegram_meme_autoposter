@@ -339,8 +339,9 @@ export interface PublicConfigPayload {
 
 export interface ChannelSettingsPayload {
   selected_chats: string[];
-  default_selected_chats: string[];
-  valkey_key: string;
+  config_path: string;
+  writable: boolean;
+  writable_error: string | null;
 }
 
 export interface EditableAppConfig {
@@ -411,7 +412,6 @@ export interface ConfigSettingsPayload {
   writable_error: string | null;
   env_overrides: Record<string, string>;
   config: EditableAppConfig;
-  runtime_selected_chats?: string[];
   updated_sections?: string[];
 }
 
@@ -621,14 +621,10 @@ export const api = {
   getJobs: () => apiRequest<JobsPayload>("/api/jobs"),
   getChannelSettings: () =>
     apiRequest<ChannelSettingsPayload>("/api/settings/channels"),
-  updateChannelSettings: (selected_chats: string[], persist_to_config?: boolean) =>
+  updateChannelSettings: (selected_chats: string[]) =>
     apiRequest<ChannelSettingsPayload>("/api/settings/channels", {
       method: "POST",
-      body: JSON.stringify(
-        persist_to_config
-          ? { selected_chats, persist_to_config }
-          : { selected_chats },
-      ),
+      body: JSON.stringify({ selected_chats }),
     }),
   getConfigSettings: () =>
     apiRequest<ConfigSettingsPayload>("/api/settings/config"),

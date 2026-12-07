@@ -72,12 +72,6 @@ from telegram_auto_poster.utils.channel_analytics import (
     get_channel_analytics_history,
     get_channel_analytics_history_count,
 )
-from telegram_auto_poster.utils.channels import (
-    ensure_selected_chats_cached,
-    fetch_selected_chats,
-    get_selected_chats_cache_key,
-    store_selected_chats,
-)
 from telegram_auto_poster.utils.db import (
     EVENT_HISTORY_LIMIT,
     _redis_key,
@@ -189,7 +183,6 @@ ALLOWED_PYDOC_MODULES = frozenset(
         "telegram_auto_poster.utils",
         "telegram_auto_poster.utils.caption",
         "telegram_auto_poster.utils.channel_analytics",
-        "telegram_auto_poster.utils.channels",
         "telegram_auto_poster.utils.db",
         "telegram_auto_poster.utils.deduplication",
         "telegram_auto_poster.utils.general",
@@ -289,10 +282,9 @@ class ResetRequest(BaseModel):
 
 
 class ChannelSettingsRequest(BaseModel):
-    """JSON payload for updating the monitored source channel list."""
+    """JSON payload for updating the monitored source channel list in ``config.ini``."""
 
     selected_chats: list[str] = Field(default_factory=list)
-    persist_to_config: bool = False
 
 
 class _StrictSettingsModel(BaseModel):
@@ -3765,7 +3757,6 @@ def _serialize_editable_config(cfg: Config) -> dict[str, object]:
 def _build_config_settings_payload(
     cfg: Config,
     *,
-    runtime_selected_chats: list[str] | None = None,
     updated_sections: list[str] | None = None,
 ) -> dict[str, object]:
     writable, writable_error = is_config_writable()
@@ -3776,8 +3767,6 @@ def _build_config_settings_payload(
         "env_overrides": get_env_overridden_fields(),
         "config": _serialize_editable_config(cfg),
     }
-    if runtime_selected_chats is not None:
-        payload["runtime_selected_chats"] = runtime_selected_chats
     if updated_sections is not None:
         payload["status"] = "ok"
         payload["updated_sections"] = updated_sections
@@ -3786,17 +3775,18 @@ def _build_config_settings_payload(
 
 @app.get("/api/settings/channels")
 async def api_settings_channels() -> JSONResponse:
-    """Return the runtime source channel settings."""
+    """Return the monitored source channels from ``config.ini``."""
 
-    config_selected_chats = await run_in_threadpool(
-        ensure_selected_chats_cached, CONFIG.chats.selected_chats
-    )
-    selected_chats = await fetch_selected_chats(fallback=config_selected_chats)
+    changed, cfg = await run_in_threadpool(reload_config_if_changed)
+    if changed:
+        _sync_web_globals_from_config(cfg)
+    writable, writable_error = is_config_writable()
     return JSONResponse(
         {
-            "selected_chats": selected_chats,
-            "default_selected_chats": list(CONFIG.chats.selected_chats),
-            "valkey_key": get_selected_chats_cache_key(),
+            "selected_chats": list(cfg.chats.selected_chats),
+            "config_path": get_config_path(),
+            "writable": writable,
+            "writable_error": writable_error,
         }
     )
 
@@ -3805,26 +3795,28 @@ async def api_settings_channels() -> JSONResponse:
 async def api_settings_channels_update(
     request: Request, payload: ChannelSettingsRequest
 ) -> JSONResponse:
-    """Persist the runtime source channel settings."""
+    """Persist the monitored source channel list directly to ``config.ini``."""
 
-    selected_chats = await store_selected_chats(payload.selected_chats)
-    if payload.persist_to_config:
-        try:
-            updated_cfg = await run_in_threadpool(
-                update_config_ini,
-                {"Chats": {"selected_chats": ", ".join(selected_chats)}},
-            )
-            _sync_web_globals_from_config(updated_cfg)
-        except ConfigWriteError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=str(exc),
-            ) from exc
-        except (ValidationError, ValueError) as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=str(exc),
-            ) from exc
+    normalized = _normalize_string_tokens(payload.selected_chats)
+    try:
+        updated_cfg = await run_in_threadpool(
+            update_config_ini,
+            {"Chats": {"selected_chats": ", ".join(normalized)}},
+        )
+    except ConfigWriteError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    _sync_web_globals_from_config(updated_cfg)
+    selected_chats = list(updated_cfg.chats.selected_chats)
+    writable, writable_error = is_config_writable()
 
     await _record_event(
         "settings_update_channels",
@@ -3836,8 +3828,9 @@ async def api_settings_channels_update(
         {
             "status": "ok",
             "selected_chats": selected_chats,
-            "default_selected_chats": list(CONFIG.chats.selected_chats),
-            "valkey_key": get_selected_chats_cache_key(),
+            "config_path": get_config_path(),
+            "writable": writable,
+            "writable_error": writable_error,
         }
     )
 
@@ -3849,14 +3842,7 @@ async def api_settings_config() -> JSONResponse:
     changed, cfg = await run_in_threadpool(reload_config_if_changed)
     if changed:
         _sync_web_globals_from_config(cfg)
-    runtime_selected_chats = await fetch_selected_chats(
-        fallback=cfg.chats.selected_chats
-    )
-    return JSONResponse(
-        _build_config_settings_payload(
-            cfg, runtime_selected_chats=runtime_selected_chats
-        )
-    )
+    return JSONResponse(_build_config_settings_payload(cfg))
 
 
 def _format_bool_ini(value: bool) -> str:
@@ -3871,7 +3857,6 @@ async def api_settings_config_update(
 
     ini_updates: dict[str, dict[str, str]] = {}
     audit_fields: list[str] = []
-    next_selected_chats: list[str] | None = None
 
     def _set(section: str, key: str, value: str, *, audit_key: str) -> None:
         ini_updates.setdefault(section, {})[key] = value
@@ -3894,11 +3879,11 @@ async def api_settings_config_update(
 
     if payload.chats is not None:
         if payload.chats.selected_chats is not None:
-            next_selected_chats = _normalize_string_tokens(payload.chats.selected_chats)
+            selected_chats = _normalize_string_tokens(payload.chats.selected_chats)
             _set(
                 "Chats",
                 "selected_chats",
-                ", ".join(next_selected_chats),
+                ", ".join(selected_chats),
                 audit_key="chats.selected_chats",
             )
         if payload.chats.luba_chat is not None:
@@ -4159,16 +4144,7 @@ async def api_settings_config_update(
 
     if not ini_updates:
         cfg = await run_in_threadpool(get_config)
-        runtime_selected_chats = await fetch_selected_chats(
-            fallback=cfg.chats.selected_chats
-        )
-        return JSONResponse(
-            _build_config_settings_payload(
-                cfg,
-                runtime_selected_chats=runtime_selected_chats,
-                updated_sections=[],
-            )
-        )
+        return JSONResponse(_build_config_settings_payload(cfg, updated_sections=[]))
 
     try:
         updated_cfg = await run_in_threadpool(update_config_ini, ini_updates)
@@ -4185,13 +4161,6 @@ async def api_settings_config_update(
 
     _sync_web_globals_from_config(updated_cfg)
 
-    if next_selected_chats is not None:
-        runtime_selected_chats = await store_selected_chats(next_selected_chats)
-    else:
-        runtime_selected_chats = await fetch_selected_chats(
-            fallback=updated_cfg.chats.selected_chats
-        )
-
     updated_sections = sorted(ini_updates.keys())
     await _record_event(
         "settings_update_config",
@@ -4205,7 +4174,6 @@ async def api_settings_config_update(
     return JSONResponse(
         _build_config_settings_payload(
             updated_cfg,
-            runtime_selected_chats=runtime_selected_chats,
             updated_sections=updated_sections,
         )
     )

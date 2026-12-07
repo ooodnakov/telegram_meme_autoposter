@@ -166,24 +166,21 @@ def test_parse_channel_peer_numeric_and_username():
     assert _parse_channel_peer("@source_ch") == "@source_ch"
 
 
-def test_client_uses_secret_api_hash_and_avoids_sync_valkey_in_init(
+def test_client_uses_secret_api_hash_and_loads_selected_chats_from_config(
     mocker: MockerFixture,
 ):
-    """BOT-22 & BOT-25: api_hash unwrapped from SecretStr; no sync Valkey call in __init__."""
+    """BOT-22 & BOT-25: api_hash unwrapped from SecretStr; selected_chats come from config."""
     cfg = _make_config()
     tl_ctor = mocker.patch(
         "telegram_auto_poster.client.client.TelegramClient",
         return_value=SimpleNamespace(),
     )
-    ensure_mock = mocker.patch(
-        "telegram_auto_poster.client.client.ensure_selected_chats_cached"
-    )
     app = SimpleNamespace(bot_data={})
 
-    TelegramMemeClient(app, cfg)
+    client = TelegramMemeClient(app, cfg)
 
     tl_ctor.assert_called_once_with("session_name", 12345, "secret_hash_val")
-    ensure_mock.assert_not_called()
+    assert client.selected_chats == ["-1001234567890", "@source_ch"]
 
 
 def test_client_classify_message_media_filters_stickers_audio_and_pdfs():
@@ -437,10 +434,6 @@ async def test_client_start_parses_numeric_peer_and_cancels_analytics_task_on_ca
     )
     mocker.patch(
         "telegram_auto_poster.client.client.TelegramClient", return_value=fake_tl
-    )
-    mocker.patch(
-        "telegram_auto_poster.client.client.ensure_selected_chats_cached",
-        return_value=["-1001234567890", "@source_ch"],
     )
     client = TelegramMemeClient(SimpleNamespace(bot_data={}), cfg)
     mocker.patch.object(client, "_refresh_selected_chats", new=mocker.AsyncMock())

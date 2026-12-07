@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
-  Database,
+  FileCode2,
   Globe,
   Hash,
   Monitor,
@@ -10,7 +10,6 @@ import {
   Plus,
   Radio,
   RefreshCw,
-  RotateCcw,
   Save,
   Sun,
   X,
@@ -108,10 +107,8 @@ export function SettingsPage() {
   }, [query.data]);
 
   const saveMutation = useMutation({
-    mutationFn: (input: { selectedChats: string[]; persistToConfig?: boolean }) =>
-      input.persistToConfig
-        ? api.updateChannelSettings(input.selectedChats, true)
-        : api.updateChannelSettings(input.selectedChats),
+    mutationFn: (selectedChats: string[]) =>
+      api.updateChannelSettings(selectedChats),
     onSuccess: async (payload) => {
       syncedChannelsRef.current = payload.selected_chats;
       setDraftChannels(payload.selected_chats);
@@ -179,11 +176,9 @@ export function SettingsPage() {
   };
 
   const savedChannels = query.data?.selected_chats ?? [];
-  const defaultChannels = query.data?.default_selected_chats ?? [];
+  const channelsWritable = query.data?.writable ?? true;
   const hasUnsavedChanges =
     Boolean(query.data) && !areChannelListsEqual(draftChannels, savedChannels);
-  const matchesDefaults =
-    Boolean(query.data) && areChannelListsEqual(draftChannels, defaultChannels);
 
   const appearanceTitle = language === "ru" ? "Внешний вид" : "Appearance";
   const channelsSectionTitle =
@@ -413,13 +408,17 @@ export function SettingsPage() {
                     onChange={(event) => setChannelInput(event.target.value)}
                     placeholder="@channel_name, -1001234567890"
                     aria-label={t("settingsCurrentList")}
-                    disabled={saveMutation.isPending}
+                    disabled={!channelsWritable || saveMutation.isPending}
                     className="h-8 min-w-0 flex-1 bg-transparent font-mono text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                   />
                   <button
                     type="submit"
                     aria-label={t("confirm")}
-                    disabled={!channelInput.trim() || saveMutation.isPending}
+                    disabled={
+                      !channelsWritable ||
+                      !channelInput.trim() ||
+                      saveMutation.isPending
+                    }
                     className="tap-pressable inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#3390EC] text-white transition-[background-color,opacity] duration-150 hover:bg-[#2b79c6] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-[#766AC8] dark:hover:bg-[#6a5eb8]"
                   >
                     <Plus className="h-4 w-4" aria-hidden="true" />
@@ -454,7 +453,7 @@ export function SettingsPage() {
                           <button
                             type="button"
                             aria-label={`${t("remove")} ${channel}`}
-                            disabled={saveMutation.isPending}
+                            disabled={!channelsWritable || saveMutation.isPending}
                             onClick={() => handleRemoveChannel(channel)}
                             className="tap-pressable inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors duration-150 hover:bg-danger-soft hover:text-danger-ink disabled:cursor-not-allowed disabled:opacity-45"
                           >
@@ -471,73 +470,34 @@ export function SettingsPage() {
                 </div>
               )}
 
-              {/* Config defaults & Valkey key metadata footer */}
-              <div className="space-y-3 border-t border-border/60 bg-surface-2/35 px-4 py-3.5 dark:bg-white/[0.03] sm:px-5">
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px] text-text-secondary">
-                    <TelegramAvatar
-                      icon={Database}
-                      color="slate"
-                      size="xs"
-                    />
-                    <span>{t("settingsValkeyKey")}</span>
-                    <code className="rounded-full border border-border/60 bg-surface/65 px-2.5 py-0.5 font-mono text-xs text-text dark:bg-white/[0.06]">
-                      {query.data.valkey_key}
-                    </code>
-                  </div>
-
-                  {!hasUnsavedChanges ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={matchesDefaults || saveMutation.isPending}
-                        onClick={() => setDraftChannels(defaultChannels)}
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{t("settingsResetDefaults")}</span>
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={matchesDefaults || saveMutation.isPending}
-                        onClick={() =>
-                          saveMutation.mutate({
-                            selectedChats: draftChannels,
-                            persistToConfig: true,
-                          })
-                        }
-                      >
-                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{t("settingsSyncToConfig")}</span>
-                      </Button>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={!hasUnsavedChanges || saveMutation.isPending}
-                        onClick={() =>
-                          saveMutation.mutate({ selectedChats: draftChannels })
-                        }
-                      >
-                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{t("save")}</span>
-                      </Button>
-                    </div>
-                  ) : null}
+              {/* Config file metadata footer */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/60 bg-surface-2/35 px-4 py-3.5 dark:bg-white/[0.03] sm:px-5">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px] text-text-secondary">
+                  <TelegramAvatar
+                    icon={FileCode2}
+                    color="violet"
+                    size="xs"
+                  />
+                  <span>{t("settingsConfigFile")}</span>
+                  <code className="rounded-full border border-border/60 bg-surface/65 px-2.5 py-0.5 font-mono text-xs text-text dark:bg-white/[0.06]">
+                    {query.data.config_path}
+                  </code>
                 </div>
 
-                {defaultChannels.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-text-secondary">
-                    <span>{t("settingsDefaultList")}:</span>
-                    {defaultChannels.map((channel) => (
-                      <code
-                        key={channel}
-                        className="rounded-full border border-border/60 bg-surface/65 px-2.5 py-0.5 font-mono text-[11.5px] text-text-secondary dark:bg-white/[0.06]"
-                      >
-                        {channel}
-                      </code>
-                    ))}
-                  </div>
+                {!hasUnsavedChanges ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={
+                      !channelsWritable ||
+                      !hasUnsavedChanges ||
+                      saveMutation.isPending
+                    }
+                    onClick={() => saveMutation.mutate(draftChannels)}
+                  >
+                    <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t("save")}</span>
+                  </Button>
                 ) : null}
               </div>
             </div>
@@ -570,35 +530,10 @@ export function SettingsPage() {
                 {t("undo")}
               </Button>
               <Button
-                variant="outline"
-                size="sm"
-                disabled={matchesDefaults || saveMutation.isPending}
-                onClick={() => setDraftChannels(defaultChannels)}
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t("settingsResetDefaults")}</span>
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={saveMutation.isPending}
-                onClick={() =>
-                  saveMutation.mutate({
-                    selectedChats: draftChannels,
-                    persistToConfig: true,
-                  })
-                }
-              >
-                <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t("settingsSyncToConfig")}</span>
-              </Button>
-              <Button
                 variant="primary"
                 size="sm"
-                disabled={saveMutation.isPending}
-                onClick={() =>
-                  saveMutation.mutate({ selectedChats: draftChannels })
-                }
+                disabled={!channelsWritable || saveMutation.isPending}
+                onClick={() => saveMutation.mutate(draftChannels)}
               >
                 <Save className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{saveMutation.isPending ? t("loading") : t("save")}</span>

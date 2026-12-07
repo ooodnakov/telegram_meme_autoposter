@@ -478,8 +478,9 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
   it("updates theme, language, and monitored channels cleanly on SettingsPage", async () => {
     apiMock.getChannelSettings.mockResolvedValue({
       selected_chats: ["@memes_alpha", "-1001234567890"],
-      default_selected_chats: ["@default_memes"],
-      valkey_key: "tap:selected_chats",
+      config_path: "config.ini",
+      writable: true,
+      writable_error: null,
     });
     apiMock.getConfigSettings.mockResolvedValue({
       config_path: "config.ini",
@@ -488,7 +489,7 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
       env_overrides: {},
       config: {
         telegram: { target_channels: ["@target_memes"] },
-        chats: { selected_chats: ["@default_memes"], luba_chat: "@luba" },
+        chats: { selected_chats: ["@memes_alpha", "-1001234567890"], luba_chat: "@luba" },
         bot: { admin_ids: [101], prompt_target_channel: false },
         schedule: { quiet_hours_start: 22, quiet_hours_end: 10 },
         analytics: { enabled: true, refresh_interval_minutes: 60 },
@@ -515,8 +516,9 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
     });
     apiMock.updateChannelSettings.mockImplementation(async (chats: string[]) => ({
       selected_chats: chats,
-      default_selected_chats: ["@default_memes"],
-      valkey_key: "tap:selected_chats",
+      config_path: "config.ini",
+      writable: true,
+      writable_error: null,
     }));
     apiMock.setLanguage.mockResolvedValue({ status: "ok", language: "ru" });
 
@@ -525,7 +527,7 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
     expect(await screen.findByText("@memes_alpha")).toBeInTheDocument();
     expect(screen.getByText("Channel")).toBeInTheDocument();
     expect(screen.getByText("Chat ID")).toBeInTheDocument();
-    expect(screen.getByText("tap:selected_chats")).toBeInTheDocument();
+    expect(screen.getAllByText("config.ini").length).toBeGreaterThanOrEqual(1);
 
     // PageHeader spans full-bleed (not nested inside max-w-3xl container)
     const settingsHeader = screen.getByRole("heading", { name: "Settings" }).closest("header");
@@ -539,7 +541,7 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
     });
 
     // Add a new channel via input + Enter
-    const input = screen.getByRole("textbox", { name: "Live channel list" });
+    const input = screen.getByRole("textbox", { name: "Monitored channels" });
     fireEvent.change(input, { target: { value: "@fresh_channel" } });
     fireEvent.submit(input.closest("form")!);
 
@@ -551,22 +553,12 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
     );
     expect(screen.queryByText("-1001234567890")).not.toBeInTheDocument();
 
-    // Save updated list
+    // Save updated list directly to config.ini
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(apiMock.updateChannelSettings).toHaveBeenCalledWith([
         "@memes_alpha",
         "@fresh_channel",
-      ]);
-    });
-
-    // Reset to defaults populates draft and enables Save
-    fireEvent.click(screen.getByRole("button", { name: "Use config defaults" }));
-    expect(screen.getAllByText("@default_memes").length).toBeGreaterThanOrEqual(1);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(apiMock.updateChannelSettings).toHaveBeenLastCalledWith([
-        "@default_memes",
       ]);
     });
 
@@ -580,8 +572,9 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
   it("edits and persists config.ini settings while respecting ENV override locks", async () => {
     apiMock.getChannelSettings.mockResolvedValue({
       selected_chats: ["@memes_alpha"],
-      default_selected_chats: ["@memes_alpha"],
-      valkey_key: "tap:selected_chats",
+      config_path: "config.ini",
+      writable: true,
+      writable_error: null,
     });
     const baseConfigPayload = {
       config_path: "config.ini",

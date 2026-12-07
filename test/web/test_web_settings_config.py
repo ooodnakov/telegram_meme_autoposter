@@ -127,7 +127,7 @@ def test_patch_settings_config_updates_ini_runtime_and_valkey(
         "model": "gemini-2.5-flash",
         "api_key_configured": True,
     }
-    assert body["runtime_selected_chats"] == ["@src_new"]
+    assert body["config"]["chats"]["selected_chats"] == ["@src_new"]
     assert web_app.TARGET_CHANNELS == ["@chan_one", "-100999"]
     assert web_app.QUIET_START == 23
     assert web_app.QUIET_END == 8
@@ -201,7 +201,7 @@ def test_patch_settings_config_returns_409_when_read_only(
     assert "read-only" in resp.json()["detail"]
 
 
-def test_post_settings_channels_with_persist_to_config(
+def test_post_settings_channels_persists_to_config_ini(
     auth_client: TestClient, tmp_path: Path, monkeypatch
 ):
     config_path = tmp_path / "config.ini"
@@ -211,13 +211,10 @@ def test_post_settings_channels_with_persist_to_config(
 
     resp = auth_client.post(
         "/api/settings/channels",
-        json={
-            "selected_chats": ["@persisted_a", "@persisted_b"],
-            "persist_to_config": True,
-        },
+        json={"selected_chats": ["@persisted_a", "@persisted_b"]},
     )
     assert resp.status_code == 200
-    assert resp.json()["default_selected_chats"] == ["@persisted_a", "@persisted_b"]
+    assert resp.json()["selected_chats"] == ["@persisted_a", "@persisted_b"]
     assert "selected_chats = @persisted_a, @persisted_b" in config_path.read_text(
         encoding="utf-8"
     )

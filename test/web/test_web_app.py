@@ -1,7 +1,6 @@
 import time
 
 from fastapi.testclient import TestClient
-
 from telegram_auto_poster.web.app import CONFIG, app
 from telegram_auto_poster.web.auth import sign_telegram_data
 
@@ -111,18 +110,49 @@ def test_api_language_updates_session(auth_client: TestClient):
     assert resp.json()["language"] == "en"
 
 
-def test_api_channel_settings_returns_live_and_default_values(auth_client: TestClient):
+def test_api_channel_settings_returns_config_values(
+    auth_client: TestClient, tmp_path, monkeypatch
+):
+    import telegram_auto_poster.config as config_module
+
+    config_path = tmp_path / "config.ini"
+    config_path.write_text(
+        "[Telegram]\napi_id = 1\napi_hash = test\nusername = test\ntarget_channels = @test\n"
+        "[Bot]\nbot_token = token\nbot_username = bot\nbot_chat_id = 1\n"
+        "[Chats]\nselected_chats = @test1, @test2\nluba_chat = @luba\n"
+        "[Web]\nsession_secret = secret\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CONFIG_PATH", str(config_path))
+    config_module.get_config(refresh=True)
+
     resp = auth_client.get("/api/settings/channels")
 
     assert resp.status_code == 200
     assert resp.json() == {
         "selected_chats": ["@test1", "@test2"],
-        "default_selected_chats": ["@test1", "@test2"],
-        "valkey_key": "telegram_auto_poster:config:selected_chats",
+        "config_path": str(config_path),
+        "writable": True,
+        "writable_error": None,
     }
 
 
-def test_api_channel_settings_update_persists_value(auth_client: TestClient):
+def test_api_channel_settings_update_persists_to_config_ini(
+    auth_client: TestClient, tmp_path, monkeypatch
+):
+    import telegram_auto_poster.config as config_module
+
+    config_path = tmp_path / "config.ini"
+    config_path.write_text(
+        "[Telegram]\napi_id = 1\napi_hash = test\nusername = test\ntarget_channels = @test\n"
+        "[Bot]\nbot_token = token\nbot_username = bot\nbot_chat_id = 1\n"
+        "[Chats]\nselected_chats = @test1, @test2\nluba_chat = @luba\n"
+        "[Web]\nsession_secret = secret\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CONFIG_PATH", str(config_path))
+    config_module.get_config(refresh=True)
+
     resp = auth_client.post(
         "/api/settings/channels",
         json={"selected_chats": ["@source_one", "-1001234567890", "@source_one"]},
@@ -132,6 +162,10 @@ def test_api_channel_settings_update_persists_value(auth_client: TestClient):
     assert resp.json() == {
         "status": "ok",
         "selected_chats": ["@source_one", "-1001234567890"],
-        "default_selected_chats": ["@test1", "@test2"],
-        "valkey_key": "telegram_auto_poster:config:selected_chats",
+        "config_path": str(config_path),
+        "writable": True,
+        "writable_error": None,
     }
+    assert "selected_chats = @source_one, -1001234567890" in config_path.read_text(
+        encoding="utf-8"
+    )
