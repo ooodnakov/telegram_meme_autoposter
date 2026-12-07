@@ -150,7 +150,7 @@ export function CaptionEditor({
       data-testid="caption-editor"
       onClick={(event) => event.stopPropagation()}
       className={cn(
-        "space-y-2 rounded-[10px] border border-border-strong bg-surface-2/85 p-2.5",
+        "space-y-2 rounded-[12px] border border-border bg-surface-2/85 p-2.5 dark:bg-[#191919]/85",
         className,
       )}
     >
@@ -167,7 +167,7 @@ export function CaptionEditor({
           disabled={isSaving}
           aria-label={t("caption")}
           placeholder={t("captionPlaceholder")}
-          className="min-h-[76px] resize-y bg-surface text-[13.5px] leading-[1.4]"
+          className="min-h-[76px] resize-y rounded-[10px] bg-surface text-[13.5px] leading-[1.4] dark:bg-[#212121]"
         />
         <div className="flex items-center justify-between gap-2 text-[11px] leading-4 text-text-secondary">
           <span className="truncate">{t("captionShortcutHint")}</span>
@@ -188,7 +188,7 @@ export function CaptionEditor({
       </div>
 
       {showAttributionToggle ? (
-        <div className="flex items-center justify-between gap-2 rounded-[8px] border border-border bg-surface px-2.5 py-1.5">
+        <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border bg-surface px-3 py-2 dark:bg-[#212121]">
           <label
             htmlFor={switchId}
             className="cursor-pointer text-[12.5px] font-medium text-text select-none"
@@ -212,7 +212,7 @@ export function CaptionEditor({
           size="sm"
           disabled={isGenerating || isSaving || !primaryPath}
           onClick={() => void handleGenerateAi()}
-          className="h-8 gap-1.5 rounded-full px-2.5 text-xs text-tg-link hover:bg-accent-soft hover:text-tg-link"
+          className="h-8 gap-1.5 rounded-full border-border bg-surface px-3 text-xs font-medium text-tg-link hover:bg-accent-soft hover:text-tg-link dark:bg-[#212121]"
         >
           {isGenerating ? (
             <Loader2

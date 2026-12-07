@@ -14,6 +14,17 @@ const gridColumnClasses: Record<1 | 2 | 3, string> = {
   3: "grid-cols-3",
 };
 
+const bottomCornerClasses: Record<1 | 2 | 3, string> = {
+  1: "[&>.tg-inline-btn:last-child]:!rounded-b-[15px]",
+  2: "[&>.tg-inline-btn:last-child]:!rounded-br-[15px] [&>.tg-inline-btn:nth-child(2n+1):nth-last-child(-n+2)]:!rounded-bl-[15px] [&>.tg-inline-btn.col-span-full:last-child]:!rounded-bl-[15px]",
+  3: "[&>.tg-inline-btn:last-child]:!rounded-br-[15px] [&>.tg-inline-btn:nth-child(3n+1):nth-last-child(-n+3)]:!rounded-bl-[15px] [&>.tg-inline-btn.col-span-full:last-child]:!rounded-bl-[15px]",
+};
+
+const INCOMING_APPENDIX_PATH =
+  "M3 17h6V0c-.193 2.84-.876 5.767-2.05 8.782-.904 2.325-2.446 4.485-4.625 6.48A1 1 0 003 17z";
+const OUTGOING_APPENDIX_PATH =
+  "M6 17H0V0c.193 2.84.876 5.767 2.05 8.782.904 2.325 2.446 4.485 4.625 6.48A1 1 0 016 17z";
+
 export interface TelegramInlineButtonProps
   extends ButtonHTMLAttributes<HTMLButtonElement> {
   tone?: TelegramInlineButtonTone;
@@ -44,7 +55,7 @@ export function TelegramInlineButton({
       {externalGlyph ? (
         <ArrowUpRight
           aria-hidden="true"
-          className="pointer-events-none absolute top-1.5 right-1.5 !size-2.5 opacity-55"
+          className="pointer-events-none absolute top-1 right-1 !size-3 !text-white opacity-75"
         />
       ) : null}
     </button>
@@ -66,8 +77,9 @@ export function TelegramInlineKeyboard({
     <div
       ref={ref}
       className={cn(
-        "tg-inline-kb [&>button]:w-full",
+        "tg-inline-kb !mt-[3px] !gap-[3px] [&>button]:w-full [&>a]:w-full [&>[data-inline-row]:last-child>.tg-inline-btn:first-child]:!rounded-bl-[15px] [&>[data-inline-row]:last-child>.tg-inline-btn:last-child]:!rounded-br-[15px]",
         gridColumnClasses[columns],
+        bottomCornerClasses[columns],
         className,
       )}
       {...props}
@@ -89,8 +101,9 @@ export function TelegramInlineRow({
   return (
     <div
       ref={ref}
+      data-inline-row=""
       className={cn(
-        "grid gap-1.5 [&>button]:w-full",
+        "grid gap-[3px] [&>button]:w-full [&>a]:w-full",
         gridColumnClasses[columns],
         className,
       )}
@@ -105,39 +118,55 @@ export interface TelegramDatePillProps {
   className?: string;
 }
 
+const DATE_PILL_CLASSES =
+  "tg-date-pill !rounded-full !bg-black/48 dark:!bg-black/54 !px-3 !py-1 !text-[13px] !leading-[18px] !font-medium !text-white !backdrop-blur-md shadow-[0_1px_2px_rgba(0,0,0,0.12)]";
+
 export function TelegramDatePill({
   children,
   inline = false,
   className,
 }: TelegramDatePillProps) {
   if (inline) {
-    return <span className={cn("tg-date-pill", className)}>{children}</span>;
+    return <span className={cn(DATE_PILL_CLASSES, className)}>{children}</span>;
   }
 
   return (
     <div className="flex justify-center">
-      <span className={cn("tg-date-pill", className)}>{children}</span>
+      <span className={cn(DATE_PILL_CLASSES, className)}>{children}</span>
     </div>
   );
 }
 
 export interface TelegramBubbleTailProps {
+  isOwn?: boolean;
   className?: string;
 }
 
-export function TelegramBubbleTail({ className }: TelegramBubbleTailProps) {
+export function TelegramBubbleTail({
+  isOwn = false,
+  className,
+}: TelegramBubbleTailProps) {
+  const path = isOwn ? OUTGOING_APPENDIX_PATH : INCOMING_APPENDIX_PATH;
+
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 9 18"
+      viewBox="0 0 9 20"
       width="9"
-      height="18"
+      height="20"
+      data-own={isOwn ? "true" : undefined}
+      style={isOwn ? { fill: "var(--tg-bubble-out)" } : undefined}
       className={cn(
-        "tg-bubble-tail pointer-events-none absolute bottom-0 -left-[7px] z-[3] h-[18px] w-[9px]",
+        "tg-bubble-tail pointer-events-none absolute bottom-0 z-[3] h-[20px] w-[9px]",
+        isOwn
+          ? "-right-[8px] drop-shadow-[1px_1px_0.75px_rgba(16,35,47,0.12)] dark:drop-shadow-[1px_1px_1px_rgba(0,0,0,0.34)]"
+          : "-left-[8px]",
         className,
       )}
     >
-      <path d="M9 0v18H0.6c-.45 0-.65-.56-.3-.85C3.5 14.5 6.8 9.8 8 3.2L9 0Z" />
+      <g transform="translate(0 3)">
+        <path d={path} />
+      </g>
     </svg>
   );
 }

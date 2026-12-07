@@ -269,8 +269,8 @@ function EventBubbleRow({
         <TelegramBubbleTail />
         <div
           className={cn(
-            "tg-bubble tg-bubble-with-tail relative z-[2] w-fit max-w-full",
-            compact ? "px-3 py-1.5" : "px-3 py-2",
+            "tg-bubble tg-bubble-with-tail relative z-[2] w-fit max-w-full !rounded-[15px] !rounded-bl-none",
+            compact ? "px-3 py-1.5" : "px-3.5 py-2",
           )}
         >
           {/* Header: bold humanized action title, origin pill, actor, primary source */}
@@ -326,7 +326,7 @@ function EventBubbleRow({
                   return (
                     <div
                       key={item.path}
-                      className="inline-flex max-w-full items-center gap-1.5 rounded-[9px] bg-surface-2 px-2 py-0.5 text-[12px]"
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-[10px] bg-surface-2 px-2 py-0.5 text-[12px]"
                     >
                       <code className="max-w-[220px] truncate font-mono text-text">
                         {item.name}
@@ -362,7 +362,7 @@ function EventBubbleRow({
               {extraEntries.map(([key, value]) => (
                 <div
                   key={key}
-                  className="inline-flex max-w-full items-baseline gap-1.5 rounded-[8px] border border-border bg-surface-2/80 px-2 py-0.5 text-[12px]"
+                  className="inline-flex max-w-full items-baseline gap-1.5 rounded-[10px] border border-border/75 bg-surface-2/85 px-2 py-0.5 text-[12px]"
                 >
                   <span className="text-text-secondary">
                     {humanizeEventKey(key, language)}

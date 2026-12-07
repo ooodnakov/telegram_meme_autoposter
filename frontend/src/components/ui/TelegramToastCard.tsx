@@ -104,7 +104,7 @@ export function TelegramToastCard({
       aria-live={isError ? "assertive" : "polite"}
       data-testid="tg-toast"
       data-intent={intent}
-      className="group relative flex w-[min(calc(100vw-2rem),376px)] items-center gap-3 rounded-[14px] border border-border bg-surface px-3 py-2.5 text-text shadow-[var(--shadow-popover)]"
+      className="group relative flex w-[min(calc(100vw-2rem),368px)] items-center gap-3 rounded-[18px] border border-white/10 bg-[#202020]/90 px-3.5 py-3 text-white shadow-[0_8px_28px_rgba(0,0,0,0.34)] backdrop-blur-md [--tg-link:#64b5f6] dark:bg-black/86 dark:[--tg-link:#9d8df1]"
     >
       <TelegramAvatar
         color={style.color}
@@ -114,18 +114,18 @@ export function TelegramToastCard({
       />
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <p className="min-w-0 truncate text-[13.5px] leading-[18px] font-semibold text-text">
+        <div className="flex items-start justify-between gap-2">
+          <p className="min-w-0 line-clamp-2 text-[14px] leading-[18.5px] font-semibold text-white">
             {title}
           </p>
-          <div className="flex shrink-0 items-center gap-1">
-            <time className="text-[11px] leading-4 text-text-secondary tabular-nums">
+          <div className="mt-0.5 flex shrink-0 items-center gap-1">
+            <time className="text-[11px] leading-4 text-white/70 tabular-nums">
               {timestamp}
             </time>
             {isError ? (
               <AlertCircle
                 aria-hidden="true"
-                className="h-3.5 w-3.5 shrink-0 text-danger-ink"
+                className="h-3.5 w-3.5 shrink-0 text-[#ff7b72]"
               />
             ) : (
               <CheckCheck
@@ -137,7 +137,7 @@ export function TelegramToastCard({
         </div>
 
         {trimmedSource || trimmedDescription ? (
-          <p className="mt-0.5 truncate text-[12.5px] leading-[17px] text-text-secondary">
+          <p className="mt-0.5 line-clamp-2 text-[13px] leading-[17.5px] text-white/75">
             {trimmedSource ? (
               <span className="font-medium text-tg-link">{trimmedSource}</span>
             ) : null}
@@ -153,7 +153,7 @@ export function TelegramToastCard({
           disabled={actionPending}
           onClick={handleActionClick}
           data-testid="tg-toast-action"
-          className="tap-pressable shrink-0 cursor-pointer rounded-full px-2.5 py-1 text-[12.5px] leading-4 font-semibold text-tg-link transition-colors duration-150 hover:bg-accent-soft disabled:pointer-events-none disabled:opacity-50"
+          className="tap-pressable inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-full px-3 text-[13px] leading-4 font-semibold text-tg-link transition-colors duration-150 hover:bg-white/10 active:bg-white/15 disabled:pointer-events-none disabled:opacity-50"
         >
           {action.label}
         </button>
@@ -164,7 +164,7 @@ export function TelegramToastCard({
           type="button"
           onClick={onDismiss}
           aria-label={resolvedDismissLabel}
-          className="tap-pressable absolute -top-1.5 -right-1.5 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-border bg-surface text-text-secondary opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100 hover:bg-hover hover:text-text focus-visible:opacity-100"
+          className="tap-pressable absolute -top-1.5 -right-1.5 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[#202020]/95 text-white/75 opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100 hover:bg-[#333333] hover:text-white focus-visible:opacity-100 dark:bg-black/90"
         >
           <X className="h-3 w-3" aria-hidden="true" />
         </button>

@@ -129,7 +129,8 @@ export const MediaGroupCard = memo(function MediaGroupCard({
     caption || hasTrashMeta || scheduleInput || isEditingCaption,
   );
   const hasTopHeader = Boolean(group.source || (shouldShowSubmitter && submitter));
-  const showBubbleTail = isChat && (hasBottomBody || items.length > 1);
+  const showBubbleTail =
+    isChat && (hasBottomBody || (items.length > 1 && !isPureImageMosaic));
 
   const peer = resolveMediaPeer(group.source ?? activeItem?.source, submitter);
 
@@ -180,15 +181,21 @@ export const MediaGroupCard = memo(function MediaGroupCard({
           onToggleSelect?.(event.shiftKey);
         }}
         className={cn(
-          "tap-pressable absolute top-2 left-2 z-20 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition-opacity duration-150",
+          "tap-pressable absolute top-2 left-2 z-20 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border-2 border-white transition-[transform,opacity,background-color] duration-150 ease-out",
           selected
-            ? "bg-[var(--tg-chat-active)] text-[var(--tg-chat-active-fg)] ring-2 ring-surface shadow-sm opacity-100"
+            ? "scale-100 bg-[#3390EC] text-white opacity-100 shadow-[0_2px_6px_rgba(0,0,0,0.28)] dark:bg-[#8774E1]"
             : alwaysShow
-              ? "border-2 border-white/95 bg-black/40 text-transparent backdrop-blur-xs opacity-100 hover:bg-black/55"
-              : "border-2 border-white/90 bg-black/35 text-transparent opacity-0 backdrop-blur-xs group-hover/card:opacity-100 hover:bg-black/55 focus-visible:opacity-100",
+              ? "bg-black/38 text-transparent opacity-100 shadow-[0_1px_4px_rgba(0,0,0,0.3)] backdrop-blur-xs hover:bg-black/52"
+              : "bg-black/35 text-transparent opacity-0 shadow-[0_1px_4px_rgba(0,0,0,0.3)] backdrop-blur-xs group-hover/card:opacity-100 hover:bg-black/52 focus-visible:opacity-100",
         )}
       >
-        <Check className="h-3.5 w-3.5 stroke-[2.6]" aria-hidden="true" />
+        <Check
+          className={cn(
+            "h-3.5 w-3.5 stroke-[2.75] transition-[transform,opacity] duration-150 motion-reduce:transition-none",
+            selected ? "scale-100 opacity-100" : "scale-50 opacity-0",
+          )}
+          aria-hidden="true"
+        />
       </button>
     );
   };
@@ -219,15 +226,15 @@ export const MediaGroupCard = memo(function MediaGroupCard({
     const overflowCount = Math.max(0, items.length - 4);
     const gridClass =
       items.length === 2
-        ? "grid-cols-2 h-[260px] sm:h-[300px]"
-        : "grid-cols-2 grid-rows-2 h-[300px] sm:h-[340px]";
+        ? "grid-cols-2 h-[250px] sm:h-[296px]"
+        : "grid-cols-2 grid-rows-2 h-[296px] sm:h-[344px]";
 
     return (
       <div
         data-testid="tg-album-mosaic"
         data-mosaic-count={items.length}
         className={cn(
-          "grid w-full gap-[2px] bg-black/10 dark:bg-black/35",
+          "grid w-full gap-[2px] bg-[var(--tg-bubble)]",
           gridClass,
         )}
       >
@@ -244,7 +251,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
               aria-label={`${t("openFullscreen")} (${idx + 1}/${items.length})`}
               title={tile.name}
               className={cn(
-                "group/tile relative h-full w-full cursor-pointer overflow-hidden bg-black/[0.06] focus-visible:outline-none dark:bg-black/25",
+                "group/tile relative h-full w-full cursor-pointer overflow-hidden bg-black/[0.05] focus-visible:outline-none dark:bg-black/30",
                 isTallLeft && "row-span-2",
               )}
             >
@@ -254,7 +261,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
                   alt={tile.caption || caption || tile.name}
                   loading="lazy"
                   decoding="async"
-                  className="h-full w-full object-cover transition-transform duration-150 group-hover/tile:scale-[1.015] motion-reduce:transition-none"
+                  className="h-full w-full object-cover transition-transform duration-200 group-hover/tile:scale-[1.02] motion-reduce:transition-none"
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center bg-surface-2 text-text-muted">
@@ -265,7 +272,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
               {isOverflowTile ? (
                 <span
                   data-testid="mosaic-overflow-badge"
-                  className="absolute inset-0 flex items-center justify-center bg-black/55 text-xl font-semibold text-white tabular-nums backdrop-blur-[2px]"
+                  className="absolute inset-0 flex items-center justify-center bg-black/52 text-[22px] font-semibold tracking-tight text-white tabular-nums backdrop-blur-[4px]"
                 >
                   +{overflowCount}
                 </span>
@@ -281,13 +288,14 @@ export const MediaGroupCard = memo(function MediaGroupCard({
     <div
       className={cn(
         "tg-bubble relative z-[2] flex flex-1 flex-col overflow-hidden transition-shadow duration-150",
-        showBubbleTail && "tg-bubble-with-tail",
-        isChat && !showBubbleTail && "rounded-[15px]",
+        showBubbleTail
+          ? "tg-bubble-with-tail !rounded-[15px] !rounded-bl-none"
+          : "!rounded-[15px]",
         isHorizontal && "md:flex-row",
         focused
-          ? "ring-2 ring-tg-link"
+          ? "ring-2 ring-[#3390EC] dark:ring-[#8774E1]"
           : selected
-            ? "ring-2 ring-tg-link/75"
+            ? "ring-2 ring-[#3390EC]/80 dark:ring-[#8774E1]/80"
             : undefined,
       )}
     >
@@ -321,7 +329,8 @@ export const MediaGroupCard = memo(function MediaGroupCard({
       {/* Flush edge-to-edge media preview region */}
       <div
         className={cn(
-          "flex flex-col bg-black/[0.06] dark:bg-black/25",
+          "flex flex-col bg-black/[0.05] dark:bg-black/30",
+          !hasTopHeader && !isHorizontal && "rounded-t-[15px] overflow-hidden",
           isHorizontal
             ? "md:w-72 md:shrink-0 md:border-r md:border-border lg:w-80"
             : "w-full",
@@ -442,7 +451,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
             {(isAlbum && !isPureImageMosaic) || isCaptionlessVideo ? (
               <div className="pointer-events-none absolute top-2 right-2 flex items-center gap-1.5">
                 {isAlbum && !isPureImageMosaic ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums backdrop-blur-sm">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-xs">
                     <Images className="h-3 w-3" aria-hidden="true" />
                     <span>
                       {safeIndex + 1}/{items.length}
@@ -450,7 +459,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
                   </span>
                 ) : null}
                 {isCaptionlessVideo ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums backdrop-blur-sm">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-xs">
                     <span>{countLabel}</span>
                     <CheckCheck aria-hidden="true" className="h-3 w-3 shrink-0" />
                   </span>
@@ -469,7 +478,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
                   event.stopPropagation();
                   setIsEditingCaption(true);
                 }}
-                className="tap-pressable absolute bottom-2 left-2 z-20 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-80 backdrop-blur-sm transition-opacity duration-150 hover:bg-black/75 hover:opacity-100 focus-visible:opacity-100"
+                className="tap-pressable absolute bottom-2 left-2 z-20 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-85 shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-xs transition-opacity duration-150 hover:bg-black/75 hover:opacity-100 focus-visible:opacity-100"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -477,7 +486,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
 
             {/* Authentic Telegram captionless floating count/check pill in bottom-right of image */}
             {isCaptionlessImage ? (
-              <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums backdrop-blur-sm">
+              <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-xs">
                 <span>{countLabel}</span>
                 <CheckCheck aria-hidden="true" className="h-3 w-3 shrink-0" />
               </span>
@@ -486,7 +495,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
         ) : null}
 
         {items.length > 1 && !isPureImageMosaic ? (
-          <div className="flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface-2/75 px-2.5 py-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface-2/80 px-2.5 py-1.5 dark:bg-[#191919]/85">
             {items.map((item, idx) => {
               const isSelected = idx === safeIndex;
               return (
@@ -499,7 +508,7 @@ export const MediaGroupCard = memo(function MediaGroupCard({
                   className={cn(
                     "tap-pressable relative h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-[8px] border-2 bg-surface-2",
                     isSelected
-                      ? "border-accent opacity-100"
+                      ? "border-[#3390EC] opacity-100 dark:border-[#8774E1]"
                       : "border-transparent opacity-65 hover:opacity-100",
                   )}
                 >
