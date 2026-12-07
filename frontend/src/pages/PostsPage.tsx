@@ -795,7 +795,7 @@ export function PostsPage() {
         <section
           aria-label={t("search")}
           className={cn(
-            "weba-glass-island mx-auto mt-2.5 flex w-full flex-col gap-2 rounded-[22px] p-2.5 sm:p-3",
+            "weba-glass-island mx-auto mt-2.5 flex w-full flex-col gap-2 rounded-[20px] p-3 sm:rounded-[22px] sm:p-3.5",
             viewMode === "chat" ? "max-w-[680px]" : "max-w-[1360px]",
           )}
         >
@@ -935,8 +935,8 @@ export function PostsPage() {
             className={cn(
               "sticky z-10 flex justify-center",
               multiSelect.selectedCount > 0
-                ? "top-[11.75rem] lg:top-[8.25rem]"
-                : "top-[7.75rem] lg:top-[4.75rem]",
+                ? "top-[8rem] lg:top-[8.5rem]"
+                : "top-[4.25rem] lg:top-[5rem]",
             )}
           >
             <button

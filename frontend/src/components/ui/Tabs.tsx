@@ -24,7 +24,7 @@ export function TabsList({
       {children}
       <BaseTabs.Indicator
         className={cn(
-          "pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-full bg-surface shadow-[0_1px_4px_rgba(0,0,0,0.12),inset_0_1px_0_rgba(255,255,255,0.72)] dark:bg-surface-2 dark:shadow-[0_2px_6px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]",
+          "pointer-events-none absolute top-1 bottom-1 left-0 z-0 rounded-full bg-surface shadow-[0_1px_4px_rgba(0,0,0,0.12),inset_0_1px_0_rgba(255,255,255,0.72)] dark:bg-white/[0.13] dark:shadow-[0_1px_4px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.14)]",
           "transition-transform duration-200 [transition-timing-function:var(--ease-in-out)]",
           "w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)]",
           "motion-reduce:transition-none",

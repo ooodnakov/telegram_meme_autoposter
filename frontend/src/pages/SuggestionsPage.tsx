@@ -392,13 +392,10 @@ export function SuggestionsPage() {
         /* Floating Telegram Web A Liquid Glass sort bar */
         <section
           aria-label={t("sortOrder")}
-          className="weba-glass mx-auto mt-2.5 flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2 rounded-[22px] px-3.5 py-2"
+          className="mx-auto mt-2.5 flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2"
         >
           <Tabs value={search.sort} onValueChange={handleSortChange}>
-            <TabsList
-              aria-label={t("sortOrder")}
-              className="rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
-            >
+            <TabsList glass aria-label={t("sortOrder")} className="p-1">
               <TabsTrigger value="newest" className="rounded-full">
                 {t("newestFirst")}
               </TabsTrigger>
@@ -408,7 +405,7 @@ export function SuggestionsPage() {
             </TabsList>
           </Tabs>
 
-          <span className="px-1 text-xs font-medium text-text-secondary tabular-nums">
+          <span className="weba-glass-pill inline-flex h-9 items-center px-3.5 text-xs font-medium text-text-secondary tabular-nums">
             {t("messagesCount", { count: visible.totalItems })}
           </span>
         </section>

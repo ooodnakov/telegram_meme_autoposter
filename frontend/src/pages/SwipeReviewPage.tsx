@@ -265,10 +265,10 @@ export function SwipeReviewPage() {
         }
       />
 
-      {/* Floating Telegram Web A Liquid Glass source switcher pill */}
+      {/* Floating Telegram Web A Liquid Glass source switcher row */}
       <section
         aria-label={t("reviewDeck")}
-        className="weba-glass mx-auto mt-2.5 flex min-h-11 w-full max-w-2xl flex-wrap items-center justify-between gap-2 rounded-[24px] px-3 py-2"
+        className="mx-auto mt-2 flex w-full max-w-2xl items-center justify-between gap-2"
       >
         <Tabs
           value={sourceTab}
@@ -277,48 +277,55 @@ export function SwipeReviewPage() {
               setSourceTab(nextValue);
             }
           }}
+          className="min-w-0 flex-1 sm:flex-initial"
         >
           <TabsList
+            glass
             aria-label={t("reviewDeck")}
-            className="max-w-full overflow-x-auto rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
+            className="flex w-full p-1 sm:inline-flex sm:w-auto"
           >
-            <TabsTrigger value="posts" className="rounded-full">
-              <FileText className="h-4 w-4" />
-              <span>{t("posts")}</span>
-              <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums dark:bg-white/[0.12] dark:text-text">
+            <TabsTrigger
+              value="posts"
+              className="h-9 min-w-0 flex-1 rounded-full px-3 text-[13.5px] sm:flex-initial"
+            >
+              <FileText className="h-4 w-4 shrink-0" />
+              <span className="truncate">{t("posts")}</span>
+              <span className="font-mono text-[11.5px] leading-none opacity-75 tabular-nums">
                 {postsCount}
               </span>
             </TabsTrigger>
-            <TabsTrigger value="suggestions" className="rounded-full">
-              <Lightbulb className="h-4 w-4" />
-              <span>{t("suggestions")}</span>
-              <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary tabular-nums dark:bg-white/[0.12] dark:text-text">
+            <TabsTrigger
+              value="suggestions"
+              className="h-9 min-w-0 flex-1 rounded-full px-3 text-[13.5px] sm:flex-initial"
+            >
+              <Lightbulb className="h-4 w-4 shrink-0" />
+              <span className="truncate">{t("suggestions")}</span>
+              <span className="font-mono text-[11.5px] leading-none opacity-75 tabular-nums">
                 {suggestionsCount}
               </span>
             </TabsTrigger>
           </TabsList>
         </Tabs>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {pendingCount > 0 ? (
             <span
               data-testid="swipe-sync-pill"
               role="status"
               aria-live="polite"
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-accent-soft px-2.5 text-xs font-semibold text-tg-link tabular-nums"
+              className="weba-glass-pill inline-flex h-10 shrink-0 items-center gap-1.5 px-3 text-xs font-semibold text-tg-link tabular-nums"
             >
               <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
               <span>{t("syncingCount", { count: pendingCount })}</span>
             </span>
           ) : null}
 
-          <Button
-            variant="ghost"
-            size="icon"
+          <button
+            type="button"
             disabled={isRefreshing}
             onClick={handleRefresh}
             aria-label={t("refresh")}
-            className="h-9 w-9 shrink-0 rounded-full bg-black/[0.05] text-text-secondary hover:bg-black/[0.09] hover:text-text dark:bg-white/[0.08] dark:hover:bg-white/[0.14] lg:hidden"
+            className="weba-glass-pill tap-pressable inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center text-text-secondary transition-colors duration-150 hover:bg-hover/70 hover:text-text disabled:pointer-events-none disabled:opacity-45 lg:hidden"
           >
             <RefreshCw
               className={cn(
@@ -326,7 +333,7 @@ export function SwipeReviewPage() {
                 isRefreshing && "animate-spin motion-reduce:animate-none",
               )}
             />
-          </Button>
+          </button>
         </div>
       </section>
 

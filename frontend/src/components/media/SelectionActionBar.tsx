@@ -29,7 +29,7 @@ export function SelectionActionBar({
       aria-label={t("selectedCount", { count: selectedCount })}
       data-testid="selection-action-bar"
       className={cn(
-        "weba-glass sticky top-[7.75rem] z-[19] mx-auto mt-2.5 flex w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-[24px] px-3 py-2 sm:px-3.5 lg:top-[4.5rem]",
+        "weba-glass sticky top-[4rem] z-[19] mx-auto mt-2.5 flex w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-[20px] px-4 py-2.5 sm:rounded-[24px] lg:top-[4.75rem]",
         maxWidthClassName,
       )}
     >

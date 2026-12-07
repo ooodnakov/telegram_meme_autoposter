@@ -53,18 +53,18 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        "pointer-events-none sticky top-[64px] z-20 mx-auto w-full lg:top-3",
+        "pointer-events-none relative z-20 mx-auto w-full lg:sticky lg:top-3",
         maxWidthClassName,
         className,
       )}
     >
-      <div className="weba-glass pointer-events-auto flex min-h-[52px] w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[26px] px-3 py-1.5 sm:px-4">
+      <div className="weba-glass pointer-events-auto flex min-h-[54px] w-full flex-wrap items-center justify-between gap-x-3 gap-y-2.5 rounded-[20px] px-4 py-3 sm:rounded-[26px] sm:px-5 sm:py-2.5">
         <div className="flex min-w-[min(150px,100%)] flex-1 items-center gap-3">
           {resolvedAvatar ? (
             <div className="hidden shrink-0 sm:block">{resolvedAvatar}</div>
           ) : null}
 
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 pl-0.5 sm:pl-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="truncate text-[16px] leading-tight font-semibold text-text">
                 {title}
