@@ -343,6 +343,138 @@ export interface ChannelSettingsPayload {
   valkey_key: string;
 }
 
+export interface EditableAppConfig {
+  telegram: {
+    target_channels: string[];
+  };
+  chats: {
+    selected_chats: string[];
+    luba_chat: string;
+  };
+  bot: {
+    admin_ids: number[];
+    prompt_target_channel: boolean;
+  };
+  schedule: {
+    quiet_hours_start: number;
+    quiet_hours_end: number;
+  };
+  analytics: {
+    enabled: boolean;
+    refresh_interval_minutes: number;
+  };
+  trash: {
+    retention_hours: number;
+  };
+  rate_limit: {
+    rate: number;
+    capacity: number;
+  };
+  branding: {
+    attribution: string;
+    suggestion_caption: string;
+  };
+  caption: {
+    enabled: boolean;
+    target_lang: string;
+  };
+  gemini: {
+    model: string;
+    api_key_configured: boolean;
+  };
+  ocr: {
+    enabled: boolean;
+    languages: string;
+  };
+  watermark_image: {
+    path: string;
+    size_ratio: number;
+    opacity: number;
+  };
+  watermark_video: {
+    path: string;
+    min_size_percent: number;
+    max_size_percent: number;
+    min_speed: number;
+    max_speed: number;
+  };
+  i18n: {
+    default: string;
+  };
+  timezone: string;
+}
+
+export interface ConfigSettingsPayload {
+  status?: string;
+  config_path: string;
+  writable: boolean;
+  writable_error: string | null;
+  env_overrides: Record<string, string>;
+  config: EditableAppConfig;
+  runtime_selected_chats?: string[];
+  updated_sections?: string[];
+}
+
+export interface ConfigSettingsUpdatePayload {
+  telegram?: {
+    target_channels?: string[];
+  };
+  chats?: {
+    selected_chats?: string[];
+    luba_chat?: string;
+  };
+  bot?: {
+    admin_ids?: number[];
+    prompt_target_channel?: boolean;
+  };
+  schedule?: {
+    quiet_hours_start?: number;
+    quiet_hours_end?: number;
+  };
+  analytics?: {
+    enabled?: boolean;
+    refresh_interval_minutes?: number;
+  };
+  trash?: {
+    retention_hours?: number;
+  };
+  rate_limit?: {
+    rate?: number;
+    capacity?: number;
+  };
+  branding?: {
+    attribution?: string;
+    suggestion_caption?: string;
+  };
+  caption?: {
+    enabled?: boolean;
+    target_lang?: string;
+  };
+  gemini?: {
+    model?: string;
+    api_key?: string;
+  };
+  ocr?: {
+    enabled?: boolean;
+    languages?: string;
+  };
+  watermark_image?: {
+    path?: string;
+    size_ratio?: number;
+    opacity?: number;
+  };
+  watermark_video?: {
+    path?: string;
+    min_size_percent?: number;
+    max_size_percent?: number;
+    min_speed?: number;
+    max_speed?: number;
+  };
+  i18n?: {
+    default?: string;
+  };
+}
+
 export function formatErrorDetail(data: unknown, fallback = "Request failed"): string {
   if (typeof data === "string") {
     return data.trim() || fallback;
@@ -489,10 +621,21 @@ export const api = {
   getJobs: () => apiRequest<JobsPayload>("/api/jobs"),
   getChannelSettings: () =>
     apiRequest<ChannelSettingsPayload>("/api/settings/channels"),
-  updateChannelSettings: (selected_chats: string[]) =>
+  updateChannelSettings: (selected_chats: string[], persist_to_config?: boolean) =>
     apiRequest<ChannelSettingsPayload>("/api/settings/channels", {
       method: "POST",
-      body: JSON.stringify({ selected_chats }),
+      body: JSON.stringify(
+        persist_to_config
+          ? { selected_chats, persist_to_config }
+          : { selected_chats },
+      ),
+    }),
+  getConfigSettings: () =>
+    apiRequest<ConfigSettingsPayload>("/api/settings/config"),
+  updateConfigSettings: (payload: ConfigSettingsUpdatePayload) =>
+    apiRequest<ConfigSettingsPayload>("/api/settings/config", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     }),
   runJob: (jobName: string) =>
     apiRequest<JobRecord>(`/api/jobs/${jobName}/run`, {

@@ -21,7 +21,11 @@ from telegram_auto_poster.bot.handlers import (
     process_photo,
     process_video,
 )
-from telegram_auto_poster.config import Config
+from telegram_auto_poster.config import (
+    Config,
+    apply_config_to_bot_data,
+    reload_config_if_changed,
+)
 from telegram_auto_poster.utils import stats as stats_module
 from telegram_auto_poster.utils.channel_analytics import (
     get_requested_channel_analytics_refresh,
@@ -140,9 +144,32 @@ class TelegramMemeClient:
         self._selected_chat_ids = ids
         self._selected_chat_usernames = usernames
 
+    def _sync_runtime_config(self) -> None:
+        """Reload ``config.ini`` when modified on disk and sync client/bot state."""
+        try:
+            changed, cfg = reload_config_if_changed()
+        except Exception as exc:
+            logger.warning(f"Failed to reload runtime config: {exc}")
+            return
+
+        if not changed:
+            return
+
+        self.target_channels = list(cfg.telegram.target_channels)
+        self._default_selected_chats = list(cfg.chats.selected_chats)
+        self.analytics_config = cfg.analytics
+        if cfg.rate_limit != self.rate_limit_config:
+            self.rate_limit_config = cfg.rate_limit
+            self.rate_limiters.clear()
+
+        bot_data = getattr(self.application, "bot_data", None)
+        if isinstance(bot_data, dict):
+            apply_config_to_bot_data(bot_data, cfg)
+
     async def _refresh_selected_chats(self, *, force: bool = False) -> None:
         """Refresh selected chats from Valkey, updating caches if needed."""
 
+        self._sync_runtime_config()
         now = time.monotonic()
         if (
             not force
@@ -193,6 +220,13 @@ class TelegramMemeClient:
             max(60, self.analytics_config.refresh_interval_minutes * 60)
         )
         while self._running:
+            self._sync_runtime_config()
+            max_interval_seconds = float(
+                max(60, self.analytics_config.refresh_interval_minutes * 60)
+            )
+            if not self.analytics_config.enabled:
+                await asyncio.sleep(poll_interval_seconds)
+                continue
             request_id = None
             force_refresh = False
             try:
@@ -542,10 +576,9 @@ class TelegramMemeClient:
                 self._update_selected_chat_lookup(cached_channels)
                 await self._refresh_selected_chats(force=True)
                 logger.info("TelegramClient started successfully")
-                if self.analytics_config.enabled:
-                    analytics_task = asyncio.create_task(
-                        self._channel_analytics_refresh_loop()
-                    )
+                analytics_task = asyncio.create_task(
+                    self._channel_analytics_refresh_loop()
+                )
                 # Resolve and log monitored channels after connecting
                 for ch in self.selected_chats:
                     try:

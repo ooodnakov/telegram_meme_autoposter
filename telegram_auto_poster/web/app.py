@@ -37,7 +37,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from miniopy_async.error import MinioException, S3Error
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -54,6 +54,14 @@ from telegram_auto_poster.config import (
     SUGGESTION_CAPTION,
     TRASH_PATH,
     VIDEOS_PATH,
+    Config,
+    ConfigWriteError,
+    get_config,
+    get_config_path,
+    get_env_overridden_fields,
+    is_config_writable,
+    reload_config_if_changed,
+    update_config_ini,
 )
 from telegram_auto_poster.utils.caption import (
     extract_ocr_text,
@@ -284,6 +292,103 @@ class ChannelSettingsRequest(BaseModel):
     """JSON payload for updating the monitored source channel list."""
 
     selected_chats: list[str] = Field(default_factory=list)
+    persist_to_config: bool = False
+
+
+class _StrictSettingsModel(BaseModel):
+    """Base model that rejects unknown or uneditable config keys."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class TelegramSettingsPatch(_StrictSettingsModel):
+    target_channels: list[str] | None = None
+
+
+class ChatsSettingsPatch(_StrictSettingsModel):
+    selected_chats: list[str] | None = None
+    luba_chat: str | None = None
+
+
+class BotSettingsPatch(_StrictSettingsModel):
+    admin_ids: list[int] | None = None
+    prompt_target_channel: bool | None = None
+
+
+class ScheduleSettingsPatch(_StrictSettingsModel):
+    quiet_hours_start: int | None = Field(default=None, ge=0, le=23)
+    quiet_hours_end: int | None = Field(default=None, ge=0, le=23)
+
+
+class AnalyticsSettingsPatch(_StrictSettingsModel):
+    enabled: bool | None = None
+    refresh_interval_minutes: int | None = Field(default=None, ge=5, le=10080)
+
+
+class TrashSettingsPatch(_StrictSettingsModel):
+    retention_hours: int | None = Field(default=None, ge=1, le=8760)
+
+
+class RateLimitSettingsPatch(_StrictSettingsModel):
+    rate: float | None = Field(default=None, gt=0, le=1000)
+    capacity: int | None = Field(default=None, ge=1, le=10000)
+
+
+class BrandingSettingsPatch(_StrictSettingsModel):
+    attribution: str | None = None
+    suggestion_caption: str | None = None
+
+
+class CaptionSettingsPatch(_StrictSettingsModel):
+    enabled: bool | None = None
+    target_lang: str | None = None
+
+
+class GeminiSettingsPatch(_StrictSettingsModel):
+    model: str | None = None
+    api_key: str | None = None
+
+
+class OcrSettingsPatch(_StrictSettingsModel):
+    enabled: bool | None = None
+    languages: str | None = None
+
+
+class WatermarkImageSettingsPatch(_StrictSettingsModel):
+    path: str | None = None
+    size_ratio: float | None = Field(default=None, gt=0, le=1)
+    opacity: int | None = Field(default=None, ge=0, le=255)
+
+
+class WatermarkVideoSettingsPatch(_StrictSettingsModel):
+    path: str | None = None
+    min_size_percent: int | None = Field(default=None, ge=1, le=99)
+    max_size_percent: int | None = Field(default=None, ge=1, le=99)
+    min_speed: int | None = Field(default=None, ge=1, le=5000)
+    max_speed: int | None = Field(default=None, ge=1, le=5000)
+
+
+class I18nSettingsPatch(_StrictSettingsModel):
+    default: str | None = None
+
+
+class ConfigSettingsUpdateRequest(_StrictSettingsModel):
+    """Partial update payload for safe operational settings in ``config.ini``."""
+
+    telegram: TelegramSettingsPatch | None = None
+    chats: ChatsSettingsPatch | None = None
+    bot: BotSettingsPatch | None = None
+    schedule: ScheduleSettingsPatch | None = None
+    analytics: AnalyticsSettingsPatch | None = None
+    trash: TrashSettingsPatch | None = None
+    rate_limit: RateLimitSettingsPatch | None = None
+    branding: BrandingSettingsPatch | None = None
+    caption: CaptionSettingsPatch | None = None
+    gemini: GeminiSettingsPatch | None = None
+    ocr: OcrSettingsPatch | None = None
+    watermark_image: WatermarkImageSettingsPatch | None = None
+    watermark_video: WatermarkVideoSettingsPatch | None = None
+    i18n: I18nSettingsPatch | None = None
 
 
 def _is_https_only() -> bool:
@@ -3561,6 +3666,124 @@ async def api_jobs() -> JSONResponse:
     return JSONResponse({"items": await job_manager.list_jobs()})
 
 
+def _sync_web_globals_from_config(cfg: Config) -> None:
+    """Keep web module-level publishing/schedule globals synchronized with ``Config``."""
+
+    global TARGET_CHANNELS, QUIET_START, QUIET_END
+    TARGET_CHANNELS = list(cfg.telegram.target_channels)
+    QUIET_START = cfg.schedule.quiet_hours_start
+    QUIET_END = cfg.schedule.quiet_hours_end
+
+
+def _normalize_string_tokens(values: Sequence[str]) -> list[str]:
+    """Deduplicate and strip string identifiers while preserving order."""
+
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        cleaned = str(raw).strip()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        result.append(cleaned)
+    return result
+
+
+def _is_secret_configured(secret: SecretStr | str | None) -> bool:
+    if secret is None:
+        return False
+    value = secret.get_secret_value() if isinstance(secret, SecretStr) else secret
+    cleaned = value.strip()
+    return bool(cleaned and cleaned != "change_me")
+
+
+def _serialize_editable_config(cfg: Config) -> dict[str, object]:
+    """Serialize safe editable config sections without exposing secrets."""
+
+    return {
+        "telegram": {
+            "target_channels": list(cfg.telegram.target_channels),
+        },
+        "chats": {
+            "selected_chats": list(cfg.chats.selected_chats),
+            "luba_chat": cfg.chats.luba_chat,
+        },
+        "bot": {
+            "admin_ids": list(cfg.bot.admin_ids or []),
+            "prompt_target_channel": cfg.bot.prompt_target_channel,
+        },
+        "schedule": {
+            "quiet_hours_start": cfg.schedule.quiet_hours_start,
+            "quiet_hours_end": cfg.schedule.quiet_hours_end,
+        },
+        "analytics": {
+            "enabled": cfg.analytics.enabled,
+            "refresh_interval_minutes": cfg.analytics.refresh_interval_minutes,
+        },
+        "trash": {
+            "retention_hours": cfg.trash.retention_hours,
+        },
+        "rate_limit": {
+            "rate": cfg.rate_limit.rate,
+            "capacity": cfg.rate_limit.capacity,
+        },
+        "branding": {
+            "attribution": cfg.branding.attribution,
+            "suggestion_caption": cfg.branding.suggestion_caption,
+        },
+        "caption": {
+            "enabled": cfg.caption.enabled,
+            "target_lang": cfg.caption.target_lang,
+        },
+        "gemini": {
+            "model": cfg.gemini.model,
+            "api_key_configured": _is_secret_configured(cfg.gemini.api_key),
+        },
+        "ocr": {
+            "enabled": cfg.ocr.enabled,
+            "languages": cfg.ocr.languages,
+        },
+        "watermark_image": {
+            "path": cfg.watermark_image.path,
+            "size_ratio": cfg.watermark_image.size_ratio,
+            "opacity": cfg.watermark_image.opacity,
+        },
+        "watermark_video": {
+            "path": cfg.watermark_video.path,
+            "min_size_percent": cfg.watermark_video.min_size_percent,
+            "max_size_percent": cfg.watermark_video.max_size_percent,
+            "min_speed": cfg.watermark_video.min_speed,
+            "max_speed": cfg.watermark_video.max_speed,
+        },
+        "i18n": {
+            "default": cfg.i18n.default,
+        },
+        "timezone": cfg.timezone,
+    }
+
+
+def _build_config_settings_payload(
+    cfg: Config,
+    *,
+    runtime_selected_chats: list[str] | None = None,
+    updated_sections: list[str] | None = None,
+) -> dict[str, object]:
+    writable, writable_error = is_config_writable()
+    payload: dict[str, object] = {
+        "config_path": get_config_path(),
+        "writable": writable,
+        "writable_error": writable_error,
+        "env_overrides": get_env_overridden_fields(),
+        "config": _serialize_editable_config(cfg),
+    }
+    if runtime_selected_chats is not None:
+        payload["runtime_selected_chats"] = runtime_selected_chats
+    if updated_sections is not None:
+        payload["status"] = "ok"
+        payload["updated_sections"] = updated_sections
+    return payload
+
+
 @app.get("/api/settings/channels")
 async def api_settings_channels() -> JSONResponse:
     """Return the runtime source channel settings."""
@@ -3585,6 +3808,24 @@ async def api_settings_channels_update(
     """Persist the runtime source channel settings."""
 
     selected_chats = await store_selected_chats(payload.selected_chats)
+    if payload.persist_to_config:
+        try:
+            updated_cfg = await run_in_threadpool(
+                update_config_ini,
+                {"Chats": {"selected_chats": ", ".join(selected_chats)}},
+            )
+            _sync_web_globals_from_config(updated_cfg)
+        except ConfigWriteError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+        except (ValidationError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+
     await _record_event(
         "settings_update_channels",
         origin="settings",
@@ -3598,6 +3839,375 @@ async def api_settings_channels_update(
             "default_selected_chats": list(CONFIG.chats.selected_chats),
             "valkey_key": get_selected_chats_cache_key(),
         }
+    )
+
+
+@app.get("/api/settings/config")
+async def api_settings_config() -> JSONResponse:
+    """Return editable operational settings from ``config.ini`` without secrets."""
+
+    changed, cfg = await run_in_threadpool(reload_config_if_changed)
+    if changed:
+        _sync_web_globals_from_config(cfg)
+    runtime_selected_chats = await fetch_selected_chats(
+        fallback=cfg.chats.selected_chats
+    )
+    return JSONResponse(
+        _build_config_settings_payload(
+            cfg, runtime_selected_chats=runtime_selected_chats
+        )
+    )
+
+
+def _format_bool_ini(value: bool) -> str:
+    return "true" if value else "false"
+
+
+@app.patch("/api/settings/config")
+async def api_settings_config_update(
+    request: Request, payload: ConfigSettingsUpdateRequest
+) -> JSONResponse:
+    """Validate and persist editable settings into ``config.ini`` and live runtime."""
+
+    ini_updates: dict[str, dict[str, str]] = {}
+    audit_fields: list[str] = []
+    next_selected_chats: list[str] | None = None
+
+    def _set(section: str, key: str, value: str, *, audit_key: str) -> None:
+        ini_updates.setdefault(section, {})[key] = value
+        audit_fields.append(audit_key)
+
+    if payload.telegram is not None:
+        if payload.telegram.target_channels is not None:
+            channels = _normalize_string_tokens(payload.telegram.target_channels)
+            if not channels:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="At least one target channel is required",
+                )
+            _set(
+                "Telegram",
+                "target_channels",
+                ", ".join(channels),
+                audit_key="telegram.target_channels",
+            )
+
+    if payload.chats is not None:
+        if payload.chats.selected_chats is not None:
+            next_selected_chats = _normalize_string_tokens(payload.chats.selected_chats)
+            _set(
+                "Chats",
+                "selected_chats",
+                ", ".join(next_selected_chats),
+                audit_key="chats.selected_chats",
+            )
+        if payload.chats.luba_chat is not None:
+            luba = payload.chats.luba_chat.strip()
+            if not luba:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="luba_chat cannot be empty",
+                )
+            _set("Chats", "luba_chat", luba, audit_key="chats.luba_chat")
+
+    if payload.bot is not None:
+        if payload.bot.admin_ids is not None:
+            deduped_admins: list[int] = []
+            seen_admins: set[int] = set()
+            for uid in payload.bot.admin_ids:
+                if uid <= 0:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Admin IDs must be positive integers",
+                    )
+                if uid not in seen_admins:
+                    seen_admins.add(uid)
+                    deduped_admins.append(uid)
+            if not deduped_admins:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="At least one admin ID is required",
+                )
+            current_uid = request.session.get("user_id")
+            if isinstance(current_uid, int) and current_uid not in seen_admins:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Cannot remove your own admin ID from admin_ids",
+                )
+            _set(
+                "Bot",
+                "admin_ids",
+                ", ".join(str(uid) for uid in deduped_admins),
+                audit_key="bot.admin_ids",
+            )
+        if payload.bot.prompt_target_channel is not None:
+            _set(
+                "Bot",
+                "prompt_target_channel",
+                _format_bool_ini(payload.bot.prompt_target_channel),
+                audit_key="bot.prompt_target_channel",
+            )
+
+    if payload.schedule is not None:
+        if payload.schedule.quiet_hours_start is not None:
+            _set(
+                "Schedule",
+                "quiet_hours_start",
+                str(payload.schedule.quiet_hours_start),
+                audit_key="schedule.quiet_hours_start",
+            )
+        if payload.schedule.quiet_hours_end is not None:
+            _set(
+                "Schedule",
+                "quiet_hours_end",
+                str(payload.schedule.quiet_hours_end),
+                audit_key="schedule.quiet_hours_end",
+            )
+
+    if payload.analytics is not None:
+        if payload.analytics.enabled is not None:
+            _set(
+                "Analytics",
+                "enabled",
+                _format_bool_ini(payload.analytics.enabled),
+                audit_key="analytics.enabled",
+            )
+        if payload.analytics.refresh_interval_minutes is not None:
+            _set(
+                "Analytics",
+                "refresh_interval_minutes",
+                str(payload.analytics.refresh_interval_minutes),
+                audit_key="analytics.refresh_interval_minutes",
+            )
+
+    if payload.trash is not None and payload.trash.retention_hours is not None:
+        _set(
+            "Trash",
+            "retention_hours",
+            str(payload.trash.retention_hours),
+            audit_key="trash.retention_hours",
+        )
+
+    if payload.rate_limit is not None:
+        if payload.rate_limit.rate is not None:
+            _set(
+                "RateLimit",
+                "rate",
+                f"{payload.rate_limit.rate:g}",
+                audit_key="rate_limit.rate",
+            )
+        if payload.rate_limit.capacity is not None:
+            _set(
+                "RateLimit",
+                "capacity",
+                str(payload.rate_limit.capacity),
+                audit_key="rate_limit.capacity",
+            )
+
+    if payload.branding is not None:
+        if payload.branding.attribution is not None:
+            _set(
+                "Branding",
+                "attribution",
+                payload.branding.attribution.strip(),
+                audit_key="branding.attribution",
+            )
+        if payload.branding.suggestion_caption is not None:
+            _set(
+                "Branding",
+                "suggestion_caption",
+                payload.branding.suggestion_caption.strip(),
+                audit_key="branding.suggestion_caption",
+            )
+
+    if payload.caption is not None:
+        if payload.caption.enabled is not None:
+            _set(
+                "Caption",
+                "enabled",
+                _format_bool_ini(payload.caption.enabled),
+                audit_key="caption.enabled",
+            )
+        if payload.caption.target_lang is not None:
+            target_lang = payload.caption.target_lang.strip()
+            if not target_lang:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="caption.target_lang cannot be empty",
+                )
+            _set(
+                "Caption",
+                "target_lang",
+                target_lang,
+                audit_key="caption.target_lang",
+            )
+
+    if payload.gemini is not None:
+        if payload.gemini.model is not None:
+            model_name = payload.gemini.model.strip()
+            if not model_name:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="gemini.model cannot be empty",
+                )
+            _set("Gemini", "model", model_name, audit_key="gemini.model")
+        if payload.gemini.api_key is not None:
+            _set(
+                "Gemini",
+                "api_key",
+                payload.gemini.api_key.strip(),
+                audit_key="gemini.api_key",
+            )
+
+    if payload.ocr is not None:
+        if payload.ocr.enabled is not None:
+            _set(
+                "OCR",
+                "enabled",
+                _format_bool_ini(payload.ocr.enabled),
+                audit_key="ocr.enabled",
+            )
+        if payload.ocr.languages is not None:
+            langs = payload.ocr.languages.strip()
+            if not langs:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="ocr.languages cannot be empty",
+                )
+            _set("OCR", "languages", langs, audit_key="ocr.languages")
+
+    if payload.watermark_image is not None:
+        if payload.watermark_image.path is not None:
+            wm_path = payload.watermark_image.path.strip()
+            if not wm_path:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="watermark_image.path cannot be empty",
+                )
+            _set(
+                "WatermarkImage",
+                "path",
+                wm_path,
+                audit_key="watermark_image.path",
+            )
+        if payload.watermark_image.size_ratio is not None:
+            _set(
+                "WatermarkImage",
+                "size_ratio",
+                f"{payload.watermark_image.size_ratio:g}",
+                audit_key="watermark_image.size_ratio",
+            )
+        if payload.watermark_image.opacity is not None:
+            _set(
+                "WatermarkImage",
+                "opacity",
+                str(payload.watermark_image.opacity),
+                audit_key="watermark_image.opacity",
+            )
+
+    if payload.watermark_video is not None:
+        if payload.watermark_video.path is not None:
+            wm_video_path = payload.watermark_video.path.strip()
+            if not wm_video_path:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="watermark_video.path cannot be empty",
+                )
+            _set(
+                "WatermarkVideo",
+                "path",
+                wm_video_path,
+                audit_key="watermark_video.path",
+            )
+        if payload.watermark_video.min_size_percent is not None:
+            _set(
+                "WatermarkVideo",
+                "min_size_percent",
+                str(payload.watermark_video.min_size_percent),
+                audit_key="watermark_video.min_size_percent",
+            )
+        if payload.watermark_video.max_size_percent is not None:
+            _set(
+                "WatermarkVideo",
+                "max_size_percent",
+                str(payload.watermark_video.max_size_percent),
+                audit_key="watermark_video.max_size_percent",
+            )
+        if payload.watermark_video.min_speed is not None:
+            _set(
+                "WatermarkVideo",
+                "min_speed",
+                str(payload.watermark_video.min_speed),
+                audit_key="watermark_video.min_speed",
+            )
+        if payload.watermark_video.max_speed is not None:
+            _set(
+                "WatermarkVideo",
+                "max_speed",
+                str(payload.watermark_video.max_speed),
+                audit_key="watermark_video.max_speed",
+            )
+
+    if payload.i18n is not None and payload.i18n.default is not None:
+        default_lang = payload.i18n.default.strip().lower()
+        if default_lang not in LANGUAGES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Unsupported default language: {default_lang}",
+            )
+        _set("I18n", "default", default_lang, audit_key="i18n.default")
+
+    if not ini_updates:
+        cfg = await run_in_threadpool(get_config)
+        runtime_selected_chats = await fetch_selected_chats(
+            fallback=cfg.chats.selected_chats
+        )
+        return JSONResponse(
+            _build_config_settings_payload(
+                cfg,
+                runtime_selected_chats=runtime_selected_chats,
+                updated_sections=[],
+            )
+        )
+
+    try:
+        updated_cfg = await run_in_threadpool(update_config_ini, ini_updates)
+    except ConfigWriteError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    _sync_web_globals_from_config(updated_cfg)
+
+    if next_selected_chats is not None:
+        runtime_selected_chats = await store_selected_chats(next_selected_chats)
+    else:
+        runtime_selected_chats = await fetch_selected_chats(
+            fallback=updated_cfg.chats.selected_chats
+        )
+
+    updated_sections = sorted(ini_updates.keys())
+    await _record_event(
+        "settings_update_config",
+        origin="settings",
+        request=request,
+        extra={
+            "sections": updated_sections,
+            "fields": sorted(set(audit_fields)),
+        },
+    )
+    return JSONResponse(
+        _build_config_settings_payload(
+            updated_cfg,
+            runtime_selected_chats=runtime_selected_chats,
+            updated_sections=updated_sections,
+        )
     )
 
 

@@ -15,6 +15,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { ConfigSettingsSection } from "@/components/settings/ConfigSettingsSection";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorState, LoadingState } from "@/components/ui/PageState";
@@ -107,8 +108,10 @@ export function SettingsPage() {
   }, [query.data]);
 
   const saveMutation = useMutation({
-    mutationFn: (selectedChats: string[]) =>
-      api.updateChannelSettings(selectedChats),
+    mutationFn: (input: { selectedChats: string[]; persistToConfig?: boolean }) =>
+      input.persistToConfig
+        ? api.updateChannelSettings(input.selectedChats, true)
+        : api.updateChannelSettings(input.selectedChats),
     onSuccess: async (payload) => {
       syncedChannelsRef.current = payload.selected_chats;
       setDraftChannels(payload.selected_chats);
@@ -119,6 +122,7 @@ export function SettingsPage() {
       });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["channel-settings"] }),
+        queryClient.invalidateQueries({ queryKey: ["config-settings"] }),
         queryClient.invalidateQueries({ queryKey: ["events"] }),
       ]);
     },
@@ -494,10 +498,26 @@ export function SettingsPage() {
                         <span>{t("settingsResetDefaults")}</span>
                       </Button>
                       <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={matchesDefaults || saveMutation.isPending}
+                        onClick={() =>
+                          saveMutation.mutate({
+                            selectedChats: draftChannels,
+                            persistToConfig: true,
+                          })
+                        }
+                      >
+                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t("settingsSyncToConfig")}</span>
+                      </Button>
+                      <Button
                         variant="primary"
                         size="sm"
                         disabled={!hasUnsavedChanges || saveMutation.isPending}
-                        onClick={() => saveMutation.mutate(draftChannels)}
+                        onClick={() =>
+                          saveMutation.mutate({ selectedChats: draftChannels })
+                        }
                       >
                         <Save className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{t("save")}</span>
@@ -559,10 +579,26 @@ export function SettingsPage() {
                 <span>{t("settingsResetDefaults")}</span>
               </Button>
               <Button
+                variant="outline"
+                size="sm"
+                disabled={saveMutation.isPending}
+                onClick={() =>
+                  saveMutation.mutate({
+                    selectedChats: draftChannels,
+                    persistToConfig: true,
+                  })
+                }
+              >
+                <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("settingsSyncToConfig")}</span>
+              </Button>
+              <Button
                 variant="primary"
                 size="sm"
                 disabled={saveMutation.isPending}
-                onClick={() => saveMutation.mutate(draftChannels)}
+                onClick={() =>
+                  saveMutation.mutate({ selectedChats: draftChannels })
+                }
               >
                 <Save className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{saveMutation.isPending ? t("loading") : t("save")}</span>
@@ -570,6 +606,9 @@ export function SettingsPage() {
             </div>
           </div>
         ) : null}
+
+        {/* Group 4: Expanded config.ini settings */}
+        <ConfigSettingsSection />
       </div>
     </div>
   );

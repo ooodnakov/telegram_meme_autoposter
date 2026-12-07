@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import configparser
 import os
+import re
+import threading
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
 from pydantic import BaseModel, Field, SecretStr, model_validator
+
+
+class ConfigWriteError(RuntimeError):
+    """Raised when ``config.ini`` cannot be persisted to disk."""
 
 
 class TelegramConfig(BaseModel):
@@ -269,11 +277,8 @@ def _parse_i18n_users(value: str) -> dict[int, str]:
     return users
 
 
-def _load_ini(path: str) -> dict[str, Any]:
-    """Parse an INI configuration file into a nested dictionary."""
-    parser = configparser.ConfigParser(interpolation=None)
-    parser.read(path, encoding="utf-8")
-
+def _parse_config_parser(parser: configparser.ConfigParser) -> dict[str, Any]:
+    """Convert a parsed ``ConfigParser`` into a nested dictionary."""
     data: dict[str, Any] = {}
 
     section_map: dict[str, tuple[str, type[BaseModel]]] = {
@@ -351,6 +356,20 @@ def _load_ini(path: str) -> dict[str, Any]:
     return data
 
 
+def _load_ini(path: str) -> dict[str, Any]:
+    """Parse an INI configuration file into a nested dictionary."""
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read(path, encoding="utf-8")
+    return _parse_config_parser(parser)
+
+
+def _load_ini_from_text(text: str) -> dict[str, Any]:
+    """Parse raw INI configuration text into a nested dictionary."""
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read_string(text)
+    return _parse_config_parser(parser)
+
+
 def _load_env() -> dict[str, Any]:
     """Collect configuration overrides from environment variables."""
     env_data: dict[str, Any] = {}
@@ -384,9 +403,177 @@ def _deep_update(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, A
     return base
 
 
+def get_config_path() -> str:
+    """Return the active ``config.ini`` path from ``CONFIG_PATH`` or default."""
+    return os.getenv("CONFIG_PATH", "config.ini")
+
+
+def get_env_overridden_fields() -> dict[str, str]:
+    """Return a map of ``section.field`` keys currently overridden by env vars."""
+    overrides: dict[str, str] = {}
+    for env_name, (section, field) in ENV_MAP.items():
+        if env_name not in os.environ:
+            continue
+        key = section if field is None else f"{section}.{field}"
+        overrides[key] = env_name
+    return overrides
+
+
+def is_config_writable(config_path: str | None = None) -> tuple[bool, str | None]:
+    """Check whether ``config.ini`` can be written on disk (including Docker `:ro` mounts)."""
+    target = Path(config_path or get_config_path())
+    if target.exists():
+        if hasattr(os, "statvfs") and hasattr(os, "ST_RDONLY"):
+            try:
+                vfs = os.statvfs(target)
+                if vfs.f_flag & os.ST_RDONLY:
+                    return False, "config.ini is mounted read-only"
+            except OSError:
+                pass
+        try:
+            with target.open("r+b"):
+                pass
+            return True, None
+        except OSError as exc:
+            return False, str(exc)
+
+    parent = target.parent if str(target.parent) else Path(".")
+    if not parent.exists():
+        return False, f"Directory does not exist: {parent}"
+    if not os.access(parent, os.W_OK):
+        return False, f"Directory is not writable: {parent}"
+    return True, None
+
+
+_INI_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*(?:[#;].*)?$")
+_INI_OPTION_RE = re.compile(r"^(\s*)([^=:\s][^=:]*?)(\s*[=:]\s*)(.*)$")
+
+
+def _format_ini_assignment(key: str, value: str, indent: str = "") -> str:
+    if value == "":
+        return f"{indent}{key} ="
+    return f"{indent}{key} = {value}"
+
+
+def _patch_ini_text(
+    original_text: str, updates: Mapping[str, Mapping[str, str]]
+) -> str:
+    """Update INI keys in-place while preserving comments, order, and untouched sections."""
+    normalized_updates: dict[str, dict[str, tuple[str, str]]] = {}
+    for raw_section, section_fields in updates.items():
+        section = raw_section.strip()
+        if not section or "\n" in section or "\r" in section or "]" in section:
+            raise ValueError(f"Invalid INI section name: {raw_section!r}")
+        if not section_fields:
+            continue
+        field_map: dict[str, tuple[str, str]] = {}
+        for raw_key, raw_value in section_fields.items():
+            key = raw_key.strip()
+            value = str(raw_value).strip()
+            if not key or any(ch in key for ch in ("\n", "\r", "=", ":")):
+                raise ValueError(f"Invalid INI option name: {raw_key!r}")
+            if "\n" in value or "\r" in value:
+                raise ValueError(
+                    f"INI option {section}.{key} cannot contain newline characters"
+                )
+            field_map[key.lower()] = (key, value)
+        if field_map:
+            normalized_updates[section] = field_map
+
+    if not normalized_updates:
+        return original_text
+
+    newline = "\r\n" if "\r\n" in original_text else "\n"
+    raw_lines = original_text.splitlines()
+
+    blocks: list[tuple[str | None, list[str]]] = []
+    current_section: str | None = None
+    current_lines: list[str] = []
+    for line in raw_lines:
+        section_match = _INI_SECTION_RE.match(line)
+        if section_match:
+            if current_section is not None or current_lines:
+                blocks.append((current_section, current_lines))
+            current_section = section_match.group(1).strip()
+            current_lines = [line]
+        else:
+            current_lines.append(line)
+    if current_section is not None or current_lines:
+        blocks.append((current_section, current_lines))
+
+    handled_sections: set[str] = set()
+    updated_blocks: list[tuple[str | None, list[str]]] = []
+
+    for section_name, lines in blocks:
+        if section_name is None or section_name not in normalized_updates:
+            updated_blocks.append((section_name, lines))
+            continue
+
+        handled_sections.add(section_name)
+        pending = dict(normalized_updates[section_name])
+        seen_updated: set[str] = set()
+        new_lines: list[str] = [lines[0]]
+
+        for line in lines[1:]:
+            stripped = line.lstrip()
+            if not stripped or stripped.startswith(("#", ";")):
+                new_lines.append(line)
+                continue
+            opt_match = _INI_OPTION_RE.match(line)
+            if not opt_match:
+                new_lines.append(line)
+                continue
+            indent, orig_key, _sep, _old_value = opt_match.groups()
+            key_lower = orig_key.strip().lower()
+            if key_lower in pending:
+                _canonical_key, new_value = pending.pop(key_lower)
+                seen_updated.add(key_lower)
+                new_lines.append(
+                    _format_ini_assignment(orig_key.strip(), new_value, indent=indent)
+                )
+            elif key_lower in seen_updated:
+                # Drop duplicate entries for an option we already updated.
+                continue
+            else:
+                new_lines.append(line)
+
+        if pending:
+            insert_at = len(new_lines)
+            while insert_at > 1 and new_lines[insert_at - 1].strip() == "":
+                insert_at -= 1
+            added_lines = [
+                _format_ini_assignment(canonical_key, new_value)
+                for canonical_key, new_value in pending.values()
+            ]
+            new_lines[insert_at:insert_at] = added_lines
+
+        updated_blocks.append((section_name, new_lines))
+
+    for section_name, field_map in normalized_updates.items():
+        if section_name in handled_sections:
+            continue
+        if (
+            updated_blocks
+            and updated_blocks[-1][1]
+            and updated_blocks[-1][1][-1].strip() != ""
+        ):
+            updated_blocks[-1][1].append("")
+        section_lines = [f"[{section_name}]"]
+        for canonical_key, new_value in field_map.values():
+            section_lines.append(_format_ini_assignment(canonical_key, new_value))
+        updated_blocks.append((section_name, section_lines))
+
+    merged_lines = [
+        line for _section, block_lines in updated_blocks for line in block_lines
+    ]
+    if not merged_lines:
+        return ""
+    return newline.join(merged_lines) + newline
+
+
 def load_config() -> Config:
     """Read configuration and return a typed ``Config`` instance."""
-    config_path = os.getenv("CONFIG_PATH", "config.ini")
+    config_path = get_config_path()
     data = _load_ini(config_path)
     env_overrides = _load_env()
     merged = _deep_update(data, env_overrides)
@@ -397,15 +584,107 @@ def load_config() -> Config:
     return config
 
 
+_CONFIG_LOCK = threading.RLock()
 _CONFIG_CACHE: Config | None = None
+_CONFIG_STAMP: tuple[str, int, int] | None = None
+
+
+def _read_config_stamp(config_path: str) -> tuple[str, int, int] | None:
+    try:
+        resolved = os.path.abspath(config_path)
+        st = os.stat(resolved)
+        return (resolved, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
 
 
 def get_config(*, refresh: bool = False) -> Config:
     """Return cached configuration, optionally forcing a reload."""
-    global _CONFIG_CACHE
-    if refresh or _CONFIG_CACHE is None:
-        _CONFIG_CACHE = load_config()
-    return _CONFIG_CACHE
+    global _CONFIG_CACHE, _CONFIG_STAMP
+    with _CONFIG_LOCK:
+        if refresh or _CONFIG_CACHE is None:
+            _CONFIG_CACHE = load_config()
+            _CONFIG_STAMP = _read_config_stamp(get_config_path())
+        return _CONFIG_CACHE
+
+
+def reload_config_if_changed() -> tuple[bool, Config]:
+    """Reload cached configuration when ``config.ini`` changed on disk."""
+    global _CONFIG_CACHE, _CONFIG_STAMP
+    with _CONFIG_LOCK:
+        if _CONFIG_CACHE is None:
+            _CONFIG_CACHE = load_config()
+            _CONFIG_STAMP = _read_config_stamp(get_config_path())
+            return True, _CONFIG_CACHE
+
+        current_stamp = _read_config_stamp(get_config_path())
+        if current_stamp is not None and current_stamp != _CONFIG_STAMP:
+            _CONFIG_CACHE = load_config()
+            _CONFIG_STAMP = current_stamp
+            logger.bind(event="config_reloaded").info(
+                "Reloaded configuration from updated config.ini"
+            )
+            return True, _CONFIG_CACHE
+        return False, _CONFIG_CACHE
+
+
+def update_config_ini(
+    updates: Mapping[str, Mapping[str, str]],
+    *,
+    config_path: str | None = None,
+) -> Config:
+    """Validate and persist partial updates to ``config.ini`` in-place."""
+    global _CONFIG_CACHE, _CONFIG_STAMP
+    target_path = config_path or get_config_path()
+    target = Path(target_path)
+
+    with _CONFIG_LOCK:
+        original_text = ""
+        if target.exists():
+            try:
+                original_text = target.read_text(encoding="utf-8")
+            except OSError as exc:
+                raise ConfigWriteError(f"Failed to read {target}: {exc}") from exc
+
+        patched_text = _patch_ini_text(original_text, updates)
+
+        # Pre-validate the complete resulting config before touching disk.
+        parsed_ini = _load_ini_from_text(patched_text)
+        merged = _deep_update(parsed_ini, _load_env())
+        validated = Config.model_validate(merged)
+
+        # Write in-place so single-file Docker bind mounts never fail with EBUSY.
+        try:
+            mode = "r+" if target.exists() else "w"
+            with target.open(mode, encoding="utf-8", newline="") as handle:
+                handle.seek(0)
+                handle.write(patched_text)
+                handle.truncate()
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            raise ConfigWriteError(f"Failed to write {target}: {exc}") from exc
+
+        if config_path is None or os.path.abspath(target_path) == os.path.abspath(
+            get_config_path()
+        ):
+            _CONFIG_CACHE = validated
+            _CONFIG_STAMP = _read_config_stamp(target_path)
+            logger.bind(event="config_updated").info(
+                f"Updated config.ini sections: {', '.join(sorted(updates.keys()))}"
+            )
+        return validated
+
+
+def apply_config_to_bot_data(bot_data: dict[str, Any], cfg: Config) -> None:
+    """Synchronize runtime ``application.bot_data`` fields from a ``Config``."""
+    bot_data["config"] = cfg
+    bot_data["target_channel_ids"] = list(cfg.telegram.target_channels)
+    bot_data["quiet_hours_start"] = cfg.schedule.quiet_hours_start
+    bot_data["quiet_hours_end"] = cfg.schedule.quiet_hours_end
+    bot_data["prompt_target_channel"] = cfg.bot.prompt_target_channel
+    bot_data["luba_chat"] = cfg.chats.luba_chat
+    bot_data["admin_ids"] = list(cfg.bot.admin_ids or [])
 
 
 class _ConfigProxy:

@@ -23,6 +23,8 @@ const apiMock = vi.hoisted(() => ({
   resetEvents: vi.fn(),
   getChannelSettings: vi.fn(),
   updateChannelSettings: vi.fn(),
+  getConfigSettings: vi.fn(),
+  updateConfigSettings: vi.fn(),
 }));
 
 const tgToastMock = vi.hoisted(() => ({
@@ -57,6 +59,8 @@ vi.mock("@/lib/api", async () => {
       resetEvents: apiMock.resetEvents,
       getChannelSettings: apiMock.getChannelSettings,
       updateChannelSettings: apiMock.updateChannelSettings,
+      getConfigSettings: apiMock.getConfigSettings,
+      updateConfigSettings: apiMock.updateConfigSettings,
     },
   };
 });
@@ -477,6 +481,38 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
       default_selected_chats: ["@default_memes"],
       valkey_key: "tap:selected_chats",
     });
+    apiMock.getConfigSettings.mockResolvedValue({
+      config_path: "config.ini",
+      writable: true,
+      writable_error: null,
+      env_overrides: {},
+      config: {
+        telegram: { target_channels: ["@target_memes"] },
+        chats: { selected_chats: ["@default_memes"], luba_chat: "@luba" },
+        bot: { admin_ids: [101], prompt_target_channel: false },
+        schedule: { quiet_hours_start: 22, quiet_hours_end: 10 },
+        analytics: { enabled: true, refresh_interval_minutes: 60 },
+        trash: { retention_hours: 24 },
+        rate_limit: { rate: 1, capacity: 5 },
+        branding: {
+          attribution: "t.me/memes",
+          suggestion_caption: "Post from @suggest_bot",
+        },
+        caption: { enabled: false, target_lang: "ru" },
+        gemini: { model: "gemini-1.5-flash", api_key_configured: true },
+        ocr: { enabled: true, languages: "eng+rus" },
+        watermark_image: { path: "wm.png", size_ratio: 0.1, opacity: 40 },
+        watermark_video: {
+          path: "wm.png",
+          min_size_percent: 15,
+          max_size_percent: 25,
+          min_speed: 80,
+          max_speed: 120,
+        },
+        i18n: { default: "ru" },
+        timezone: "Europe/Moscow",
+      },
+    });
     apiMock.updateChannelSettings.mockImplementation(async (chats: string[]) => ({
       selected_chats: chats,
       default_selected_chats: ["@default_memes"],
@@ -538,6 +574,85 @@ describe("JobsPage, EventFeed, EventsPage, and SettingsPage", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Русский" }));
     await waitFor(() => {
       expect(apiMock.setLanguage).toHaveBeenCalledWith("ru");
+    });
+  });
+
+  it("edits and persists config.ini settings while respecting ENV override locks", async () => {
+    apiMock.getChannelSettings.mockResolvedValue({
+      selected_chats: ["@memes_alpha"],
+      default_selected_chats: ["@memes_alpha"],
+      valkey_key: "tap:selected_chats",
+    });
+    const baseConfigPayload = {
+      config_path: "config.ini",
+      writable: true,
+      writable_error: null,
+      env_overrides: { "bot.admin_ids": "BOT_ADMIN_IDS" },
+      config: {
+        telegram: { target_channels: ["@target_memes"] },
+        chats: { selected_chats: ["@memes_alpha"], luba_chat: "@luba" },
+        bot: { admin_ids: [101, 202], prompt_target_channel: false },
+        schedule: { quiet_hours_start: 22, quiet_hours_end: 10 },
+        analytics: { enabled: true, refresh_interval_minutes: 60 },
+        trash: { retention_hours: 24 },
+        rate_limit: { rate: 1, capacity: 5 },
+        branding: {
+          attribution: "t.me/memes",
+          suggestion_caption: "Post from @suggest_bot",
+        },
+        caption: { enabled: false, target_lang: "ru" },
+        gemini: { model: "gemini-1.5-flash", api_key_configured: true },
+        ocr: { enabled: true, languages: "eng+rus" },
+        watermark_image: { path: "wm.png", size_ratio: 0.1, opacity: 40 },
+        watermark_video: {
+          path: "wm.png",
+          min_size_percent: 15,
+          max_size_percent: 25,
+          min_speed: 80,
+          max_speed: 120,
+        },
+        i18n: { default: "ru" },
+        timezone: "Europe/Moscow",
+      },
+    };
+    apiMock.getConfigSettings.mockResolvedValue(baseConfigPayload);
+    apiMock.updateConfigSettings.mockResolvedValue({
+      ...baseConfigPayload,
+      status: "ok",
+      updated_sections: ["Schedule", "Trash"],
+      config: {
+        ...baseConfigPayload.config,
+        schedule: { quiet_hours_start: 23, quiet_hours_end: 10 },
+        trash: { retention_hours: 48 },
+      },
+    });
+
+    renderAtRoute("/settings");
+
+    expect(await screen.findByTestId("config-settings-section")).toBeInTheDocument();
+    expect(screen.getByTestId("config-writable-badge")).toHaveTextContent("Writable");
+    expect(screen.getByText("ENV: BOT_ADMIN_IDS")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Admin user IDs" })).toBeDisabled();
+
+    // Switch to Schedule & Limits tab and change quiet hours + trash retention
+    fireEvent.click(screen.getByRole("tab", { name: "Schedule & Limits" }));
+    const startInput = await screen.findByLabelText("Start hour");
+    fireEvent.change(startInput, { target: { value: "23" } });
+    const retentionInput = screen.getByRole("spinbutton", {
+      name: "Trash retention (hours)",
+    });
+    fireEvent.change(retentionInput, { target: { value: "48" } });
+
+    expect(await screen.findByTestId("config-unsaved-bar")).toHaveTextContent(
+      "Unsaved config changes: 2",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save config.ini" }));
+    await waitFor(() => {
+      expect(apiMock.updateConfigSettings).toHaveBeenCalledWith({
+        schedule: { quiet_hours_start: 23 },
+        trash: { retention_hours: 48 },
+      });
     });
   });
 });

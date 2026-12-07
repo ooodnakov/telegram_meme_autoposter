@@ -365,3 +365,100 @@ def test_get_config_caching_semantics(tmp_path, monkeypatch):
     assert cached.telegram.api_id == 123
     assert refreshed.telegram.api_id == 999
     assert refreshed is not first
+
+
+def test_update_config_ini_preserves_comments_secrets_and_reloads(
+    tmp_path, monkeypatch
+):
+    config_path = tmp_path / "config.ini"
+    original = (
+        "# Top-level comment\n"
+        "[Telegram]\n"
+        "api_id = 123\n"
+        "api_hash = top_secret_hash\n"
+        "username = test\n"
+        "target_channels = @old_target\n\n"
+        "[Bot]\n"
+        "bot_token = super_secret_token\n"
+        "bot_username = user\n"
+        "bot_chat_id = 1\n\n"
+        "[Chats]\n"
+        "# Monitored channels\n"
+        "selected_chats = @test1, @test2\n"
+        "luba_chat = @luba\n\n"
+        "[Web]\n"
+        "session_secret = secret_session_key_value_1234567890\n\n"
+        "[Schedule]\n"
+        "quiet_hours_start = 22\n"
+        "quiet_hours_end = 10\n"
+    )
+    write_config(config_path, original)
+    monkeypatch.setenv("CONFIG_PATH", str(config_path))
+    config_module.get_config(refresh=True)
+
+    updated = config_module.update_config_ini(
+        {
+            "Telegram": {"target_channels": "@new_target, -100123456"},
+            "Schedule": {"quiet_hours_start": "23", "quiet_hours_end": "9"},
+            "Branding": {"attribution": "100% мемы %s"},
+        }
+    )
+
+    assert updated.telegram.target_channels == ["@new_target", "-100123456"]
+    assert updated.schedule.quiet_hours_start == 23
+    assert updated.schedule.quiet_hours_end == 9
+    assert updated.branding.attribution == "100% мемы %s"
+    assert config_module.get_config().schedule.quiet_hours_start == 23
+
+    written = config_path.read_text(encoding="utf-8")
+    assert "# Top-level comment" in written
+    assert "# Monitored channels" in written
+    assert "api_hash = top_secret_hash" in written
+    assert "bot_token = super_secret_token" in written
+    assert "session_secret = secret_session_key_value_1234567890" in written
+    assert "[Branding]" in written
+    assert "attribution = 100% мемы %s" in written
+
+
+def test_update_config_ini_rejects_invalid_values_without_modifying_disk(
+    tmp_path, monkeypatch
+):
+    config_path = tmp_path / "config.ini"
+    write_config(config_path, BASE_CONFIG)
+    monkeypatch.setenv("CONFIG_PATH", str(config_path))
+    config_module.get_config(refresh=True)
+    before = config_path.read_text(encoding="utf-8")
+
+    with pytest.raises(ValidationError):
+        config_module.update_config_ini({"Schedule": {"quiet_hours_start": "99"}})
+
+    with pytest.raises(ValueError, match="newline"):
+        config_module.update_config_ini(
+            {"Branding": {"attribution": "line1\n[Web]\nsession_secret = hacked"}}
+        )
+
+    assert config_path.read_text(encoding="utf-8") == before
+
+
+def test_reload_config_if_changed_and_env_overrides(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.ini"
+    write_config(config_path, BASE_CONFIG)
+    monkeypatch.setenv("CONFIG_PATH", str(config_path))
+    monkeypatch.setenv("BOT_ADMIN_IDS", "1, 2")
+
+    first = config_module.get_config(refresh=True)
+    changed, same = config_module.reload_config_if_changed()
+    assert changed is False
+    assert same is first
+
+    overrides = config_module.get_env_overridden_fields()
+    assert overrides["bot.admin_ids"] == "BOT_ADMIN_IDS"
+
+    write_config(
+        config_path,
+        BASE_CONFIG + "\n[Trash]\nretention_hours = 72\n",
+    )
+    changed_after, reloaded = config_module.reload_config_if_changed()
+    assert changed_after is True
+    assert reloaded.trash.retention_hours == 72
+    assert config_module.get_config().trash.retention_hours == 72

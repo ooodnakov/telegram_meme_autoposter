@@ -26,6 +26,8 @@ from telegram_auto_poster.config import (
     PHOTOS_PATH,
     SCHEDULED_PATH,
     VIDEOS_PATH,
+    apply_config_to_bot_data,
+    reload_config_if_changed,
 )
 from telegram_auto_poster.utils.general import (
     MinioError,
@@ -672,6 +674,13 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Job to post scheduled media."""
     logger.info("Running scheduled media job...")
     try:
+        try:
+            changed, cfg = reload_config_if_changed()
+            if changed and isinstance(context.bot_data, dict):
+                apply_config_to_bot_data(context.bot_data, cfg)
+        except Exception as exc:
+            logger.warning(f"Failed to reload runtime config in scheduled job: {exc}")
+
         scheduled_posts = await asyncio.to_thread(get_due_posts)
 
         if not scheduled_posts:

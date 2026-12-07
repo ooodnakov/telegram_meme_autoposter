@@ -11,7 +11,7 @@ services:
     volumes:
       - ./photos:/workspace/photos
       - ./videos:/workspace/videos
-      - ./config.ini:/workspace/config.ini:ro
+      - ./config.ini:/workspace/config.ini
       - ${SESSION_FILE:-./telegram.session}:/workspace/${SESSION_NAME:-telegram.session}
       - ./wm.png:/workspace/wm.png:ro
       - ./wm.jpg:/workspace/wm.jpg:ro
