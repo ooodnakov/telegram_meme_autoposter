@@ -45,10 +45,56 @@ export function PageHeader({
       <TelegramAvatar
         icon={resolvedIcon}
         color={resolvedPeerColor}
-        size="sm"
+        size="md"
         className="h-10 w-10"
       />
     ) : null);
+
+  const hasActions =
+    actions !== undefined && actions !== null && actions !== false;
+
+  const identityBlock = (
+    <div className="flex min-w-0 items-center gap-3">
+      {resolvedAvatar ? <div className="shrink-0">{resolvedAvatar}</div> : null}
+
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="truncate text-[16px] leading-[1.25] font-semibold text-text">
+            {title}
+          </h1>
+          {count !== undefined && count !== null ? (
+            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent-soft px-2 text-[11.5px] leading-none font-semibold text-tg-link tabular-nums">
+              {count}
+            </span>
+          ) : null}
+        </div>
+        {description ? (
+          <p className="mt-0.5 truncate text-[13px] leading-4 text-text-secondary">
+            {description}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+
+  if (!hasActions) {
+    return (
+      <header
+        className={cn(
+          "pointer-events-none relative z-20 mx-auto w-full lg:sticky lg:top-3",
+          maxWidthClassName,
+          className,
+        )}
+      >
+        {/* Mobile (< lg): zero duplicate card; keep <h1> accessible via sr-only */}
+        <div className="sr-only lg:not-sr-only">
+          <div className="weba-glass pointer-events-auto flex min-h-[56px] w-full items-center justify-between gap-3 rounded-[28px] px-4 py-2">
+            <div className="min-w-0 flex-1">{identityBlock}</div>
+          </div>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header
@@ -58,36 +104,15 @@ export function PageHeader({
         className,
       )}
     >
-      <div className="weba-glass pointer-events-auto flex min-h-[54px] w-full flex-wrap items-center justify-between gap-x-3 gap-y-2.5 rounded-[20px] px-4 py-3 sm:rounded-[26px] sm:px-5 sm:py-2.5">
-        <div className="flex min-w-[min(150px,100%)] flex-1 items-center gap-3">
-          {resolvedAvatar ? (
-            <div className="hidden shrink-0 sm:block">{resolvedAvatar}</div>
-          ) : null}
-
-          <div className="min-w-0 flex-1 pl-0.5 sm:pl-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-[16px] leading-tight font-semibold text-text">
-                {title}
-              </h1>
-              {count !== undefined && count !== null ? (
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent-soft px-2 text-[11.5px] leading-none font-semibold text-tg-link tabular-nums">
-                  {count}
-                </span>
-              ) : null}
-            </div>
-            {description ? (
-              <p className="mt-0.5 truncate text-[13px] leading-4 text-text-secondary">
-                {description}
-              </p>
-            ) : null}
-          </div>
+      <div className="weba-glass pointer-events-auto flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[20px] px-3 py-2 lg:min-h-[56px] lg:rounded-[28px] lg:px-4 lg:py-2">
+        {/* Mobile (< lg): keep <h1> accessible via sr-only without repeating the top capsule */}
+        <div className="sr-only lg:not-sr-only lg:min-w-[min(160px,100%)] lg:flex-1">
+          {identityBlock}
         </div>
 
-        {actions ? (
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
-            {actions}
-          </div>
-        ) : null}
+        <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2 lg:w-auto lg:justify-end">
+          {actions}
+        </div>
       </div>
     </header>
   );

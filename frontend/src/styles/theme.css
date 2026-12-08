@@ -44,14 +44,19 @@
   --tg-chat-bg: #c8d9b8;
   --tg-chat-active: #3390ec;
   --tg-chat-active-fg: #ffffff;
-  --tg-chat-active-sub: #ffffff;
+  --tg-chat-active-sub: rgba(255, 255, 255, 0.85);
   --tg-chat-active-badge-bg: #ffffff;
-  --tg-chat-active-badge-fg: #1b6cc0;
+  --tg-chat-active-badge-fg: #3390ec;
   --tg-chat-hover: #f4f4f5;
+  --tg-chat-active-press: #ededed;
+  --tg-scrollbar: rgba(90, 90, 90, 0.28);
+  --tg-scrollbar-hover: rgba(90, 90, 90, 0.44);
 
   --tg-bubble: #ffffff;
   --tg-bubble-border: rgba(0, 0, 0, 0.05);
   --tg-bubble-shadow: 0 1px 2px rgba(114, 114, 114, 0.25);
+  --tg-bubble-radius: 15px;
+  --tg-bubble-radius-sm: 6px;
   --tg-bubble-out: #e1ffc7;
   --tg-bubble-out-border: rgba(79, 174, 78, 0.16);
   --tg-bubble-out-fg: #000000;
@@ -173,14 +178,19 @@
   --tg-chat-bg: #0f0f0f;
   --tg-chat-active: #766ac8;
   --tg-chat-active-fg: #ffffff;
-  --tg-chat-active-sub: #ffffff;
+  --tg-chat-active-sub: rgba(255, 255, 255, 0.85);
   --tg-chat-active-badge-bg: #ffffff;
   --tg-chat-active-badge-fg: #766ac8;
   --tg-chat-hover: #2c2c2c;
+  --tg-chat-active-press: #292929;
+  --tg-scrollbar: rgba(255, 255, 255, 0.18);
+  --tg-scrollbar-hover: rgba(255, 255, 255, 0.32);
 
   --tg-bubble: #212121;
   --tg-bubble-border: rgba(255, 255, 255, 0.04);
-  --tg-bubble-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
+  --tg-bubble-shadow: 0 1px 2px rgba(16, 16, 16, 0.61);
+  --tg-bubble-radius: 15px;
+  --tg-bubble-radius-sm: 6px;
   --tg-bubble-out: #766ac8;
   --tg-bubble-out-border: rgba(255, 255, 255, 0.08);
   --tg-bubble-out-fg: #ffffff;
@@ -220,10 +230,10 @@
   --tg-inline-scheduled-hover-fg: #ffffff;
 
   /* 2026 Telegram Web A Night Liquid Glass tokens */
-  --weba-glass-tint: 72%;
-  --color-glass-highlight: rgba(255, 255, 255, 0.12);
-  --color-glass-reflection: rgba(255, 255, 255, 0.06);
-  --color-glass-rim: rgba(255, 255, 255, 0.05);
+  --weba-glass-tint: 70%;
+  --color-glass-highlight: rgba(255, 255, 255, 0.1);
+  --color-glass-reflection: rgba(255, 255, 255, 0.05);
+  --color-glass-rim: rgba(255, 255, 255, 0.04);
   --shadow-glass-edge:
     inset 0 1px 0 0 var(--color-glass-highlight),
     inset 0 -1px 0 0 var(--color-glass-reflection);
@@ -232,7 +242,7 @@
     inset 0 0.625rem 0.75rem -0.625rem color-mix(in srgb, var(--color-glass-highlight) 70%, transparent),
     inset 0 -0.625rem 0.75rem -0.625rem color-mix(in srgb, var(--color-glass-reflection) 70%, transparent),
     inset 0 0 0 1px var(--color-glass-rim);
-  --shadow-glass: 0 4px 22px -4px rgba(0, 0, 0, 0.52);
+  --shadow-glass: 0 4px 20px -4px rgba(0, 0, 0, 0.48);
 
   --overlay-backdrop: rgba(0, 0, 0, 0.62);
   --shadow-popover: var(--shadow-glass-light), var(--shadow-glass);
@@ -350,15 +360,15 @@
     text-underline-offset: 3px;
   }
 
-  /* Subtle Telegram-native scrollbars */
+  /* Thin Telegram Web A scrollbars (6px / 0.375rem) */
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) transparent;
+    scrollbar-color: var(--tg-scrollbar) transparent;
   }
 
   *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
   }
 
   *::-webkit-scrollbar-track {
@@ -366,10 +376,12 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: var(--border-strong);
+    background-color: var(--tg-scrollbar);
     border-radius: 9999px;
-    border: 2px solid transparent;
-    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--tg-scrollbar-hover);
   }
 }
 
@@ -487,7 +499,7 @@
   background-color: var(--tg-bubble);
   border: 1px solid var(--tg-bubble-border);
   box-shadow: var(--tg-bubble-shadow);
-  border-radius: 15px 15px 15px 4px;
+  border-radius: var(--tg-bubble-radius) var(--tg-bubble-radius) var(--tg-bubble-radius) 4px;
   color: var(--text);
 }
 
@@ -509,12 +521,12 @@
   background-color: var(--tg-bubble-out);
   border: 1px solid var(--tg-bubble-out-border);
   box-shadow: var(--tg-bubble-shadow);
-  border-radius: 15px 15px 4px 15px;
+  border-radius: var(--tg-bubble-radius) var(--tg-bubble-radius) 4px var(--tg-bubble-radius);
   color: var(--tg-bubble-out-fg);
 }
 
 .tg-bubble-out.tg-bubble-with-tail {
-  border-bottom-left-radius: 15px;
+  border-bottom-left-radius: var(--tg-bubble-radius);
   border-bottom-right-radius: 0;
 }
 
@@ -782,6 +794,50 @@
       var(--shadow-glass);
     color: #ffffff;
   }
+
+  /* Telegram Web A hover-revealed thin scrollbar (mirrors .custom-scroll) */
+  .weba-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    transition: scrollbar-color 240ms ease;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .weba-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .weba-scroll::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: transparent;
+    box-shadow: 0 0 1px rgba(255, 255, 255, 0.01);
+  }
+
+  .weba-scroll:hover,
+  .weba-scroll:focus-within {
+    scrollbar-color: var(--tg-scrollbar) transparent;
+  }
+
+  .weba-scroll:hover::-webkit-scrollbar-thumb,
+  .weba-scroll:focus-within::-webkit-scrollbar-thumb {
+    background-color: var(--tg-scrollbar);
+  }
+
+  .weba-scroll:hover::-webkit-scrollbar-thumb:hover {
+    background-color: var(--tg-scrollbar-hover);
+  }
+
+  /* Telegram Web A LeftColumn chat row press & hover transitions */
+  .weba-chat-row {
+    transition:
+      background-color 140ms ease,
+      color 140ms ease;
+  }
+
+  .weba-chat-row:not([aria-current="page"]):active {
+    background-color: var(--tg-chat-active-press);
+  }
 }
 
 /* Hover gating for fine pointers only so touch devices never get sticky hover */
@@ -791,6 +847,9 @@
   }
   .tap-hover-border:hover {
     border-color: var(--border-strong);
+  }
+  .weba-chat-row:not([aria-current="page"]):hover {
+    background-color: var(--tg-chat-hover);
   }
 }
 

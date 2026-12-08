@@ -3,6 +3,10 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { Languages, LogOut, Monitor, Moon, Search, Sun, type LucideIcon } from "lucide-react";
 import { NAV_ITEMS } from "@/components/layout/navigation";
+import {
+  TelegramAvatar,
+  type TelegramPeerColor,
+} from "@/components/ui/TelegramAvatar";
 import type { DashboardSummary } from "@/lib/api";
 import { useSession } from "@/providers/SessionProvider";
 import { useTheme } from "@/providers/theme-context";
@@ -14,6 +18,7 @@ interface PaletteCommand {
   keywords: string;
   group: string;
   icon: LucideIcon;
+  peerColor?: TelegramPeerColor;
   badge?: number;
   run: () => void;
 }
@@ -67,6 +72,7 @@ export function CommandPalette({
         keywords: `${label} ${item.to}`,
         group: t("navigationGroup"),
         icon: item.icon,
+        peerColor: item.peerColor,
         badge: typeof count === "number" && count > 0 ? count : undefined,
         run: () => {
           void navigate({ to: item.to });
@@ -192,7 +198,7 @@ export function CommandPalette({
       onClick={() => onOpenChange(false)}
     >
       <div
-        className="w-full max-w-lg overflow-hidden rounded-[14px] border border-border-strong bg-surface text-text shadow-[var(--shadow-dialog)]"
+        className="weba-glass w-full max-w-lg overflow-hidden rounded-[20px] text-text shadow-[var(--shadow-dialog)]"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
@@ -216,8 +222,8 @@ export function CommandPalette({
           }
         }}
       >
-        <div className="flex items-center gap-2.5 border-b border-border px-3.5 py-3">
-          <Search className="h-4 w-4 shrink-0 text-text-secondary" />
+        <div className="flex items-center gap-2.5 border-b border-border/80 px-4 py-3">
+          <Search className="h-[18px] w-[18px] shrink-0 text-text-muted" />
           <input
             ref={inputRef}
             value={query}
@@ -226,9 +232,9 @@ export function CommandPalette({
               setSelectedIndex(0);
             }}
             placeholder={t("commandPalettePlaceholder")}
-            className="w-full bg-transparent text-sm text-text placeholder:text-text-secondary focus:outline-none"
+            className="w-full bg-transparent text-[14.5px] text-text placeholder:text-text-secondary focus:outline-none"
           />
-          <kbd className="hidden rounded-[6px] border border-border-strong bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text-secondary sm:inline-block">
+          <kbd className="hidden rounded-full border border-border/80 bg-surface-2/85 px-2 py-0.5 font-mono text-[10.5px] text-text-secondary sm:inline-block">
             Esc
           </kbd>
         </div>
@@ -237,7 +243,7 @@ export function CommandPalette({
           ref={listRef}
           role="listbox"
           aria-label={t("commandPalette")}
-          className="max-h-80 overflow-y-auto p-1.5"
+          className="weba-scroll max-h-80 overflow-y-auto p-1.5"
         >
           {filtered.length === 0 ? (
             <p className="px-3 py-8 text-center text-sm text-text-secondary">
@@ -249,11 +255,17 @@ export function CommandPalette({
               const isSelected = idx === safeSelected;
               const prevGroup = filtered[idx - 1]?.group;
               const showGroupLabel = cmd.group !== prevGroup;
+              const needsActiveRing =
+                isSelected &&
+                (cmd.peerColor === "blue" ||
+                  cmd.peerColor === "sky" ||
+                  cmd.peerColor === "violet" ||
+                  cmd.peerColor === "indigo");
 
               return (
                 <div key={cmd.id}>
                   {showGroupLabel ? (
-                    <div className="px-2.5 pt-2.5 pb-1 text-xs font-medium text-text-secondary">
+                    <div className="px-2.5 pt-2.5 pb-1 text-[12px] font-semibold text-text-secondary">
                       {cmd.group}
                     </div>
                   ) : null}
@@ -265,19 +277,44 @@ export function CommandPalette({
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={cmd.run}
                     className={cn(
-                      "flex w-full cursor-pointer items-center justify-between gap-3 rounded-[9px] px-2.5 py-2 text-left text-sm",
+                      "flex w-full cursor-pointer items-center justify-between gap-3 rounded-[12px] px-2.5 py-2 text-left text-[14.5px] transition-colors duration-100",
                       isSelected
-                        ? "bg-accent-soft font-medium text-accent"
-                        : "text-text hover:bg-hover",
+                        ? "bg-[#3390EC] font-medium text-white dark:bg-[#766AC8]"
+                        : "text-text hover:bg-hover/80",
                     )}
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
-                      <Icon className="h-4 w-4 shrink-0" />
+                      {cmd.peerColor ? (
+                        <TelegramAvatar
+                          icon={Icon}
+                          color={cmd.peerColor}
+                          size="xs"
+                          activeRing={needsActiveRing}
+                        />
+                      ) : (
+                        <span
+                          className={cn(
+                            "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full",
+                            isSelected
+                              ? "bg-white/18 text-white"
+                              : "bg-surface-2 text-text-secondary",
+                          )}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </span>
+                      )}
                       <span className="truncate">{cmd.label}</span>
                     </span>
                     {cmd.badge !== undefined ? (
-                      <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-fg tabular-nums">
-                        {cmd.badge}
+                      <span
+                        className={cn(
+                          "inline-flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-full px-1.5 text-[11.5px] leading-none font-semibold tabular-nums",
+                          isSelected
+                            ? "bg-white text-[#3390EC] dark:text-[#766AC8]"
+                            : "bg-[#3390EC] text-white dark:bg-[#8774E1]",
+                        )}
+                      >
+                        {cmd.badge > 999 ? "999+" : cmd.badge}
                       </span>
                     ) : null}
                   </button>
