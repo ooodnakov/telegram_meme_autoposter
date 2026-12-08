@@ -327,7 +327,7 @@ function buildRuntimeDiagnosticRows(
 
 function MetadataRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 py-2 text-[12.5px]">
+    <div className="flex items-baseline justify-between gap-3 py-2 text-[13px] leading-[1.35]">
       <span className="shrink-0 text-text-secondary">{label}</span>
       <span className="min-w-0 break-words text-right font-medium text-text tabular-nums">
         {value}
@@ -399,10 +399,7 @@ export function JobsPage() {
   if (query.isLoading) {
     return (
       <div className="mx-auto w-full max-w-[1360px] py-5">
-        <LoadingState
-          label={t("loading")}
-          className="weba-glass-island rounded-[24px] border-transparent"
-        />
+        <LoadingState label={t("loading")} />
       </div>
     );
   }
@@ -416,7 +413,6 @@ export function JobsPage() {
           })}
           retryLabel={t("retry")}
           onRetry={() => void query.refetch()}
-          className="weba-glass-island rounded-[24px] border-transparent"
         />
       </div>
     );
@@ -456,7 +452,6 @@ export function JobsPage() {
           <EmptyState
             title={t("noJobs")}
             icon={<Workflow className="h-5 w-5" />}
-            className="weba-glass-island rounded-[24px] border-transparent"
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -492,11 +487,11 @@ export function JobsPage() {
               return (
                 <article
                   key={job.name}
-                  className="weba-glass-island flex flex-col overflow-hidden rounded-[24px]"
+                  className="weba-glass-island flex min-w-0 flex-col overflow-hidden rounded-[24px]"
                 >
                   {/* Bot service header: Telegram Web A 40px status avatar, title/status, control */}
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/60 px-4 py-3.5 sm:px-5">
-                    <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/50 px-4 py-3.5 sm:px-5">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
                       <TelegramAvatar
                         icon={avatarMeta.icon}
                         color={avatarMeta.color}
@@ -506,16 +501,15 @@ export function JobsPage() {
 
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-text">
+                          <h2 className="text-[15px] leading-[1.35] font-semibold tracking-[-0.01em] text-text">
                             {jobTitle}
                           </h2>
                           <Badge
                             variant={statusVariant(job.status)}
-                            className={
-                              job.status === "running"
-                                ? "text-tg-link"
-                                : undefined
-                            }
+                            className={cn(
+                              "text-[11.5px]",
+                              job.status === "running" && "text-tg-link",
+                            )}
                           >
                             {job.status === "running" ? (
                               <span
@@ -527,7 +521,7 @@ export function JobsPage() {
                           </Badge>
                         </div>
                         {jobDescription ? (
-                          <p className="text-[12.5px] leading-5 text-text-secondary">
+                          <p className="text-[13px] leading-[1.4] text-text-secondary">
                             {jobDescription}
                           </p>
                         ) : null}
@@ -581,26 +575,26 @@ export function JobsPage() {
                   </div>
 
                   {/* Body */}
-                  <div className="flex flex-1 flex-col gap-4 p-4 sm:p-5">
+                  <div className="flex min-w-0 flex-1 flex-col gap-3.5 p-4 sm:p-5">
                     {/* Runtime reason notice */}
                     {job.runtime.reason ? (
-                      <div className="flex items-start gap-2 rounded-[16px] border border-warning/25 bg-warning-soft/90 px-3.5 py-2.5 text-[12.5px] leading-5 text-warning-ink">
+                      <div className="flex items-start gap-2 rounded-[14px] border border-warning/25 bg-warning-soft/90 px-3.5 py-2.5 text-[13px] leading-[1.4] text-warning-ink">
                         <AlertTriangle
                           className="mt-0.5 h-3.5 w-3.5 shrink-0"
                           aria-hidden="true"
                         />
-                        <span>{job.runtime.reason}</span>
+                        <span className="min-w-0 break-words">{job.runtime.reason}</span>
                       </div>
                     ) : null}
 
                     {/* Live GPU scaleX progress bar */}
                     {isActiveRun && progress ? (
-                      <div className="space-y-2 rounded-[16px] border border-border/60 bg-surface-2/55 p-3.5 dark:bg-white/[0.05]">
-                        <div className="flex items-center justify-between gap-2 text-[12.5px]">
-                          <span className="font-medium text-text-secondary">
+                      <div className="space-y-2 rounded-[14px] border border-border/50 bg-surface-2/45 p-3.5 dark:bg-white/[0.04]">
+                        <div className="flex items-center justify-between gap-2 text-[13px]">
+                          <span className="min-w-0 truncate font-medium text-text-secondary">
                             {runtimeLabel(progress.labelKey, progress.label, t)}
                           </span>
-                          <span className="font-semibold text-text tabular-nums">
+                          <span className="shrink-0 font-semibold text-text tabular-nums">
                             {new Intl.NumberFormat().format(progress.current)} /{" "}
                             {new Intl.NumberFormat().format(progress.total)} (
                             {progress.percent}%)
@@ -633,13 +627,13 @@ export function JobsPage() {
 
                     {/* Status detail */}
                     {job.status_detail ? (
-                      <div className="rounded-[16px] border border-border/60 bg-surface-2/55 px-3.5 py-2.5 font-mono text-[12px] leading-5 text-text dark:bg-white/[0.05]">
+                      <div className="rounded-[14px] border border-border/50 bg-surface-2/45 px-3.5 py-2.5 font-mono text-[13px] leading-[1.4] break-words text-text dark:bg-white/[0.04]">
                         {job.status_detail}
                       </div>
                     ) : null}
 
                     {/* Run timing & OCR/Tesseract runtime diagnostics */}
-                    <div className="divide-y divide-border/60 rounded-[16px] border border-border/60 bg-surface-2/45 px-3.5 py-1 dark:bg-white/[0.04]">
+                    <div className="divide-y divide-border/50 rounded-[14px] border border-border/50 bg-surface-2/40 px-3.5 py-0.5 dark:bg-white/[0.04]">
                       <MetadataRow
                         label={t("currentRun")}
                         value={
@@ -676,19 +670,19 @@ export function JobsPage() {
                     {/* Stats grid */}
                     {statEntries.length > 0 ? (
                       <div className="space-y-2">
-                        <div className="text-[13.5px] font-semibold text-tg-link">
+                        <div className="text-[13px] font-semibold text-tg-link">
                           {t("jobStats")}
                         </div>
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                           {statEntries.map(([key, value]) => (
                             <div
                               key={key}
-                              className="rounded-[16px] border border-border/60 bg-surface-2/50 px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
+                              className="min-w-0 rounded-[14px] border border-border/50 bg-surface-2/45 px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
                             >
-                              <div className="truncate text-[12px] text-text-secondary">
+                              <div className="truncate text-[11.5px] leading-4 text-text-secondary">
                                 {metricLabel(key, t)}
                               </div>
-                              <div className="mt-1 text-base font-semibold text-text tabular-nums">
+                              <div className="mt-1 text-[15px] leading-[1.35] font-semibold text-text tabular-nums">
                                 {formatMetric(value)}
                               </div>
                             </div>
@@ -701,10 +695,10 @@ export function JobsPage() {
                     {job.last_error ? (
                       <div
                         role="alert"
-                        className="rounded-[16px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-xs text-danger-ink"
+                        className="rounded-[14px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] text-danger-ink"
                       >
                         <div className="font-semibold">{t("lastError")}</div>
-                        <p className="mt-1 font-mono leading-5 break-words">
+                        <p className="mt-1 font-mono text-[11.5px] leading-5 break-words">
                           {job.last_error}
                         </p>
                       </div>

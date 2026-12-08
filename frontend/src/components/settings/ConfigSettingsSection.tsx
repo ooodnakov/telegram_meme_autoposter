@@ -3,13 +3,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   BarChart3,
-  Bot,
+  Bell,
   Clock,
   FileCode2,
   Film,
   Gauge,
+  Globe,
   Image as ImageIcon,
+  Link2,
   Lock,
+  MessageSquare,
+  MousePointerClick,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -19,20 +23,19 @@ import {
   Send,
   Shield,
   ShieldAlert,
+  SlidersHorizontal,
   Tag,
   Trash2,
   Upload,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Switch } from "@/components/ui/Switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
-import {
-  TelegramAvatar,
-  type TelegramPeerColor,
-} from "@/components/ui/TelegramAvatar";
+import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
 import {
   api,
   type ConfigSettingsPayload,
@@ -439,7 +442,7 @@ function EnvOverrideBadge({
     return null;
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-warning-ink">
+    <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 font-mono text-[11.5px] leading-4 font-semibold text-warning-ink">
       <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span>{label}</span>
     </span>
@@ -447,15 +450,13 @@ function EnvOverrideBadge({
 }
 
 function SettingCard({
-  icon,
-  color,
+  icon: Icon,
   title,
   subtitle,
   badge,
   children,
 }: {
-  icon: typeof Bot;
-  color: TelegramPeerColor;
+  icon: LucideIcon;
   title: string;
   subtitle?: string;
   badge?: ReactNode;
@@ -463,28 +464,34 @@ function SettingCard({
 }) {
   return (
     <div className="weba-glass-island overflow-hidden rounded-[24px]">
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/60 px-4 py-3.5 sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
-          <TelegramAvatar icon={icon} color={color} size="sm" className="h-9 w-9" />
+      <div className="flex flex-wrap items-start justify-between gap-2 px-4 pt-3.5 pb-1.5 sm:px-5">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <Icon
+            className="mt-0.5 h-5 w-5 shrink-0 text-text-secondary"
+            aria-hidden="true"
+          />
           <div className="min-w-0">
-            <h3 className="truncate text-[14.5px] font-semibold text-text">
+            <h3 className="text-[13px] leading-5 font-semibold text-tg-link">
               {title}
             </h3>
             {subtitle ? (
-              <p className="mt-0.5 text-[12px] leading-4 text-text-secondary">
+              <p className="mt-0.5 text-[13px] leading-[1.4] text-text-secondary">
                 {subtitle}
               </p>
             ) : null}
           </div>
         </div>
-        {badge}
+        {badge ? <div className="shrink-0">{badge}</div> : null}
       </div>
-      <div className="divide-y divide-border/60 px-4 sm:px-5">{children}</div>
+      <div className="divide-y divide-border/50 px-2 pb-1.5 sm:px-3">
+        {children}
+      </div>
     </div>
   );
 }
 
 function SettingRow({
+  icon: Icon,
   label,
   hint,
   envName,
@@ -492,6 +499,7 @@ function SettingRow({
   control,
   stacked = false,
 }: {
+  icon?: LucideIcon;
   label: string;
   hint?: string;
   envName?: string;
@@ -500,27 +508,41 @@ function SettingRow({
   stacked?: boolean;
 }) {
   return (
-    <div
-      className={cn(
-        "flex gap-3 py-3.5",
-        stacked
-          ? "flex-col"
-          : "flex-col sm:flex-row sm:items-center sm:justify-between",
-      )}
-    >
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[14px] font-medium text-text">{label}</span>
-          {envName && envBadgeText ? (
-            <EnvOverrideBadge envName={envName} label={envBadgeText} />
+    <div className="py-0.5 first:pt-0 last:pb-0">
+      <div
+        className={cn(
+          "flex gap-3 rounded-[14px] px-2.5 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06] sm:px-3",
+          stacked
+            ? "flex-col"
+            : "flex-col sm:flex-row sm:items-center sm:justify-between",
+        )}
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          {Icon ? (
+            <Icon
+              className="mt-0.5 h-5 w-5 shrink-0 text-text-secondary"
+              aria-hidden="true"
+            />
           ) : null}
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[15px] leading-[1.35] font-medium text-text">
+                {label}
+              </span>
+              {envName && envBadgeText ? (
+                <EnvOverrideBadge envName={envName} label={envBadgeText} />
+              ) : null}
+            </div>
+            {hint ? (
+              <p className="text-[13px] leading-[1.4] text-text-secondary">
+                {hint}
+              </p>
+            ) : null}
+          </div>
         </div>
-        {hint ? (
-          <p className="text-[12.5px] leading-5 text-text-secondary">{hint}</p>
-        ) : null}
-      </div>
-      <div className={cn("min-w-0", !stacked && "sm:w-64 sm:shrink-0")}>
-        {control}
+        <div className={cn("min-w-0", !stacked && "sm:w-64 sm:shrink-0")}>
+          {control}
+        </div>
       </div>
     </div>
   );
@@ -759,8 +781,8 @@ export function ConfigSettingsSection() {
     >
       {/* Overview & File Status Island */}
       <div className="weba-glass-island overflow-hidden rounded-[24px]">
-        <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-4 sm:px-5">
-          <div className="flex min-w-0 flex-1 items-start gap-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3.5 sm:px-5">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
             <TelegramAvatar
               icon={FileCode2}
               color="violet"
@@ -771,14 +793,14 @@ export function ConfigSettingsSection() {
               <div className="flex flex-wrap items-center gap-2">
                 <h2
                   id="settings-config-heading"
-                  className="text-[15px] font-semibold text-text"
+                  className="text-[15px] leading-[1.35] font-semibold text-text"
                 >
                   {t("configSectionTitle")}
                 </h2>
                 <span
                   data-testid="config-writable-badge"
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold",
+                    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] leading-4 font-semibold",
                     writable
                       ? "bg-success-soft text-success-ink"
                       : "bg-warning-soft text-warning-ink",
@@ -787,11 +809,11 @@ export function ConfigSettingsSection() {
                   {writable ? t("configWritable") : t("configReadOnly")}
                 </span>
               </div>
-              <p className="text-[12.5px] leading-5 text-text-secondary">
+              <p className="text-[13px] leading-[1.4] text-text-secondary">
                 {t("configSectionSubtitle")}
               </p>
-              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[12px] text-text-secondary">
-                <code className="rounded-full border border-border/60 bg-surface/65 px-2.5 py-0.5 font-mono text-[11.5px] text-text dark:bg-white/[0.06]">
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11.5px] text-text-secondary">
+                <code className="max-w-full truncate rounded-full border border-border/50 bg-surface/65 px-2.5 py-0.5 font-mono text-[11.5px] text-text dark:bg-white/[0.06]">
                   {query.data.config_path}
                 </code>
                 <span className="rounded-full bg-surface-2/80 px-2.5 py-0.5 font-mono text-[11.5px] text-text-secondary dark:bg-white/[0.07]">
@@ -822,13 +844,13 @@ export function ConfigSettingsSection() {
         {!writable ? (
           <div
             role="alert"
-            className="flex items-start gap-2.5 border-t border-warning-ink/20 bg-warning-soft/80 px-4 py-3 text-[12.5px] leading-5 text-warning-ink sm:px-5"
+            className="flex items-start gap-2.5 border-t border-border/50 bg-warning-soft/80 px-4 py-3 text-[13px] leading-[1.4] text-warning-ink sm:px-5"
           >
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <div className="min-w-0 space-y-0.5">
               <p className="font-medium">{t("configReadOnlyHint")}</p>
               {query.data.writable_error ? (
-                <p className="font-mono text-[11.5px] opacity-85">
+                <p className="font-mono text-[11.5px] break-words opacity-85">
                   {query.data.writable_error}
                 </p>
               ) : null}
@@ -837,12 +859,12 @@ export function ConfigSettingsSection() {
         ) : null}
 
         {activeEnvEntries.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 bg-surface-2/35 px-4 py-2.5 text-[12px] text-text-secondary dark:bg-white/[0.03] sm:px-5">
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 bg-surface-2/30 px-4 py-2.5 text-[11.5px] text-text-secondary dark:bg-white/[0.03] sm:px-5">
             <span>{t("configEnvOverridesNotice")}</span>
             {activeEnvEntries.map(([fieldKey, envVar]) => (
               <code
                 key={fieldKey}
-                className="rounded-full bg-warning-soft px-2 py-0.5 font-mono text-[11px] font-medium text-warning-ink"
+                className="rounded-full bg-warning-soft px-2 py-0.5 font-mono text-[11.5px] font-medium text-warning-ink"
               >
                 {envVar}
               </code>
@@ -856,8 +878,8 @@ export function ConfigSettingsSection() {
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as ConfigTab)}
       >
-        <div className="flex justify-start overflow-x-auto pb-0.5">
-          <TabsList glass className="max-w-full overflow-x-auto p-1">
+        <div className="flex max-w-full justify-start overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <TabsList glass className="max-w-full overflow-x-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <TabsTrigger value="publishing" className="rounded-full text-[13px]">
               <Send className="h-3.5 w-3.5 shrink-0" />
               <span>{t("configTabPublishing")}</span>
@@ -885,7 +907,6 @@ export function ConfigSettingsSection() {
         <TabsContent value="publishing" className="mt-3.5 space-y-4">
           <SettingCard
             icon={Send}
-            color="blue"
             title={t("configTargetChannels")}
             subtitle={t("configTargetChannelsHint")}
             badge={
@@ -897,10 +918,10 @@ export function ConfigSettingsSection() {
               />
             }
           >
-            <div className="space-y-3 py-3.5">
+            <div className="space-y-2.5 px-2.5 py-2.5 sm:px-3">
               <form
                 onSubmit={handleAddTargetChannels}
-                className="flex items-center gap-2 rounded-full border border-border/60 bg-surface-2/65 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06]"
+                className="flex min-w-0 items-center gap-2 rounded-full border border-border/50 bg-surface-2/65 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06]"
               >
                 <input
                   type="text"
@@ -909,7 +930,7 @@ export function ConfigSettingsSection() {
                   placeholder="@target_channel, -1001234567890"
                   aria-label={t("configTargetChannels")}
                   disabled={isFieldLocked("telegram.target_channels")}
-                  className="h-8 min-w-0 flex-1 bg-transparent font-mono text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                  className="h-8 min-w-0 flex-1 bg-transparent font-mono text-[13px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <button
                   type="submit"
@@ -924,13 +945,13 @@ export function ConfigSettingsSection() {
                 </button>
               </form>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {draft.telegram.target_channels.map((channel) => (
                   <span
                     key={channel}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface/75 py-1 pr-1.5 pl-3 font-mono text-[12.5px] text-text dark:bg-white/[0.08]"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/50 bg-surface/75 py-1 pr-1.5 pl-3 font-mono text-[13px] text-text dark:bg-white/[0.08]"
                   >
-                    <span>{channel}</span>
+                    <span className="truncate">{channel}</span>
                     <button
                       type="button"
                       aria-label={`${t("remove")} ${channel}`}
@@ -954,7 +975,7 @@ export function ConfigSettingsSection() {
                             : current,
                         )
                       }
-                      className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger-ink disabled:cursor-not-allowed disabled:opacity-35"
+                      className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger-ink disabled:cursor-not-allowed disabled:opacity-35"
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -964,6 +985,7 @@ export function ConfigSettingsSection() {
             </div>
 
             <SettingRow
+              icon={MessageSquare}
               label={t("configLubaChat")}
               hint={t("configLubaChatHint")}
               envName={envOverrides["chats.luba_chat"]}
@@ -994,6 +1016,7 @@ export function ConfigSettingsSection() {
             />
 
             <SettingRow
+              icon={SlidersHorizontal}
               label={t("configPromptTargetChannel")}
               hint={t("configPromptTargetChannelHint")}
               envName={envOverrides["bot.prompt_target_channel"]}
@@ -1025,6 +1048,7 @@ export function ConfigSettingsSection() {
             />
 
             <SettingRow
+              icon={Globe}
               label={t("configDefaultBotLang")}
               hint={t("configDefaultBotLangHint")}
               envName={envOverrides["i18n.default"]}
@@ -1032,7 +1056,7 @@ export function ConfigSettingsSection() {
                 name: envOverrides["i18n.default"] ?? "",
               })}
               control={
-                <div className="inline-flex w-full items-center gap-1 rounded-full border border-border/60 bg-surface-2/65 p-1 dark:bg-white/[0.06] sm:w-auto">
+                <div className="inline-flex w-full items-center gap-1 rounded-full border border-border/50 bg-surface-2/65 p-1 dark:bg-white/[0.06] sm:w-auto">
                   {(["ru", "en"] as const).map((code) => {
                     const selected = draft.i18n.default === code;
                     return (
@@ -1048,7 +1072,7 @@ export function ConfigSettingsSection() {
                           )
                         }
                         className={cn(
-                          "tap-pressable flex-1 cursor-pointer rounded-full px-4 py-1.5 text-xs font-semibold uppercase transition-colors disabled:cursor-not-allowed disabled:opacity-45 sm:flex-initial",
+                          "tap-pressable flex-1 cursor-pointer rounded-full px-4 py-1.5 text-[11.5px] font-semibold uppercase transition-colors disabled:cursor-not-allowed disabled:opacity-45 sm:flex-initial",
                           selected
                             ? "bg-surface text-tg-link shadow-[0_1px_3px_rgba(0,0,0,0.08)] dark:bg-white/14 dark:text-white"
                             : "text-text-secondary hover:text-text",
@@ -1065,7 +1089,6 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={Shield}
-            color="rose"
             title={t("configAdminIds")}
             subtitle={t("configAdminIdsHint")}
             badge={
@@ -1077,10 +1100,10 @@ export function ConfigSettingsSection() {
               />
             }
           >
-            <div className="space-y-3 py-3.5">
+            <div className="space-y-2.5 px-2.5 py-2.5 sm:px-3">
               <form
                 onSubmit={handleAddAdminId}
-                className="flex items-center gap-2 rounded-full border border-border/60 bg-surface-2/65 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06]"
+                className="flex min-w-0 items-center gap-2 rounded-full border border-border/50 bg-surface-2/65 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06]"
               >
                 <input
                   type="text"
@@ -1090,7 +1113,7 @@ export function ConfigSettingsSection() {
                   placeholder={t("configAddAdminPlaceholder")}
                   aria-label={t("configAdminIds")}
                   disabled={isFieldLocked("bot.admin_ids")}
-                  className="h-8 min-w-0 flex-1 bg-transparent font-mono text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                  className="h-8 min-w-0 flex-1 bg-transparent font-mono text-[13px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <button
                   type="submit"
@@ -1102,17 +1125,17 @@ export function ConfigSettingsSection() {
                 </button>
               </form>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {draft.bot.admin_ids.map((uid) => {
                   const isSelf = currentUserId === uid;
                   return (
                     <span
                       key={uid}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface/75 py-1 pr-2 pl-3 font-mono text-[12.5px] text-text dark:bg-white/[0.08]"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-surface/75 py-1 pr-2 pl-3 font-mono text-[13px] text-text dark:bg-white/[0.08]"
                     >
                       <span>{uid}</span>
                       {isSelf ? (
-                        <span className="rounded-full bg-accent-soft px-1.5 py-0.5 font-sans text-[10.5px] font-semibold text-tg-link">
+                        <span className="rounded-full bg-accent-soft px-1.5 py-0.5 font-sans text-[11.5px] font-semibold text-tg-link">
                           {t("configSelfAdminLocked")}
                         </span>
                       ) : (
@@ -1155,17 +1178,16 @@ export function ConfigSettingsSection() {
         <TabsContent value="schedule" className="mt-3.5 space-y-4">
           <SettingCard
             icon={Clock}
-            color="indigo"
             title={t("configQuietHours")}
             subtitle={t("configQuietHoursHint", { tz: draft.timezone })}
             badge={
-              <span className="rounded-full bg-accent-soft px-2.5 py-1 font-mono text-xs font-semibold text-tg-link tabular-nums">
+              <span className="rounded-full bg-accent-soft px-2.5 py-0.5 font-mono text-[11.5px] font-semibold text-tg-link tabular-nums">
                 {formatHour(draft.schedule.quiet_hours_start)} –{" "}
                 {formatHour(draft.schedule.quiet_hours_end)}
               </span>
             }
           >
-            <div className="grid grid-cols-1 gap-3 py-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 px-2.5 py-2.5 sm:grid-cols-2 sm:px-3">
               <label className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[13px] font-medium text-text">
@@ -1246,11 +1268,10 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={Clock}
-            color="blue"
             title={t("configScheduleIntervalsTitle")}
             subtitle={t("configScheduleIntervalsHint")}
           >
-            <div className="grid grid-cols-1 gap-3 py-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 px-2.5 py-2.5 sm:grid-cols-2 sm:px-3">
               <label className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[13px] font-medium text-text">
@@ -1341,6 +1362,7 @@ export function ConfigSettingsSection() {
             </div>
 
             <SettingRow
+              icon={Bell}
               label={t("configLowQueueAlertEnabled")}
               hint={t("configLowQueueAlertEnabledHint")}
               envName={envOverrides["schedule.low_queue_alert_enabled"]}
@@ -1413,7 +1435,6 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={Trash2}
-            color="orange"
             title={t("configTrashRetention")}
             subtitle={t("configTrashRetentionHint")}
           >
@@ -1452,7 +1473,6 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={BarChart3}
-            color="teal"
             title={t("configAnalyticsEnabled")}
             subtitle={t("configAnalyticsEnabledHint")}
           >
@@ -1521,11 +1541,10 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={Gauge}
-            color="sky"
             title={t("configRateLimitRate")}
             subtitle={t("configRateLimitRateHint")}
           >
-            <div className="grid grid-cols-1 gap-3 py-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 px-2.5 py-2.5 sm:grid-cols-2 sm:px-3">
               <label className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[13px] font-medium text-text">
@@ -1607,7 +1626,6 @@ export function ConfigSettingsSection() {
         <TabsContent value="protection" className="mt-3.5 space-y-4">
           <SettingCard
             icon={ShieldAlert}
-            color="rose"
             title={t("configFilterTitle")}
             subtitle={t("configFilterHint")}
           >
@@ -1667,6 +1685,7 @@ export function ConfigSettingsSection() {
             />
 
             <SettingRow
+              icon={Link2}
               label={t("configFilterSkipLinks")}
               hint={t("configFilterSkipLinksHint")}
               envName={envOverrides["filter.skip_links"]}
@@ -1695,6 +1714,7 @@ export function ConfigSettingsSection() {
             />
 
             <SettingRow
+              icon={MousePointerClick}
               label={t("configFilterSkipButtons")}
               hint={t("configFilterSkipButtonsHint")}
               envName={envOverrides["filter.skip_buttons"]}
@@ -1725,13 +1745,13 @@ export function ConfigSettingsSection() {
               }
             />
 
-            <div className="space-y-3 py-3.5">
+            <div className="space-y-2.5 px-2.5 py-2.5 sm:px-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="text-[14px] font-medium text-text">
+                  <span className="text-[15px] leading-[1.35] font-medium text-text">
                     {t("configFilterStopWords")}
                   </span>
-                  <p className="text-[12.5px] leading-5 text-text-secondary">
+                  <p className="text-[13px] leading-[1.4] text-text-secondary">
                     {t("configFilterStopWordsHint")}
                   </p>
                 </div>
@@ -1745,7 +1765,7 @@ export function ConfigSettingsSection() {
 
               <form
                 onSubmit={handleAddStopWords}
-                className="flex items-center gap-2 rounded-full border border-border/60 bg-surface-2/65 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06]"
+                className="flex min-w-0 items-center gap-2 rounded-full border border-border/50 bg-surface-2/65 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06]"
               >
                 <input
                   type="text"
@@ -1754,7 +1774,7 @@ export function ConfigSettingsSection() {
                   placeholder={t("configFilterStopWordsPlaceholder")}
                   aria-label={t("configFilterStopWords")}
                   disabled={isFieldLocked("filter.stop_words")}
-                  className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                  className="h-8 min-w-0 flex-1 bg-transparent text-[13px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <button
                   type="submit"
@@ -1769,13 +1789,13 @@ export function ConfigSettingsSection() {
               </form>
 
               {draft.filter.stop_words.length > 0 ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {draft.filter.stop_words.map((word) => (
                     <span
                       key={word}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-surface/75 py-1 pr-1.5 pl-3 text-[12.5px] text-text dark:bg-white/[0.08]"
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/50 bg-surface/75 py-1 pr-1.5 pl-3 text-[13px] text-text dark:bg-white/[0.08]"
                     >
-                      <span>{word}</span>
+                      <span className="truncate">{word}</span>
                       <button
                         type="button"
                         aria-label={`${t("remove")} ${word}`}
@@ -1796,7 +1816,7 @@ export function ConfigSettingsSection() {
                               : current,
                           )
                         }
-                        className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger-ink disabled:cursor-not-allowed disabled:opacity-35"
+                        className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger-ink disabled:cursor-not-allowed disabled:opacity-35"
                       >
                         <X className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -1839,7 +1859,6 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={ScanSearch}
-            color="indigo"
             title={t("configDedupTitle")}
             subtitle={t("configDedupHint")}
           >
@@ -1915,7 +1934,6 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={Trash2}
-            color="orange"
             title={t("configBacklogTitle")}
             subtitle={t("configBacklogHint")}
           >
@@ -1963,7 +1981,6 @@ export function ConfigSettingsSection() {
         <TabsContent value="media" className="mt-3.5 space-y-4">
           <SettingCard
             icon={Tag}
-            color="green"
             title={t("configAttribution")}
             subtitle={t("configAttributionHint")}
           >
@@ -2026,7 +2043,6 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={ScanText}
-            color="amber"
             title={t("configOcrEnabled")}
             subtitle={t("configOcrEnabledHint")}
           >
@@ -2086,11 +2102,10 @@ export function ConfigSettingsSection() {
         <TabsContent value="watermarks" className="mt-3.5 space-y-4">
           <SettingCard
             icon={Upload}
-            color="teal"
             title={t("configWmUploadTitle")}
             subtitle={t("configWmUploadHint")}
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-2.5 py-2.5 sm:px-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[13px] font-medium text-text-secondary">
                   {t("configWmUploadTarget")}:
@@ -2167,10 +2182,9 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={ImageIcon}
-            color="blue"
             title={t("configWmImageTitle")}
             badge={
-              <span className="rounded-full bg-accent-soft px-2.5 py-1 font-mono text-xs font-semibold text-tg-link tabular-nums">
+              <span className="rounded-full bg-accent-soft px-2.5 py-0.5 font-mono text-[11.5px] font-semibold text-tg-link tabular-nums">
                 {Math.round(draft.watermark_image.size_ratio * 100)}% ·{" "}
                 {Math.round((draft.watermark_image.opacity / 255) * 100)}%
               </span>
@@ -2205,7 +2219,7 @@ export function ConfigSettingsSection() {
               }
             />
 
-            <div className="grid grid-cols-1 gap-3 py-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 px-2.5 py-2.5 sm:grid-cols-2 sm:px-3">
               <label className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[13px] font-medium text-text">
@@ -2286,13 +2300,13 @@ export function ConfigSettingsSection() {
             </div>
 
             {/* Live 16:9 Watermark Preview */}
-            <div className="space-y-2 py-3.5">
+            <div className="space-y-2 px-2.5 py-2.5 sm:px-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-[13px] font-medium text-text">
+                  <p className="text-[15px] leading-[1.35] font-medium text-text">
                     {t("configWmPreviewTitle")}
                   </p>
-                  <p className="text-[12px] text-text-secondary">
+                  <p className="text-[13px] leading-[1.4] text-text-secondary">
                     {t("configWmPreviewHint")}
                   </p>
                 </div>
@@ -2304,7 +2318,7 @@ export function ConfigSettingsSection() {
 
               <div
                 data-testid="watermark-live-preview"
-                className="relative aspect-video w-full overflow-hidden rounded-[16px] border border-border/60 bg-gradient-to-br from-[#3390ec]/35 via-[#8774e1]/30 to-[#4cc764]/35"
+                className="relative aspect-video w-full overflow-hidden rounded-[16px] border border-border/50 bg-gradient-to-br from-[#3390ec]/35 via-[#8774e1]/30 to-[#4cc764]/35"
               >
                 <div
                   aria-hidden="true"
@@ -2345,10 +2359,9 @@ export function ConfigSettingsSection() {
 
           <SettingCard
             icon={Film}
-            color="violet"
             title={t("configWmVideoTitle")}
             badge={
-              <span className="rounded-full bg-accent-soft px-2.5 py-1 font-mono text-xs font-semibold text-tg-link tabular-nums">
+              <span className="rounded-full bg-accent-soft px-2.5 py-0.5 font-mono text-[11.5px] font-semibold text-tg-link tabular-nums">
                 {draft.watermark_video.min_size_percent}–
                 {draft.watermark_video.max_size_percent}% ·{" "}
                 {draft.watermark_video.min_speed}–{draft.watermark_video.max_speed} px/s
@@ -2384,7 +2397,7 @@ export function ConfigSettingsSection() {
               }
             />
 
-            <div className="grid grid-cols-1 gap-3 py-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 px-2.5 py-2.5 sm:grid-cols-2 sm:px-3">
               <label className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[13px] font-medium text-text">

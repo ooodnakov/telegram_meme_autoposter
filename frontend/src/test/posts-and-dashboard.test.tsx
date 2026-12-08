@@ -237,7 +237,7 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     expect(trashLink).toHaveAttribute("href", expect.stringContaining("/trash"));
     expect(within(trashLink).getByText("3")).toBeInTheDocument();
 
-    // Recent events: action humanized, source shown, shrink-wrapped Telegram bubble
+    // Recent events: action humanized, source shown, clean Web A chat-list rows + outgoing schedule bubble
     expect(screen.getByText("Schedule Post")).toBeInTheDocument();
     expect(screen.getByText("Source: @dank_source")).toBeInTheDocument();
     expect(screen.getByText("42")).toBeInTheDocument();
@@ -245,7 +245,9 @@ describe("DashboardPage, PostsPage, and SuggestionsPage", () => {
     expect(screen.getByText("queued")).toBeInTheDocument();
     expect(document.querySelector(".tg-bubble-out")).not.toBeNull();
     expect(document.querySelector(".tg-date-pill")).not.toBeNull();
-    expect(document.querySelector(".tg-bubble.w-fit")).not.toBeNull();
+    expect(
+      screen.getAllByTestId("dashboard-recent-event-row").length,
+    ).toBeGreaterThan(0);
   });
 
   it("syncs PostsPage URL filters, toggles density, removes cards optimistically without blocking next card, and restores on failure", async () => {

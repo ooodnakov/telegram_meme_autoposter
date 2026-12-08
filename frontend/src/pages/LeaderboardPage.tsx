@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Hash, Radio, RefreshCw, RotateCcw, Search, X } from "lucide-react";
+import { Hash, Radio, RefreshCw, RotateCcw, Search, Trophy, X } from "lucide-react";
 import {
   clampPercent,
   formatNumber,
@@ -23,13 +23,11 @@ import { buttonClasses } from "@/components/ui/button-styles";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/Tabs";
-import {
-  TelegramAvatar,
-  type TelegramPeerColor,
-} from "@/components/ui/TelegramAvatar";
+import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
 import { api, type LeaderboardEntry, type LeaderboardPayload } from "@/lib/api";
-import { tgToast } from "@/lib/telegram-toast";
 import { formatItemCount } from "@/lib/i18n";
+import { getDeterministicPeerColor } from "@/lib/telegram-peer";
+import { tgToast } from "@/lib/telegram-toast";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 
@@ -45,26 +43,6 @@ interface CategoryDescriptor {
   key: LeaderboardCategory;
   metric: LeaderboardMetric;
   label: string;
-}
-
-const SOURCE_PEER_COLORS: readonly TelegramPeerColor[] = [
-  "blue",
-  "green",
-  "orange",
-  "violet",
-  "teal",
-  "rose",
-  "sky",
-  "indigo",
-  "amber",
-];
-
-function getDeterministicPeerColor(seed: string): TelegramPeerColor {
-  let hash = 0;
-  for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
-  }
-  return SOURCE_PEER_COLORS[hash % SOURCE_PEER_COLORS.length];
 }
 
 function getSourceInitials(source: string): string | null {
@@ -147,7 +125,7 @@ function RankPill({ rank }: { rank: number }) {
     <Badge
       variant={variant}
       className={cn(
-        "min-w-8 justify-center px-2 font-mono text-xs",
+        "min-w-8 justify-center px-2 font-mono text-[11.5px]",
         variant === "primary" && "text-tg-link",
       )}
     >
@@ -173,7 +151,7 @@ function RatioBar({
   return (
     <div className="space-y-1.5">
       <div
-        className="relative h-1.5 w-full min-w-24 overflow-hidden rounded-full bg-surface-2/80 dark:bg-white/10"
+        className="relative h-1.5 w-full min-w-[88px] overflow-hidden rounded-full bg-surface-2/80 dark:bg-white/10"
         role="img"
         aria-label={`${approvedLabel} ${formatPercent(approvedPct)}, ${rejectedLabel} ${formatPercent(rejectedPct)}`}
       >
@@ -190,7 +168,7 @@ function RatioBar({
           />
         ) : null}
       </div>
-      <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+      <div className="flex items-center justify-between gap-2 text-[11.5px] leading-4 tabular-nums">
         <span className="font-medium text-success-ink">
           {formatPercent(approvedPct)}
         </span>
@@ -210,13 +188,15 @@ function SummaryStatCell({
   subtext?: string;
 }) {
   return (
-    <div className="border-t border-l border-border/60 p-4 sm:px-5">
-      <p className="text-[12.5px] font-medium text-text-secondary">{label}</p>
-      <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums">
+    <div className="min-w-0 border-t border-l border-border/50 p-3.5 sm:px-5 sm:py-4">
+      <p className="truncate text-[13px] leading-[1.35] font-medium text-text-secondary">
+        {label}
+      </p>
+      <p className="mt-2 text-[22px] leading-7 font-semibold tracking-[-0.02em] text-text tabular-nums sm:text-2xl">
         {value}
       </p>
       {subtext ? (
-        <p className="mt-1.5 truncate text-[12px] text-text-secondary tabular-nums">
+        <p className="mt-1.5 truncate text-[11.5px] leading-4 text-text-secondary tabular-nums">
           {subtext}
         </p>
       ) : null}
@@ -242,16 +222,16 @@ function SpotlightCell({
   valueClassName?: string;
 }) {
   return (
-    <div className="flex flex-col justify-between gap-3 border-t border-l border-border/60 p-4 sm:px-5">
+    <div className="flex min-w-0 flex-col justify-between gap-3 border-t border-l border-border/50 p-4 sm:px-5">
       <div className="flex items-start justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-3">
           {source ? <SourceAvatar source={source} /> : null}
           <div className="min-w-0">
-            <p className="text-[12px] font-medium text-text-secondary">
+            <p className="truncate text-[11.5px] leading-4 font-medium text-text-secondary">
               {label}
             </p>
             <p
-              className="mt-0.5 truncate text-[15px] font-semibold tracking-[-0.01em] text-text"
+              className="mt-0.5 truncate text-[15px] leading-[1.35] font-semibold tracking-[-0.01em] text-text"
               title={source}
             >
               {source ?? "—"}
@@ -261,7 +241,7 @@ function SpotlightCell({
         <Badge
           variant={badgeVariant}
           className={cn(
-            "shrink-0",
+            "shrink-0 text-[11.5px]",
             badgeVariant === "primary" && "text-tg-link",
           )}
         >
@@ -269,16 +249,16 @@ function SpotlightCell({
         </Badge>
       </div>
 
-      <div className="flex items-baseline justify-between gap-3 border-t border-border/60 pt-3">
+      <div className="flex items-baseline justify-between gap-3 border-t border-border/50 pt-3">
         <span
           className={cn(
-            "text-2xl font-semibold tracking-[-0.02em] text-text tabular-nums",
+            "text-[22px] leading-7 font-semibold tracking-[-0.02em] text-text tabular-nums sm:text-2xl",
             valueClassName,
           )}
         >
           {value}
         </span>
-        <span className="truncate text-[12px] text-text-secondary tabular-nums">
+        <span className="truncate text-[11.5px] leading-4 text-text-secondary tabular-nums">
           {subtext}
         </span>
       </div>
@@ -328,10 +308,7 @@ export function LeaderboardPage() {
   if (query.isLoading) {
     return (
       <div className="mx-auto w-full max-w-[1360px] py-5">
-        <LoadingState
-          label={t("loading")}
-          className="weba-glass-island rounded-[24px] border-transparent"
-        />
+        <LoadingState label={t("loading")} />
       </div>
     );
   }
@@ -345,7 +322,6 @@ export function LeaderboardPage() {
           })}
           retryLabel={t("retry")}
           onRetry={() => void query.refetch()}
-          className="weba-glass-island rounded-[24px] border-transparent"
         />
       </div>
     );
@@ -440,8 +416,14 @@ export function LeaderboardPage() {
           aria-label={t("trackedSources")}
           className="weba-glass-island overflow-hidden rounded-[24px]"
         >
-          <div className="border-b border-border/60 px-4 py-3 sm:px-5">
-            <h2 className="text-[13.5px] font-semibold text-tg-link">
+          <div className="flex items-center gap-3 border-b border-border/50 px-4 py-3 sm:px-5">
+            <TelegramAvatar
+              icon={Trophy}
+              color="amber"
+              size="sm"
+              className="h-9 w-9"
+            />
+            <h2 className="truncate text-[15px] leading-[1.35] font-semibold text-text">
               {t("trackedSources")}
             </h2>
           </div>
@@ -541,14 +523,18 @@ export function LeaderboardPage() {
               setActiveCategory(value as LeaderboardCategory)
             }
           >
-            <div className="flex flex-col gap-3 border-b border-border/60 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-              <TabsList className="w-full justify-start overflow-x-auto rounded-full border border-border/60 bg-surface-2/60 dark:bg-white/[0.06] sm:w-auto">
+            <div className="flex flex-col gap-3 border-b border-border/50 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <TabsList className="w-full max-w-full justify-start overflow-x-auto rounded-full border border-border/50 bg-surface-2/60 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden dark:bg-white/[0.06] sm:w-auto">
                 {categories.map((category) => {
                   const count = query.data[category.key]?.length ?? 0;
                   return (
-                    <TabsTrigger key={category.key} value={category.key} className="rounded-full">
+                    <TabsTrigger
+                      key={category.key}
+                      value={category.key}
+                      className="rounded-full text-[13px]"
+                    >
                       <span>{category.label}</span>
-                      <span className="text-xs text-text-secondary tabular-nums">
+                      <span className="text-[11.5px] text-text-secondary tabular-nums">
                         {formatNumber(count, locale)}
                       </span>
                     </TabsTrigger>
@@ -556,7 +542,7 @@ export function LeaderboardPage() {
                 })}
               </TabsList>
 
-              <div className="relative flex w-full items-center rounded-full border border-border/60 bg-surface-2/60 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06] dark:focus-within:bg-white/[0.1] sm:w-72">
+              <div className="relative flex w-full min-w-0 items-center rounded-full border border-border/50 bg-surface-2/60 px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06] dark:focus-within:bg-white/[0.1] sm:w-72">
                 <Search
                   className="h-4 w-4 shrink-0 text-text-secondary"
                   aria-hidden="true"
@@ -567,7 +553,7 @@ export function LeaderboardPage() {
                   onChange={(event) => setSearchQuery(event.target.value)}
                   placeholder={t("search")}
                   aria-label={t("search")}
-                  className="h-9 min-w-0 flex-1 bg-transparent px-2.5 text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none"
+                  className="h-9 min-w-0 flex-1 bg-transparent px-2.5 text-[13px] text-text placeholder:text-text-secondary focus:outline-none"
                 />
                 {searchQuery.length > 0 ? (
                   <button
@@ -600,14 +586,11 @@ export function LeaderboardPage() {
                   className="mt-0"
                 >
                   {rawRows.length === 0 ? (
-                    <EmptyState
-                      title={t("noLeaderboardData")}
-                      className="rounded-none border-0 bg-transparent"
-                    />
+                    <EmptyState embedded title={t("noLeaderboardData")} />
                   ) : rankedRows.length === 0 ? (
                     <EmptyState
+                      embedded
                       title={t("noResultsFound")}
-                      className="rounded-none border-0 bg-transparent"
                       action={
                         <Button
                           variant="outline"
@@ -621,9 +604,9 @@ export function LeaderboardPage() {
                   ) : (
                     <>
                       <div className="hidden overflow-x-auto md:block">
-                        <table className="w-full border-collapse text-left text-sm">
+                        <table className="w-full border-collapse text-left text-[13px]">
                           <thead>
-                            <tr className="border-b border-border/60 bg-surface-2/40 text-[12px] font-medium text-text-secondary dark:bg-white/[0.04]">
+                            <tr className="border-b border-border/50 bg-surface-2/40 text-[11.5px] font-medium text-text-secondary dark:bg-white/[0.04]">
                               <th scope="col" className="w-20 px-4 py-2.5 font-medium">
                                 {t("rank")}
                               </th>
@@ -659,7 +642,7 @@ export function LeaderboardPage() {
                               </th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-border/60">
+                          <tbody className="divide-y divide-border/50">
                             {rankedRows.map(({ entry, rank }) => {
                               const metricValue = entry[category.metric];
                               const share = getMetricShare(
@@ -672,20 +655,20 @@ export function LeaderboardPage() {
                                   key={`${category.key}-${entry.source}`}
                                   className="transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]"
                                 >
-                                  <td className="px-4 py-3">
+                                  <td className="px-4 py-2.5">
                                     <RankPill rank={rank} />
                                   </td>
-                                  <td className="px-4 py-3">
+                                  <td className="px-4 py-2.5">
                                     <div className="flex min-w-0 items-center gap-3">
                                       <SourceAvatar source={entry.source} />
                                       <div className="min-w-0">
                                         <div
-                                          className="max-w-[16rem] truncate text-[14px] font-semibold text-text"
+                                          className="max-w-[16rem] truncate text-[15px] leading-[1.35] font-medium text-text"
                                           title={entry.source}
                                         >
                                           {entry.source}
                                         </div>
-                                        <div className="text-[12px] text-text-secondary tabular-nums">
+                                        <div className="text-[13px] leading-[1.35] text-text-secondary tabular-nums">
                                           {formatItemCount(
                                             entry.submissions,
                                             language,
@@ -694,19 +677,19 @@ export function LeaderboardPage() {
                                       </div>
                                     </div>
                                   </td>
-                                  <td className="px-4 py-3 text-right font-semibold text-text tabular-nums">
+                                  <td className="px-4 py-2.5 text-right text-[15px] font-semibold text-text tabular-nums">
                                     {formatNumber(metricValue, locale)}
                                   </td>
-                                  <td className="px-4 py-3 text-right text-text-secondary tabular-nums">
+                                  <td className="px-4 py-2.5 text-right text-text-secondary tabular-nums">
                                     {formatPercent(share)}
                                   </td>
-                                  <td className="px-4 py-3 text-right font-medium text-success-ink tabular-nums">
+                                  <td className="px-4 py-2.5 text-right font-medium text-success-ink tabular-nums">
                                     {formatNumber(entry.approved, locale)}
                                   </td>
-                                  <td className="px-4 py-3 text-right font-medium text-danger-ink tabular-nums">
+                                  <td className="px-4 py-2.5 text-right font-medium text-danger-ink tabular-nums">
                                     {formatNumber(entry.rejected, locale)}
                                   </td>
-                                  <td className="px-4 py-3">
+                                  <td className="px-4 py-2.5">
                                     <RatioBar
                                       approvedPct={entry.approved_pct}
                                       rejectedPct={entry.rejected_pct}
@@ -721,7 +704,7 @@ export function LeaderboardPage() {
                         </table>
                       </div>
 
-                      <div className="divide-y divide-border/60 px-2 py-1.5 md:hidden">
+                      <div className="divide-y divide-border/50 px-2 py-1 md:hidden">
                         {rankedRows.map(({ entry, rank }) => {
                           const metricValue = entry[category.metric];
                           const share = getMetricShare(metricValue, totalMetric);
@@ -729,32 +712,32 @@ export function LeaderboardPage() {
                           return (
                             <div
                               key={`${category.key}-mobile-${entry.source}`}
-                              className="py-1 first:pt-0 last:pb-0"
+                              className="py-0.5 first:pt-0 last:pb-0"
                             >
-                              <div className="space-y-3 rounded-[16px] p-3 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]">
-                                <div className="flex items-center justify-between gap-3">
+                              <div className="space-y-2.5 rounded-[14px] p-3 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]">
+                                <div className="flex min-w-0 items-center justify-between gap-2.5">
                                   <div className="flex min-w-0 items-center gap-2.5">
                                     <SourceAvatar source={entry.source} />
                                     <div className="min-w-0">
-                                      <div className="flex items-center gap-2">
+                                      <div className="flex min-w-0 items-center gap-1.5">
                                         <RankPill rank={rank} />
                                         <p
-                                          className="truncate text-[14px] font-semibold text-text"
+                                          className="truncate text-[15px] leading-[1.35] font-medium text-text"
                                           title={entry.source}
                                         >
                                           {entry.source}
                                         </p>
                                       </div>
-                                      <p className="mt-0.5 text-[12px] text-text-secondary tabular-nums">
+                                      <p className="mt-0.5 text-[13px] leading-[1.35] text-text-secondary tabular-nums">
                                         {formatItemCount(entry.submissions, language)}
                                       </p>
                                     </div>
                                   </div>
                                   <div className="shrink-0 text-right">
-                                    <p className="text-lg leading-tight font-semibold text-text tabular-nums">
+                                    <p className="text-[16px] leading-tight font-semibold text-text tabular-nums">
                                       {formatNumber(metricValue, locale)}
                                     </p>
-                                    <p className="text-xs text-text-secondary tabular-nums">
+                                    <p className="text-[11.5px] leading-4 text-text-secondary tabular-nums">
                                       {t("share")} {formatPercent(share)}
                                     </p>
                                   </div>
@@ -767,12 +750,12 @@ export function LeaderboardPage() {
                                   rejectedLabel={t("rejected")}
                                 />
 
-                                <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                                  <Badge variant="success">
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] tabular-nums">
+                                  <Badge variant="success" className="text-[11.5px]">
                                     {t("approved")}:{" "}
                                     {formatNumber(entry.approved, locale)}
                                   </Badge>
-                                  <Badge variant="danger">
+                                  <Badge variant="danger" className="text-[11.5px]">
                                     {t("rejected")}:{" "}
                                     {formatNumber(entry.rejected, locale)}
                                   </Badge>

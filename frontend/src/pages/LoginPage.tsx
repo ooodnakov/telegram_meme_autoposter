@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Languages, Moon, Sun } from "lucide-react";
+import { Languages, Moon, Send, Sun } from "lucide-react";
+import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
 import { api } from "@/lib/api";
 import { getPublicConfig } from "@/lib/config";
 import {
@@ -15,11 +16,11 @@ function TelegramPaperPlaneLogo() {
   return (
     <div
       aria-hidden="true"
-      className="flex h-[132px] w-[132px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#4AA8F5] via-[#3390EC] to-[#2782DD] ring-1 ring-inset ring-white/35 shadow-[0_18px_38px_-12px_rgba(51,144,236,0.52)] dark:from-[#9F8DF0] dark:via-[#8774E1] dark:to-[#766AC8] dark:ring-white/20 dark:shadow-[0_18px_38px_-12px_rgba(135,116,225,0.48)]"
+      className="flex h-[104px] w-[104px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#4AA8F5] via-[#3390EC] to-[#2782DD] ring-1 ring-inset ring-white/35 shadow-[0_18px_38px_-12px_rgba(51,144,236,0.52)] dark:from-[#9F8DF0] dark:via-[#8774E1] dark:to-[#766AC8] dark:ring-white/20 dark:shadow-[0_18px_38px_-12px_rgba(135,116,225,0.48)]"
     >
       <svg
         viewBox="0 0 240 240"
-        className="h-[132px] w-[132px]"
+        className="h-[104px] w-[104px]"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
       >
@@ -82,13 +83,19 @@ export function LoginPage() {
   const isNight = resolvedTheme === "dark";
 
   return (
-    <div className="relative flex min-h-dvh flex-col bg-white bg-[radial-gradient(circle_at_50%_18%,rgba(51,144,236,0.08),transparent_52%)] text-text dark:bg-[#212121] dark:bg-[radial-gradient(circle_at_50%_18%,rgba(135,116,225,0.13),transparent_52%)]">
-      <header className="flex items-center justify-end gap-2 p-4 sm:p-6">
+    <div className="relative flex min-h-dvh flex-col overflow-x-clip text-text">
+      {/* Telegram Web A viewport wallpaper matching AppShell */}
+      <div
+        aria-hidden="true"
+        className="weba-wallpaper-bg pointer-events-none fixed inset-0 -z-10"
+      />
+
+      <header className="relative z-10 flex items-center justify-end gap-2 p-4 sm:p-6">
         <button
           type="button"
           onClick={() => setLocalLanguage(nextLanguage)}
           aria-label={`${tLocal("language")}: ${nextLanguage.toUpperCase()}`}
-          className="weba-glass-pill tap-pressable inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-4 text-xs font-semibold tracking-[0.01em] text-text transition-colors duration-150 hover:bg-hover/70"
+          className="weba-glass-pill tap-pressable inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-4 text-[11.5px] font-semibold tracking-[0.01em] text-text transition-colors duration-150 hover:bg-hover/70"
         >
           <Languages className="h-3.5 w-3.5 shrink-0 text-tg-link" aria-hidden="true" />
           <span>{activeLanguage.toUpperCase()}</span>
@@ -108,35 +115,56 @@ export function LoginPage() {
         </button>
       </header>
 
-      <main className="mx-auto flex w-full max-w-[408px] flex-1 flex-col items-center justify-center px-6 pb-20 text-center">
-        <TelegramPaperPlaneLogo />
+      <main className="relative z-10 mx-auto flex w-full max-w-[432px] flex-1 flex-col items-center justify-center px-4 pb-16 sm:px-6">
+        <section className="weba-glass-island flex w-full flex-col items-center rounded-[28px] px-6 py-8 text-center sm:px-8 sm:py-9">
+          <TelegramPaperPlaneLogo />
 
-        <h1 className="mt-9 text-[28px] leading-[1.18] font-semibold tracking-[-0.025em] text-text sm:text-[32px]">
-          {tLocal("loginTitle")}
-        </h1>
+          <h1 className="mt-6 text-[24px] leading-[1.2] font-semibold tracking-[-0.02em] text-text sm:text-[26px]">
+            {tLocal("loginTitle")}
+          </h1>
 
-        <p className="mt-3 max-w-[340px] text-[15px] leading-[1.45] text-text-secondary">
-          {tLocal("loginSubtitle")}
-        </p>
+          <p className="mt-2.5 max-w-[320px] text-[15px] leading-[1.45] text-text-secondary">
+            {tLocal("loginSubtitle")}
+          </p>
 
-        <div className="mt-8 flex min-h-16 w-full flex-col items-center justify-center">
-          <div
-            ref={containerRef}
-            className="flex min-h-[44px] items-center justify-center"
-          />
-          {isLoadingConfig ? (
-            <p className="text-center text-sm text-text-secondary">
-              {tLocal("loading")}
-            </p>
-          ) : !botUsername ? (
-            <p
-              role="alert"
-              className="rounded-[16px] border border-danger/25 bg-danger-soft px-4 py-3 text-center text-[13.5px] font-medium text-danger-ink"
-            >
-              {tLocal("botUsernameNotConfigured")}
-            </p>
+          {botUsername ? (
+            <div className="mt-4 inline-flex max-w-full items-center gap-2 rounded-full border border-border/50 bg-surface-2/65 py-1 pr-3 pl-1.5 dark:bg-white/[0.06]">
+              <TelegramAvatar
+                icon={Send}
+                color="blue"
+                size="xs"
+                className="h-6 w-6"
+                iconClassName="h-3 w-3"
+              />
+              <span className="truncate font-mono text-[13px] font-medium text-tg-link">
+                @{botUsername.replace(/^@+/, "")}
+              </span>
+            </div>
           ) : null}
-        </div>
+
+          <div className="mt-6 flex min-h-16 w-full flex-col items-center justify-center border-t border-border/50 pt-6">
+            <div
+              ref={containerRef}
+              className="flex min-h-[44px] max-w-full items-center justify-center overflow-x-auto"
+            />
+            {isLoadingConfig ? (
+              <p className="text-center text-[13px] text-text-secondary">
+                {tLocal("loading")}
+              </p>
+            ) : !botUsername ? (
+              <p
+                role="alert"
+                className="rounded-[14px] border border-danger/25 bg-danger-soft px-4 py-3 text-center text-[13px] font-medium text-danger-ink"
+              >
+                {tLocal("botUsernameNotConfigured")}
+              </p>
+            ) : null}
+          </div>
+
+          <p className="mt-4 text-[11.5px] leading-4 text-text-secondary">
+            {tLocal("adminPanel")}
+          </p>
+        </section>
       </main>
     </div>
   );

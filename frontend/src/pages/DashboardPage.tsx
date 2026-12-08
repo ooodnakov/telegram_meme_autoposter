@@ -44,7 +44,7 @@ import {
   TelegramInlineKeyboard,
 } from "@/components/ui/TelegramInlineKeyboard";
 import { telegramInlineButtonClasses } from "@/components/ui/telegram-inline-styles";
-import { api, type EventEntry } from "@/lib/api";
+import { api, type DashboardSummary, type EventEntry } from "@/lib/api";
 import { formatDisplayDate, parseDateTimeValue } from "@/lib/datetime";
 import {
   getEventIntent,
@@ -58,6 +58,7 @@ import {
   type SupportedLanguage,
   type TranslationKey,
 } from "@/lib/i18n";
+import { getDeterministicPeerColor } from "@/lib/telegram-peer";
 import { tgToast } from "@/lib/telegram-toast";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
@@ -266,6 +267,39 @@ const METRIC_TILES: ReadonlyArray<MetricTileConfig> = [
   },
 ];
 
+function getMetricRowSubtitle(
+  tile: MetricTileConfig,
+  data: DashboardSummary,
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string,
+): string {
+  switch (tile.to) {
+    case "/suggestions":
+      return data.suggestions_count > 0
+        ? t("navPreviewSuggestionsCount", { count: data.suggestions_count })
+        : t("noSuggestions");
+    case "/posts":
+      return data.posts_count > 0
+        ? t("navPreviewPostsCount", { count: data.posts_count })
+        : t("allReviewed");
+    case "/batch":
+      return data.batch_count > 0
+        ? t("navPreviewBatchCount", { count: data.batch_count })
+        : t("noBatch");
+    case "/queue": {
+      const nextTime = data.next_scheduled_at
+        ? formatShortTime(data.next_scheduled_at)
+        : null;
+      return nextTime
+        ? t("navPreviewQueueNext", { time: nextTime })
+        : t("scheduledMessages");
+    }
+    case "/trash":
+      return data.trash_count > 0
+        ? t("navPreviewTrashCount", { count: data.trash_count })
+        : t("noTrash");
+  }
+}
+
 function DashboardSkeleton({
   title,
   loadingLabel,
@@ -279,19 +313,35 @@ function DashboardSkeleton({
       <PageHeader title={title} className="max-w-[1360px]" />
 
       <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
-          {METRIC_TILES.map((tile) => (
-            <div
-              key={tile.to}
-              className="weba-glass flex items-center gap-3 rounded-[20px] border border-transparent p-3 sm:p-3.5"
-            >
-              <Skeleton className="h-11 w-11 shrink-0 rounded-full" />
+        <div className="weba-glass-island grid grid-cols-1 divide-y divide-border/50 overflow-hidden rounded-[24px] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          <div className="space-y-4 p-4 sm:p-5 lg:col-span-5">
+            <div className="flex items-center gap-3.5">
+              <Skeleton className="h-14 w-14 shrink-0 rounded-full" />
               <div className="min-w-0 flex-1 space-y-2">
-                <Skeleton className="h-3.5 w-20" />
-                <Skeleton className="h-6 w-12" />
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-3.5 w-28" />
               </div>
             </div>
-          ))}
+            <div className="flex flex-wrap gap-2">
+              <Skeleton className="h-8 w-28 rounded-full" />
+              <Skeleton className="h-8 w-20 rounded-full" />
+              <Skeleton className="h-8 w-20 rounded-full" />
+              <Skeleton className="h-8 w-24 rounded-full" />
+            </div>
+          </div>
+
+          <div className="divide-y divide-border/50 p-2 lg:col-span-7">
+            {METRIC_TILES.map((tile) => (
+              <div key={tile.to} className="flex items-center gap-3 px-3 py-2.5">
+                <Skeleton className="h-10 w-10 shrink-0 rounded-full" />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <Skeleton className="h-4 w-36" />
+                  <Skeleton className="h-3 w-28" />
+                </div>
+                <Skeleton className="h-6 w-10 rounded-full" />
+              </div>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -302,19 +352,13 @@ function DashboardSkeleton({
             </div>
             <div className="weba-glass-island space-y-3 rounded-[24px] p-4 sm:p-5">
               <Skeleton className="h-5 w-36" />
-              <Skeleton className="h-36 w-full rounded-[16px]" />
+              <Skeleton className="h-36 w-full rounded-[14px]" />
             </div>
           </div>
-          <div className="space-y-3 lg:col-span-7">
-            <div className="weba-glass rounded-[22px] p-3.5">
-              <Skeleton className="h-5 w-36" />
-            </div>
-            <div className="tg-bubble rounded-[15px] p-4">
-              <Skeleton className="h-14 w-full" />
-            </div>
-            <div className="tg-bubble rounded-[15px] p-4">
-              <Skeleton className="h-14 w-full" />
-            </div>
+          <div className="weba-glass-island space-y-3 rounded-[24px] p-4 sm:p-5 lg:col-span-7">
+            <Skeleton className="h-5 w-36" />
+            <Skeleton className="h-14 w-full rounded-[14px]" />
+            <Skeleton className="h-14 w-full rounded-[14px]" />
           </div>
         </div>
       </div>
@@ -381,7 +425,7 @@ function getRecentEventIcon(
   return Activity;
 }
 
-function RecentEventBubble({ event }: { event: EventEntry }) {
+function RecentEventRow({ event }: { event: EventEntry }) {
   const { language, t } = useSession();
   const intent = getEventIntent(event.action);
   const avatarIcon = getRecentEventIcon(event.action, event.origin, intent);
@@ -395,48 +439,49 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
   );
   const firstItemName = event.items[0]?.name;
 
-  const timeStamp = (
-    <time
-      dateTime={event.timestamp ?? undefined}
-      title={formatDisplayDate(event.timestamp)}
-      className="ml-auto shrink-0 self-end pl-3 text-[11px] leading-4 text-text-secondary tabular-nums"
-    >
-      {formatShortTime(event.timestamp)}
-    </time>
-  );
-
   return (
-    <li className="flex min-w-0 items-end gap-2">
-      <TelegramAvatar
-        icon={avatarIcon}
-        color={EVENT_INTENT_AVATAR_COLOR[intent]}
-        size="xs"
-        className="h-8 w-8 self-end"
-        iconClassName="h-4 w-4"
-      />
+    <li className="py-0.5 first:pt-0 last:pb-0">
+      <div
+        data-testid="dashboard-recent-event-row"
+        className="flex min-w-0 items-start gap-3 rounded-[14px] px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]"
+      >
+        <TelegramAvatar
+          icon={avatarIcon}
+          color={EVENT_INTENT_AVATAR_COLOR[intent]}
+          size="md"
+          className="mt-0.5 h-10 w-10"
+        />
 
-      <div className="relative min-w-0 flex-1 max-w-[520px]">
-        <TelegramBubbleTail />
-        <div className="tg-bubble tg-bubble-with-tail relative z-[2] w-fit max-w-full space-y-1.5 rounded-[15px] rounded-bl-none px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={intent}>
-              {humanizeEventAction(event.action, language)}
-            </Badge>
-            {event.origin ? (
-              <Badge variant="muted">
-                {humanizeEventAction(event.origin, language)}
-              </Badge>
-            ) : null}
-            {event.items.length > 0 ? (
-              <span className="text-xs text-text-secondary tabular-nums">
-                {formatItemCount(event.items.length, language)}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="truncate text-[15px] leading-[1.35] font-medium text-text">
+                {humanizeEventAction(event.action, language)}
               </span>
-            ) : null}
+              {event.origin ? (
+                <Badge variant="muted" className="text-[11.5px]">
+                  {humanizeEventAction(event.origin, language)}
+                </Badge>
+              ) : null}
+              {event.items.length > 0 ? (
+                <span className="text-[11.5px] leading-4 text-text-secondary tabular-nums">
+                  {formatItemCount(event.items.length, language)}
+                </span>
+              ) : null}
+            </div>
+
+            <time
+              dateTime={event.timestamp ?? undefined}
+              title={formatDisplayDate(event.timestamp)}
+              className="mt-0.5 shrink-0 text-[11.5px] leading-4 text-text-secondary tabular-nums"
+            >
+              {formatShortTime(event.timestamp)}
+            </time>
           </div>
 
-          <div className="flex flex-wrap items-end gap-x-2.5 gap-y-1 text-xs text-text-secondary">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-[1.35] text-text-secondary">
             <span className="inline-flex min-w-0 items-center gap-1 font-medium text-tg-link">
-              <User className="h-3.5 w-3.5 shrink-0 opacity-85" />
+              <User className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
               <span className="truncate">{actor}</span>
             </span>
             {source ? (
@@ -445,19 +490,18 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
               </span>
             ) : null}
             {firstItemName ? (
-              <code className="max-w-[min(220px,100%)] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text">
+              <code className="max-w-[min(220px,100%)] truncate rounded-[6px] bg-surface-2/80 px-1.5 py-0.5 font-mono text-[11.5px] text-text dark:bg-white/[0.07]">
                 {firstItemName}
               </code>
             ) : null}
-            {extraEntries.length === 0 ? timeStamp : null}
           </div>
 
           {extraEntries.length > 0 ? (
-            <div className="flex flex-wrap items-end gap-1.5">
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               {extraEntries.map(([key, value]) => (
                 <span
                   key={key}
-                  className="inline-flex max-w-full min-w-0 items-baseline gap-1.5 rounded-[8px] bg-surface-2 px-2 py-0.5 text-xs tabular-nums"
+                  className="inline-flex max-w-full min-w-0 items-baseline gap-1 rounded-[8px] border border-border/50 bg-surface-2/50 px-2 py-0.5 text-[11.5px] leading-4 tabular-nums dark:bg-white/[0.05]"
                 >
                   <span className="shrink-0 text-text-secondary">
                     {humanizeEventKey(key, language)}:
@@ -467,7 +511,6 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
                   </span>
                 </span>
               ))}
-              {timeStamp}
             </div>
           ) : null}
         </div>
@@ -477,7 +520,7 @@ function RecentEventBubble({ event }: { event: EventEntry }) {
 }
 
 export function DashboardPage() {
-  const { language, t } = useSession();
+  const { session, language, t } = useSession();
   const queryClient = useQueryClient();
   const [uploadOpen, setUploadOpen] = useState(false);
 
@@ -533,7 +576,6 @@ export function DashboardPage() {
             })}
             retryLabel={t("retry")}
             onRetry={() => void query.refetch()}
-            className="weba-glass-island rounded-[24px] border-transparent"
           />
         </div>
       </div>
@@ -558,6 +600,17 @@ export function DashboardPage() {
 
   const totalPendingModeration = data.suggestions_count + data.posts_count;
   const headerDescription = `${t("pendingSuggestions")}: ${formatNumber(data.suggestions_count)} · ${t("pendingPosts")}: ${formatNumber(data.posts_count)} · ${t("mediaReceived")}: ${formatNumber(mediaReceivedToday)}`;
+
+  const botTitle = session?.bot_username?.trim()
+    ? `@${session.bot_username.trim().replace(/^@+/, "")}`
+    : t("channelFeed");
+  const adminLabel = session?.username?.trim()
+    ? `@${session.username.trim().replace(/^@+/, "")}`
+    : t("moderationBot");
+  const channelPeerColor = getDeterministicPeerColor(
+    session?.bot_username?.trim() || "channel",
+  );
+  const isAutoPostingPaused = Boolean(pauseQuery.data?.paused);
 
   const activityRows: Array<{
     key: string;
@@ -615,82 +668,43 @@ export function DashboardPage() {
         description={headerDescription}
         className="max-w-[1360px]"
         actions={
-          <>
-            <Link
-              to="/swipe-review"
-              className={buttonClasses({ variant: "primary", size: "sm" })}
-            >
-              <Hand className="h-4 w-4" />
-              <span>{t("swipeReview")}</span>
-              {totalPendingModeration > 0 ? (
-                <span className="ml-0.5 rounded-full bg-black/15 px-1.5 py-0.5 text-[11px] leading-none tabular-nums dark:bg-white/20">
-                  {totalPendingModeration > 999 ? "999+" : totalPendingModeration}
-                </span>
-              ) : null}
-            </Link>
-            <Link
-              to="/posts"
-              search={DEFAULT_POSTS_SEARCH}
-              className={buttonClasses({ variant: "outline", size: "sm" })}
-            >
-              <FileText className="h-4 w-4" />
-              <span>{t("posts")}</span>
-            </Link>
-            <Link
-              to="/queue"
-              search={DEFAULT_PAGINATED_SEARCH}
-              className={buttonClasses({ variant: "outline", size: "sm" })}
-            >
-              <Clock className="h-4 w-4" />
-              <span>{t("queue")}</span>
-            </Link>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setUploadOpen(true)}
-            >
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>{t("uploadMedia")}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={query.isFetching}
-              onClick={() => void query.refetch()}
-              aria-label={t("refresh")}
-            >
-              <RefreshCw
-                className={cn(
-                  "h-4 w-4",
-                  query.isFetching && "animate-spin motion-reduce:animate-none",
-                )}
-              />
-              <span className="hidden sm:inline">{t("refresh")}</span>
-            </Button>
-          </>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+            aria-label={t("refresh")}
+          >
+            <RefreshCw
+              className={cn(
+                "h-4 w-4",
+                query.isFetching && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+            <span className="hidden sm:inline">{t("refresh")}</span>
+          </Button>
         }
       />
 
       <div className="mx-auto w-full max-w-[1360px] space-y-5 pt-4 sm:pt-5">
-        {pauseQuery.data?.paused ? (
+        {isAutoPostingPaused && pauseQuery.data ? (
           <div
             role="status"
             data-testid="dashboard-pause-banner"
-            className="weba-glass-island flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-warning/30 px-4 py-3 sm:px-5"
+            className="weba-glass-island flex flex-wrap items-center justify-between gap-3 rounded-[24px] border border-warning/30 px-4 py-3 sm:px-5"
           >
             <div className="flex min-w-0 items-center gap-3">
               <TelegramAvatar
                 icon={PauseCircle}
                 color="amber"
-                size="sm"
-                className="h-9 w-9 shrink-0"
+                size="md"
+                className="h-10 w-10 shrink-0"
               />
               <div className="min-w-0">
-                <p className="text-[13.5px] font-semibold text-text">
+                <p className="text-[15px] leading-[1.35] font-semibold text-text">
                   {t("autoPostingStatus")}
                 </p>
-                <p className="truncate text-xs text-warning-ink">
+                <p className="truncate text-[13px] leading-[1.35] text-warning-ink">
                   {pauseQuery.data.indefinite || !pauseQuery.data.paused_until
                     ? t("autoPostingPausedIndefinite")
                     : t("autoPostingPausedUntil", {
@@ -725,79 +739,200 @@ export function DashboardPage() {
           </div>
         ) : null}
 
-        {/* Telegram Web A Liquid Glass folder islands over wallpaper */}
-        <section aria-label={t("operationalKpis")}>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
-            {METRIC_TILES.map((tile) => {
-              const count = data[tile.countKey];
-              const tileClassName =
-                "weba-glass tap-pressable group flex min-w-0 items-center gap-2.5 rounded-[20px] border border-transparent p-3 transition-[background-color,transform] duration-150 hover:bg-hover/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-3.5 sm:p-3.5";
-              const tileContent = (
-                <>
-                  <TelegramAvatar
-                    icon={tile.icon}
-                    color={tile.peerColor}
-                    size="md"
-                    className="h-11 w-11"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <span className="block truncate text-[12.5px] leading-4 font-medium text-text-secondary">
-                      {t(tile.labelKey)}
+        {/* Telegram Channel Profile / Overview Island */}
+        <div className="weba-glass-island grid grid-cols-1 divide-y divide-border/50 overflow-hidden rounded-[24px] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          {/* Channel Identity + Quick Action Pills */}
+          <div className="flex min-w-0 flex-col justify-between gap-4 p-4 sm:p-5 lg:col-span-5">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <TelegramAvatar
+                icon={Send}
+                color={channelPeerColor}
+                size="lg"
+                activeRing
+                className="h-14 w-14 shadow-[0_8px_20px_-8px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.28)]"
+              />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <h2 className="truncate text-[18px] leading-snug font-semibold tracking-[-0.015em] text-text">
+                  {botTitle}
+                </h2>
+                <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] leading-[1.35] text-text-secondary">
+                  <span className="truncate font-medium text-tg-link">
+                    {adminLabel}
+                  </span>
+                  <span aria-hidden="true" className="opacity-45">
+                    ·
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        isAutoPostingPaused ? "bg-warning" : "bg-success",
+                      )}
+                    />
+                    <span>
+                      {isAutoPostingPaused
+                        ? t("jobPausedStatus")
+                        : t("autoPostingActive")}
                     </span>
-                    <p className="mt-0.5 text-[22px] leading-7 font-semibold tracking-[-0.02em] text-text tabular-nums">
-                      {formatNumber(count)}
-                    </p>
-                  </div>
-                  <ChevronRight
-                    aria-hidden="true"
-                    className="hidden h-4 w-4 shrink-0 text-text-secondary transition-transform duration-150 group-hover:translate-x-0.5 sm:block"
-                  />
-                </>
-              );
+                  </span>
+                </p>
+              </div>
+            </div>
 
-              if (tile.to === "/suggestions") {
-                return (
-                  <Link
-                    key={tile.to}
-                    to={tile.to}
-                    search={tile.search}
-                    className={tileClassName}
-                  >
-                    {tileContent}
-                  </Link>
-                );
-              }
-              if (tile.to === "/posts") {
-                return (
-                  <Link
-                    key={tile.to}
-                    to={tile.to}
-                    search={tile.search}
-                    className={tileClassName}
-                  >
-                    {tileContent}
-                  </Link>
-                );
-              }
-              return (
-                <Link
-                  key={tile.to}
-                  to={tile.to}
-                  search={tile.search}
-                  className={tileClassName}
-                >
-                  {tileContent}
-                </Link>
-              );
-            })}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] leading-4 text-text-secondary tabular-nums">
+              <span className="inline-flex items-center rounded-full bg-surface-2/75 px-2.5 py-1 font-medium dark:bg-white/[0.07]">
+                {t("mediaReceived")}: {formatNumber(mediaReceivedToday)}
+              </span>
+              <span className="inline-flex items-center rounded-full bg-accent-soft px-2.5 py-1 font-semibold text-tg-link">
+                {t("published")}: {formatNumber(publishedToday)}
+              </span>
+              {approvedToday > 0 ? (
+                <span className="inline-flex items-center rounded-full bg-success-soft px-2.5 py-1 font-medium text-success-ink">
+                  {t("approved")}: {formatNumber(approvedToday)}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <Link
+                to="/swipe-review"
+                className={buttonClasses({
+                  variant: "primary",
+                  size: "sm",
+                  className: "rounded-full",
+                })}
+              >
+                <Hand className="h-4 w-4" aria-hidden="true" />
+                <span>{t("swipeReview")}</span>
+                {totalPendingModeration > 0 ? (
+                  <span className="ml-0.5 rounded-full bg-black/15 px-1.5 py-0.5 text-[11.5px] leading-none tabular-nums dark:bg-white/20">
+                    {totalPendingModeration > 999 ? "999+" : totalPendingModeration}
+                  </span>
+                ) : null}
+              </Link>
+              <Link
+                to="/posts"
+                search={DEFAULT_POSTS_SEARCH}
+                className={buttonClasses({
+                  variant: "outline",
+                  size: "sm",
+                  className: "rounded-full",
+                })}
+              >
+                <FileText className="h-4 w-4" aria-hidden="true" />
+                <span>{t("posts")}</span>
+              </Link>
+              <Link
+                to="/queue"
+                search={DEFAULT_PAGINATED_SEARCH}
+                className={buttonClasses({
+                  variant: "outline",
+                  size: "sm",
+                  className: "rounded-full",
+                })}
+              >
+                <Clock className="h-4 w-4" aria-hidden="true" />
+                <span>{t("queue")}</span>
+              </Link>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-full"
+                onClick={() => setUploadOpen(true)}
+              >
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                <span>{t("uploadMedia")}</span>
+              </Button>
+            </div>
           </div>
-        </section>
+
+          {/* Compact Telegram-style stat rows with 40px peer avatars */}
+          <section
+            aria-label={t("operationalKpis")}
+            className="min-w-0 p-2 lg:col-span-7"
+          >
+            <div className="divide-y divide-border/50">
+              {METRIC_TILES.map((tile) => {
+                const count = data[tile.countKey];
+                const subtitle = getMetricRowSubtitle(tile, data, t);
+                const rowClassName =
+                  "tap-pressable group flex min-w-0 items-center gap-3 rounded-[14px] px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent dark:hover:bg-white/[0.06]";
+                const rowContent = (
+                  <>
+                    <TelegramAvatar
+                      icon={tile.icon}
+                      color={tile.peerColor}
+                      size="md"
+                      className="h-10 w-10"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] leading-[1.35] font-medium text-text">
+                        {t(tile.labelKey)}
+                      </span>
+                      <span className="block truncate text-[13px] leading-[1.35] text-text-secondary">
+                        {subtitle}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "inline-flex h-6 min-w-6 items-center justify-center rounded-full px-2 text-[11.5px] leading-none font-semibold tabular-nums",
+                          count > 0
+                            ? "bg-accent-soft text-tg-link"
+                            : "bg-surface-2/80 text-text-secondary dark:bg-white/[0.07]",
+                        )}
+                      >
+                        {formatNumber(count)}
+                      </span>
+                      <ChevronRight
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0 text-text-secondary/75 transition-transform duration-150 group-hover:translate-x-0.5"
+                      />
+                    </div>
+                  </>
+                );
+
+                return (
+                  <div key={tile.to} className="py-0.5 first:pt-0 last:pb-0">
+                    {tile.to === "/suggestions" ? (
+                      <Link
+                        to={tile.to}
+                        search={tile.search}
+                        className={rowClassName}
+                      >
+                        {rowContent}
+                      </Link>
+                    ) : tile.to === "/posts" ? (
+                      <Link
+                        to={tile.to}
+                        search={tile.search}
+                        className={rowClassName}
+                      >
+                        {rowContent}
+                      </Link>
+                    ) : (
+                      <Link
+                        to={tile.to}
+                        search={tile.search}
+                        className={rowClassName}
+                      >
+                        {rowContent}
+                      </Link>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
 
         {/* Main asymmetric Telegram overview grid */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Left column: Next Scheduled Post bubble + 24h Telegram Channel Pulse */}
-          <div className="flex flex-col gap-5 lg:col-span-5">
-            {/* Next Scheduled Post outgoing Web A bubble with 9x20 tail + attached inline keyboard */}
+          {/* Left column: Next Scheduled Post outgoing bubble + 24h Activity Pulse */}
+          <div className="flex min-w-0 flex-col gap-5 lg:col-span-5">
+            {/* Next Scheduled Post outgoing Web A bubble with 9x20 tail + inline keyboard */}
             <div className={cn("min-w-0", hasScheduledNext ? "pr-2.5" : "pl-2.5")}>
               <div className="relative">
                 <TelegramBubbleTail isOwn={hasScheduledNext} />
@@ -814,7 +949,7 @@ export function DashboardPage() {
                       <TelegramAvatar icon={Clock} color="violet" size="xs" />
                       <h2
                         className={cn(
-                          "truncate text-[14.5px] leading-5 font-semibold",
+                          "truncate text-[15px] leading-[1.35] font-semibold",
                           hasScheduledNext
                             ? "text-[var(--tg-bubble-out-fg)]"
                             : "text-text",
@@ -839,7 +974,7 @@ export function DashboardPage() {
                   <div className="space-y-1">
                     <p
                       className={cn(
-                        "text-[12px] leading-4 font-medium",
+                        "text-[13px] leading-[1.35] font-medium",
                         hasScheduledNext
                           ? "text-[#2d5830] dark:text-white/90"
                           : "text-text-secondary",
@@ -905,7 +1040,7 @@ export function DashboardPage() {
                 >
                   <Layers />
                   <span>{t("batch")}</span>
-                  <span className="font-mono text-xs tabular-nums opacity-80">
+                  <span className="font-mono text-[11.5px] tabular-nums opacity-80">
                     {formatNumber(data.batch_count)}
                   </span>
                 </Link>
@@ -914,7 +1049,7 @@ export function DashboardPage() {
 
             {/* 24h Activity Pulse floating Web A Liquid Glass Island */}
             <section className="weba-glass-island flex-1 overflow-hidden rounded-[24px]">
-              <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3 sm:px-5">
+              <div className="flex items-center justify-between gap-3 border-b border-border/50 px-4 py-3 sm:px-5">
                 <div className="flex min-w-0 items-center gap-3">
                   <TelegramAvatar
                     icon={BarChart3}
@@ -922,7 +1057,7 @@ export function DashboardPage() {
                     size="sm"
                     className="h-9 w-9"
                   />
-                  <h2 className="truncate text-[13.5px] leading-5 font-semibold text-tg-link">
+                  <h2 className="truncate text-[15px] leading-[1.35] font-semibold text-text">
                     {t("activityTrend")}
                   </h2>
                 </div>
@@ -935,20 +1070,20 @@ export function DashboardPage() {
                   })}
                 >
                   <span>{t("analytics")}</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
               </div>
 
-              <ul className="divide-y divide-border/60 px-2 py-1.5">
+              <ul className="divide-y divide-border/50 px-2 py-1">
                 {activityRows.map((row) => (
                   <li key={row.key} className="py-0.5 first:pt-0 last:pb-0">
-                    <div className="flex items-center justify-between gap-3 rounded-[16px] px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]">
+                    <div className="flex items-center justify-between gap-3 rounded-[14px] px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]">
                       <div className="min-w-0">
-                        <p className="text-[14px] leading-5 font-medium text-text">
+                        <p className="text-[15px] leading-[1.35] font-medium text-text">
                           {row.label}
                         </p>
                         {row.detail ? (
-                          <p className="truncate text-xs text-text-secondary tabular-nums">
+                          <p className="truncate text-[13px] leading-[1.35] text-text-secondary tabular-nums">
                             {row.detail}
                           </p>
                         ) : null}
@@ -963,9 +1098,9 @@ export function DashboardPage() {
             </section>
           </div>
 
-          {/* Right column: Recent Events as Telegram Web A date pills + message bubbles over wallpaper */}
-          <section className="flex min-w-0 flex-col gap-3.5 lg:col-span-7">
-            <div className="weba-glass flex items-center justify-between gap-3 rounded-[22px] px-4 py-2.5 sm:px-5">
+          {/* Right column: Recent Events as clean Web A chat-list rows */}
+          <section className="weba-glass-island flex min-w-0 flex-col overflow-hidden rounded-[24px] lg:col-span-7">
+            <div className="flex items-center justify-between gap-3 border-b border-border/50 px-4 py-3 sm:px-5">
               <div className="flex min-w-0 items-center gap-3">
                 <TelegramAvatar
                   icon={Activity}
@@ -973,7 +1108,7 @@ export function DashboardPage() {
                   size="sm"
                   className="h-9 w-9"
                 />
-                <h2 className="truncate text-[13.5px] leading-5 font-semibold text-tg-link">
+                <h2 className="truncate text-[15px] leading-[1.35] font-semibold text-text">
                   {t("recentEvents")}
                 </h2>
                 <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent-soft px-1.5 text-[11.5px] leading-none font-semibold text-tg-link tabular-nums">
@@ -990,24 +1125,27 @@ export function DashboardPage() {
                 })}
               >
                 <span>{t("events")}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
 
             {data.recent_events.length === 0 ? (
               <EmptyState
+                embedded
                 title={t("noEventsYet")}
                 icon={<Activity className="h-5 w-5" />}
-                className="weba-glass-island rounded-[24px] border-transparent"
+                className="flex-1"
               />
             ) : (
-              <div className="space-y-3">
+              <div className="divide-y divide-border/50">
                 {eventDayGroups.map((dayGroup) => (
-                  <div key={dayGroup.dayKey} className="space-y-1.5">
-                    <TelegramDatePill>{dayGroup.label}</TelegramDatePill>
-                    <ol className="space-y-1.5">
+                  <div key={dayGroup.dayKey} className="py-2">
+                    <div className="flex justify-center px-3 pt-0.5 pb-2">
+                      <TelegramDatePill inline>{dayGroup.label}</TelegramDatePill>
+                    </div>
+                    <ol className="divide-y divide-border/50 px-2">
                       {dayGroup.events.map((event, index) => (
-                        <RecentEventBubble
+                        <RecentEventRow
                           key={`${event.timestamp ?? "event"}-${event.action ?? "action"}-${index}`}
                           event={event}
                         />

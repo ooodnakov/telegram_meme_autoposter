@@ -12,43 +12,25 @@ import {
   RefreshCw,
   Save,
   Sun,
+  User,
   X,
 } from "lucide-react";
 import { ConfigSettingsSection } from "@/components/settings/ConfigSettingsSection";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorState, LoadingState } from "@/components/ui/PageState";
-import {
-  TelegramAvatar,
-  type TelegramPeerColor,
-} from "@/components/ui/TelegramAvatar";
+import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
 import { api } from "@/lib/api";
-import { tgToast } from "@/lib/telegram-toast";
 import type { SupportedLanguage } from "@/lib/i18n";
+import {
+  getDeterministicPeerColor,
+  getTelegramPeerInitials,
+} from "@/lib/telegram-peer";
+import { tgToast } from "@/lib/telegram-toast";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 import { useTheme } from "@/providers/theme-context";
-
-const CHANNEL_PEER_COLORS: readonly TelegramPeerColor[] = [
-  "blue",
-  "green",
-  "orange",
-  "violet",
-  "teal",
-  "rose",
-  "sky",
-  "indigo",
-  "amber",
-];
-
-function getDeterministicPeerColor(seed: string): TelegramPeerColor {
-  let hash = 0;
-  for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
-  }
-  return CHANNEL_PEER_COLORS[hash % CHANNEL_PEER_COLORS.length];
-}
 
 function normalizeChannelTokens(raw: string): string[] {
   const seen = new Set<string>();
@@ -188,8 +170,22 @@ export function SettingsPage() {
 
   const activeThemeMeta =
     themeOptions.find((option) => option.value === theme) ?? themeOptions[0];
-  const activeThemeColor: TelegramPeerColor =
-    theme === "dark" ? "indigo" : theme === "light" ? "amber" : "blue";
+  const ActiveThemeIcon = activeThemeMeta.icon;
+
+  const adminDisplayName = session?.username?.trim()
+    ? session.username.trim().replace(/^@+/, "")
+    : t("admin");
+  const botHandle = session?.bot_username?.trim()
+    ? `@${session.bot_username.trim().replace(/^@+/, "")}`
+    : null;
+  const profileSeed =
+    session?.username?.trim() ||
+    session?.bot_username?.trim() ||
+    String(session?.user_id ?? "admin");
+  const profilePeerColor = getDeterministicPeerColor(profileSeed);
+  const profileInitials = getTelegramPeerInitials(
+    session?.username?.trim() || session?.bot_username?.trim(),
+  );
 
   return (
     <div>
@@ -199,35 +195,100 @@ export function SettingsPage() {
         count={query.data ? draftChannels.length : undefined}
       />
 
-      <div className="mx-auto max-w-3xl space-y-5 py-5">
+      <div className="mx-auto max-w-3xl space-y-4 py-5">
+        {/* Telegram Web A Profile Header Card */}
+        <section
+          aria-label={adminDisplayName}
+          data-testid="settings-profile-card"
+          className="weba-glass-island overflow-hidden rounded-[24px]"
+        >
+          <div className="flex flex-col items-center gap-4 px-5 py-5 text-center sm:flex-row sm:items-center sm:text-left">
+            <TelegramAvatar
+              color={profilePeerColor}
+              size="xl"
+              label={profileInitials}
+              icon={profileInitials ? undefined : User}
+              activeRing
+              className="h-[72px] w-[72px] text-[24px] shadow-[0_10px_24px_-10px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.28)]"
+            />
+
+            <div className="min-w-0 flex-1 space-y-1">
+              <h2 className="truncate text-[18px] leading-snug font-semibold tracking-[-0.015em] text-text sm:text-[19px]">
+                {adminDisplayName}
+              </h2>
+
+              <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[13px] leading-[1.4] text-text-secondary sm:justify-start">
+                {botHandle ? (
+                  <span className="max-w-full truncate font-medium text-tg-link">
+                    {botHandle}
+                  </span>
+                ) : null}
+                {botHandle && session?.user_id != null ? (
+                  <span aria-hidden="true" className="opacity-45">
+                    ·
+                  </span>
+                ) : null}
+                {session?.user_id != null ? (
+                  <span className="font-mono text-[11.5px] tabular-nums">
+                    ID {session.user_id}
+                  </span>
+                ) : null}
+              </p>
+
+              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1.5 sm:justify-start">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-2.5 py-0.5 text-[11.5px] leading-4 font-medium text-success-ink">
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-success"
+                  />
+                  <span>{t("online")}</span>
+                </span>
+
+                <span className="inline-flex items-center gap-1 rounded-full bg-surface-2/75 px-2.5 py-0.5 text-[11.5px] leading-4 font-medium text-text-secondary dark:bg-white/[0.07]">
+                  <ActiveThemeIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{activeThemeMeta.label}</span>
+                </span>
+
+                <span className="inline-flex items-center gap-1 rounded-full bg-surface-2/75 px-2.5 py-0.5 text-[11.5px] leading-4 font-medium uppercase text-text-secondary dark:bg-white/[0.07]">
+                  <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{language}</span>
+                </span>
+
+                {query.data ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 text-[11.5px] leading-4 font-semibold text-tg-link tabular-nums">
+                    <Radio className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>{draftChannels.length}</span>
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* Group 1: Appearance */}
         <section
           aria-labelledby="settings-appearance-heading"
           className="weba-glass-island overflow-hidden rounded-[24px]"
         >
-          <div className="border-b border-border/60 px-4 py-3 sm:px-5">
-            <h2
-              id="settings-appearance-heading"
-              className="text-[13.5px] font-semibold text-tg-link"
-            >
-              {appearanceTitle}
-            </h2>
-          </div>
+          <h2
+            id="settings-appearance-heading"
+            className="px-4 pt-3.5 pb-1 text-[13px] font-semibold text-tg-link sm:px-5"
+          >
+            {appearanceTitle}
+          </h2>
 
-          <div className="p-2">
-            <div className="flex flex-col gap-3 rounded-[16px] px-2.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-3">
+          <div className="px-2 pb-2">
+            <div className="flex flex-col gap-2.5 rounded-[14px] px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06] sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-center gap-3.5">
-                <TelegramAvatar
-                  icon={activeThemeMeta.icon}
-                  color={activeThemeColor}
-                  size="md"
-                  className="h-10 w-10"
+                <ActiveThemeIcon
+                  className="h-5 w-5 shrink-0 text-text-secondary"
+                  aria-hidden="true"
                 />
                 <div className="min-w-0">
-                  <div className="text-[14.5px] font-medium text-text">
+                  <div className="text-[15px] leading-[1.35] font-medium text-text">
                     {t("theme")}
                   </div>
-                  <div className="text-[12.5px] text-text-secondary">
+                  <div className="text-[13px] leading-[1.35] text-text-secondary">
                     {activeThemeMeta.label}
                   </div>
                 </div>
@@ -236,7 +297,7 @@ export function SettingsPage() {
               <div
                 role="radiogroup"
                 aria-label={t("theme")}
-                className="grid w-full max-w-full grid-cols-3 gap-1 rounded-full border border-border/60 bg-surface-2/65 p-1 dark:bg-white/[0.06] sm:inline-grid sm:w-auto"
+                className="grid w-full max-w-full grid-cols-3 gap-1 rounded-full border border-border/50 bg-surface-2/65 p-1 dark:bg-white/[0.06] sm:inline-grid sm:w-auto"
               >
                 {themeOptions.map((option) => {
                   const Icon = option.icon;
@@ -249,9 +310,9 @@ export function SettingsPage() {
                       aria-checked={isSelected}
                       onClick={() => setTheme(option.value)}
                       className={cn(
-                        "tap-pressable inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium transition-colors duration-150 sm:gap-1.5 sm:px-3 sm:text-[12.5px]",
+                        "tap-pressable inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium transition-colors duration-150 sm:gap-1.5 sm:px-3 sm:text-[13px]",
                         isSelected
-                          ? "border border-border/60 bg-surface text-tg-link shadow-[0_1px_3px_rgba(0,0,0,0.08)] dark:border-white/15 dark:bg-white/14 dark:text-white"
+                          ? "border border-border/50 bg-surface text-tg-link shadow-[0_1px_3px_rgba(0,0,0,0.08)] dark:border-white/15 dark:bg-white/14 dark:text-white"
                           : "border border-transparent text-text/75 hover:bg-hover/65 hover:text-text dark:hover:bg-white/[0.06]",
                       )}
                     >
@@ -270,19 +331,17 @@ export function SettingsPage() {
           aria-labelledby="settings-language-heading"
           className="weba-glass-island overflow-hidden rounded-[24px]"
         >
-          <div className="border-b border-border/60 px-4 py-3 sm:px-5">
-            <h2
-              id="settings-language-heading"
-              className="text-[13.5px] font-semibold text-tg-link"
-            >
-              {t("language")}
-            </h2>
-          </div>
+          <h2
+            id="settings-language-heading"
+            className="px-4 pt-3.5 pb-1 text-[13px] font-semibold text-tg-link sm:px-5"
+          >
+            {t("language")}
+          </h2>
 
           <div
             role="radiogroup"
             aria-label={t("language")}
-            className="divide-y divide-border/60 px-2 py-1.5"
+            className="divide-y divide-border/50 px-2 pb-1.5"
           >
             {languageOptions.map(([code, label]) => {
               const isSelected = language === code;
@@ -299,22 +358,20 @@ export function SettingsPage() {
                         void setLanguage(code).catch(() => undefined);
                       }
                     }}
-                    className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-[16px] px-3 py-2.5 text-left transition-colors duration-150 hover:bg-hover/65 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.06]"
+                    className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-[14px] px-3 py-2.5 text-left transition-colors duration-150 hover:bg-hover/65 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.06]"
                   >
                     <div className="flex min-w-0 items-center gap-3.5">
-                      <TelegramAvatar
-                        icon={Globe}
-                        color={code === "ru" ? "sky" : "teal"}
-                        size="md"
-                        className="h-10 w-10"
+                      <Globe
+                        className="h-5 w-5 shrink-0 text-text-secondary"
+                        aria-hidden="true"
                       />
                       <div className="min-w-0">
-                        <div className="text-[14.5px] font-medium text-text">
+                        <div className="text-[15px] leading-[1.35] font-medium text-text">
                           {label}
                         </div>
                         <div
                           aria-hidden="true"
-                          className="text-[12.5px] text-text-secondary"
+                          className="text-[13px] leading-[1.35] text-text-secondary"
                         >
                           {code === "ru" ? "Русский интерфейс" : "English interface"}
                         </div>
@@ -330,7 +387,9 @@ export function SettingsPage() {
                           : "border-border-strong bg-transparent",
                       )}
                     >
-                      {isSelected ? <Check className="h-3.5 w-3.5" strokeWidth={2.5} /> : null}
+                      {isSelected ? (
+                        <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                      ) : null}
                     </span>
                   </button>
                 </div>
@@ -342,10 +401,7 @@ export function SettingsPage() {
         {/* Group 3: Monitored Source Channels */}
         <section aria-labelledby="settings-channels-heading">
           {query.isLoading ? (
-            <LoadingState
-              label={t("loading")}
-              className="weba-glass-island rounded-[24px] border-transparent"
-            />
+            <LoadingState label={t("loading")} />
           ) : query.isError || !query.data ? (
             <ErrorState
               message={t("errorPrefix", {
@@ -353,16 +409,15 @@ export function SettingsPage() {
               })}
               retryLabel={t("retry")}
               onRetry={() => void query.refetch()}
-              className="weba-glass-island rounded-[24px] border-transparent"
             />
           ) : (
             <div className="weba-glass-island overflow-hidden rounded-[24px]">
-              {/* Section header */}
-              <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2 sm:px-5">
+              {/* Slim Telegram section header */}
+              <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-1.5 sm:px-5">
                 <div className="flex min-w-0 items-center gap-2">
                   <h2
                     id="settings-channels-heading"
-                    className="truncate text-[13.5px] font-semibold text-tg-link"
+                    className="truncate text-[13px] font-semibold text-tg-link"
                   >
                     {channelsSectionTitle}
                   </h2>
@@ -389,14 +444,14 @@ export function SettingsPage() {
               </div>
 
               {/* Telegram Web A rounded pill add input */}
-              <div className="space-y-2.5 border-b border-border/60 px-4 pb-4 sm:px-5">
-                <p className="text-[12.5px] leading-5 text-text-secondary">
+              <div className="space-y-2.5 border-b border-border/50 px-4 pb-3.5 sm:px-5">
+                <p className="text-[13px] leading-[1.4] text-text-secondary">
                   {t("sourceChannelsHint")}
                 </p>
 
                 <form
                   onSubmit={handleAddChannels}
-                  className="flex items-center gap-2 rounded-full border border-border/60 bg-surface-2/65 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06] dark:focus-within:bg-white/[0.1]"
+                  className="flex min-w-0 items-center gap-2 rounded-full border border-border/50 bg-surface-2/65 py-1 pr-1 pl-3.5 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface/85 dark:bg-white/[0.06] dark:focus-within:bg-white/[0.1]"
                 >
                   <Radio
                     className="h-4 w-4 shrink-0 text-text-secondary"
@@ -409,7 +464,7 @@ export function SettingsPage() {
                     placeholder="@channel_name, -1001234567890"
                     aria-label={t("settingsCurrentList")}
                     disabled={!channelsWritable || saveMutation.isPending}
-                    className="h-8 min-w-0 flex-1 bg-transparent font-mono text-[13.5px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                    className="h-8 min-w-0 flex-1 bg-transparent font-mono text-[13px] text-text placeholder:text-text-secondary focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                   />
                   <button
                     type="submit"
@@ -428,12 +483,12 @@ export function SettingsPage() {
 
               {/* Monitored channels peer list */}
               {draftChannels.length > 0 ? (
-                <ul className="divide-y divide-border/60 px-2 py-1.5">
+                <ul className="divide-y divide-border/50 px-2 py-1">
                   {draftChannels.map((channel) => {
                     const isNumericId = /^-?\d+$/.test(channel);
                     return (
                       <li key={channel} className="py-0.5 first:pt-0 last:pb-0">
-                        <div className="flex items-center gap-3.5 rounded-[16px] px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]">
+                        <div className="flex min-w-0 items-center gap-3 rounded-[14px] px-3 py-2.5 transition-colors duration-150 hover:bg-hover/65 dark:hover:bg-white/[0.06]">
                           <TelegramAvatar
                             icon={isNumericId ? Hash : Radio}
                             color={getDeterministicPeerColor(channel)}
@@ -442,10 +497,10 @@ export function SettingsPage() {
                           />
 
                           <div className="min-w-0 flex-1">
-                            <div className="truncate font-mono text-[14px] font-medium text-text">
+                            <div className="truncate font-mono text-[15px] leading-[1.35] font-medium text-text">
                               {channel}
                             </div>
-                            <div className="text-[12.5px] leading-4 text-text-secondary">
+                            <div className="text-[13px] leading-[1.35] text-text-secondary">
                               {isNumericId ? chatIdSubtitleLabel : channelSubtitleLabel}
                             </div>
                           </div>
@@ -465,21 +520,20 @@ export function SettingsPage() {
                   })}
                 </ul>
               ) : (
-                <div className="px-4 py-7 text-center text-[13px] text-text-secondary sm:px-5">
+                <div className="px-4 py-6 text-center text-[13px] text-text-secondary sm:px-5">
                   {t("settingsEmpty")}
                 </div>
               )}
 
               {/* Config file metadata footer */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/60 bg-surface-2/35 px-4 py-3.5 dark:bg-white/[0.03] sm:px-5">
-                <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px] text-text-secondary">
-                  <TelegramAvatar
-                    icon={FileCode2}
-                    color="violet"
-                    size="xs"
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/50 bg-surface-2/30 px-4 py-3 dark:bg-white/[0.03] sm:px-5">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-[13px] text-text-secondary">
+                  <FileCode2
+                    className="h-4 w-4 shrink-0 text-text-secondary"
+                    aria-hidden="true"
                   />
                   <span>{t("settingsConfigFile")}</span>
-                  <code className="rounded-full border border-border/60 bg-surface/65 px-2.5 py-0.5 font-mono text-xs text-text dark:bg-white/[0.06]">
+                  <code className="max-w-full truncate rounded-full border border-border/50 bg-surface/65 px-2.5 py-0.5 font-mono text-[11.5px] text-text dark:bg-white/[0.06]">
                     {query.data.config_path}
                   </code>
                 </div>
@@ -510,12 +564,12 @@ export function SettingsPage() {
             role="status"
             className="weba-glass-island sticky bottom-[76px] z-20 flex flex-wrap items-center justify-between gap-3 rounded-[24px] px-4 py-3 sm:px-5 lg:bottom-4"
           >
-            <div className="flex items-center gap-2.5 text-[13px] font-medium text-text tabular-nums">
+            <div className="flex min-w-0 items-center gap-2.5 text-[13px] font-medium text-text tabular-nums">
               <span
                 aria-hidden="true"
                 className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#3390EC] dark:bg-[#766AC8]"
               />
-              <span>
+              <span className="truncate">
                 {t("settingsCurrentList")}: {draftChannels.length}
               </span>
             </div>
