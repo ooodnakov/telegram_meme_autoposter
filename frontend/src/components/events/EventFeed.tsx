@@ -13,6 +13,11 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
+import {
+  formatBubbleClockTime,
+  formatFeedDateDivider,
+  toLocalDayKey,
+} from "@/components/media/feed-dates";
 import { EmptyState } from "@/components/ui/PageState";
 import {
   TelegramAvatar,
@@ -31,7 +36,7 @@ import {
   humanizeEventKey,
   type EventIntent,
 } from "@/lib/event-log";
-import { formatItemCount, type SupportedLanguage } from "@/lib/i18n";
+import { formatItemCount } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
 
@@ -178,46 +183,7 @@ function formatBubbleTime(timestamp?: string | null): string {
   if (!parsed) {
     return formatDisplayDate(timestamp);
   }
-  const hours = String(parsed.getHours()).padStart(2, "0");
-  const minutes = String(parsed.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
-}
-
-function getLocalDayKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function formatDatePillLabel(
-  date: Date,
-  language: SupportedLanguage,
-  todayLabel: string,
-  yesterdayLabel: string,
-): string {
-  const now = new Date();
-  const targetKey = getLocalDayKey(date);
-  if (targetKey === getLocalDayKey(now)) {
-    return todayLabel;
-  }
-
-  const yesterday = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() - 1,
-  );
-  if (targetKey === getLocalDayKey(yesterday)) {
-    return yesterdayLabel;
-  }
-
-  const locale = language === "ru" ? "ru-RU" : "en-US";
-  const sameYear = date.getFullYear() === now.getFullYear();
-  return new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "long",
-    ...(sameYear ? {} : { year: "numeric" }),
-  }).format(date);
+  return formatBubbleClockTime(parsed);
 }
 
 interface EventDateGroup {
@@ -269,7 +235,7 @@ function EventBubbleRow({
         <TelegramBubbleTail />
         <div
           className={cn(
-            "tg-bubble tg-bubble-with-tail !border-0 relative z-[2] w-fit max-w-full !rounded-[16px] !rounded-bl-none shadow-[var(--tg-bubble-shadow)]",
+            "tg-bubble tg-bubble-with-tail !border-0 relative z-[2] w-fit max-w-full !rounded-[15px] !rounded-bl-none shadow-[var(--tg-bubble-shadow)]",
             compact ? "px-3 py-1.5" : "px-3.5 py-2.5",
           )}
         >
@@ -406,9 +372,12 @@ export function EventFeed({
     for (let index = 0; index < events.length; index += 1) {
       const event = events[index];
       const parsed = parseDateTimeValue(event.timestamp);
-      const dayKey = parsed ? getLocalDayKey(parsed) : "undated";
+      const dayKey = parsed ? toLocalDayKey(parsed) : "undated";
       const label = parsed
-        ? formatDatePillLabel(parsed, language, t("today"), t("yesterday"))
+        ? formatFeedDateDivider(parsed, language, {
+            today: t("today"),
+            yesterday: t("yesterday"),
+          })
         : null;
 
       const lastGroup = groups[groups.length - 1];
@@ -445,7 +414,7 @@ export function EventFeed({
       {dateGroups.map((group) => (
         <div key={group.key} className="space-y-2">
           {group.label ? (
-            <TelegramDatePill>{group.label}</TelegramDatePill>
+            <TelegramDatePill sticky>{group.label}</TelegramDatePill>
           ) : null}
 
           <div className="space-y-2">

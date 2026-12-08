@@ -9,15 +9,15 @@ export type TelegramInlineButtonTone =
 
 const toneClasses: Record<TelegramInlineButtonTone, string> = {
   default:
-    "!bg-[#101714]/58 hover:!bg-[#101714]/70 !border-white/14 !text-white hover:!text-white dark:!bg-[#111111]/62 dark:hover:!bg-[#111111]/76 dark:!border-white/10 dark:!text-white dark:hover:!text-white",
+    "!bg-[rgba(0,0,0,0.18)] hover:!bg-[rgba(0,0,0,0.28)] !border-white/14 !text-white hover:!text-white dark:!bg-[rgba(0,0,0,0.30)] dark:hover:!bg-[rgba(0,0,0,0.44)] dark:!border-white/10 dark:!text-white dark:hover:!text-white",
   accent:
-    "tg-inline-btn-accent !bg-[#133252]/64 hover:!bg-[#18416b]/76 !border-[#7cc4ff]/25 !text-white hover:!text-white [&_svg]:text-[#a5d8ff] dark:!bg-[#2b2252]/74 dark:hover:!bg-[#392e6b]/86 dark:!border-[#a799f0]/25 dark:!text-white dark:hover:!text-white dark:[&_svg]:text-[#c4b5fd]",
+    "tg-inline-btn-accent !bg-[rgba(15,48,84,0.30)] hover:!bg-[rgba(22,74,128,0.46)] !border-[#7cc4ff]/24 !text-white hover:!text-white [&_svg]:text-[#cce7ff] dark:!bg-[rgba(45,35,88,0.44)] dark:hover:!bg-[rgba(62,48,120,0.62)] dark:!border-[#a799f0]/22 dark:!text-white dark:hover:!text-white dark:[&_svg]:text-[#d5ccff]",
   success:
-    "tg-inline-btn-success !bg-[#0f3820]/64 hover:!bg-[#144a2a]/76 !border-[#86efac]/25 !text-white hover:!text-white [&_svg]:text-[#86efac] dark:!bg-[#113320]/74 dark:hover:!bg-[#17452b]/86 dark:!border-[#6ee7b7]/22 dark:!text-white dark:hover:!text-white dark:[&_svg]:text-[#7ee2a8]",
+    "tg-inline-btn-success !bg-[rgba(12,54,30,0.30)] hover:!bg-[rgba(18,78,44,0.46)] !border-[#86efac]/24 !text-white hover:!text-white [&_svg]:text-[#bbf7d0] dark:!bg-[rgba(16,52,32,0.44)] dark:hover:!bg-[rgba(24,74,46,0.62)] dark:!border-[#6ee7b7]/20 dark:!text-white dark:hover:!text-white dark:[&_svg]:text-[#9df2bf]",
   danger:
-    "tg-inline-btn-danger !bg-[#4c1717]/66 hover:!bg-[#611d1d]/78 !border-[#fca5a5]/25 !text-white hover:!text-white [&_svg]:text-[#fecaca] dark:!bg-[#421517]/76 dark:hover:!bg-[#591d20]/88 dark:!border-[#fca5a5]/22 dark:!text-white dark:hover:!text-white dark:[&_svg]:text-[#ffa8a8]",
+    "tg-inline-btn-danger !bg-[rgba(86,22,22,0.32)] hover:!bg-[rgba(116,28,28,0.48)] !border-[#fca5a5]/24 !text-white hover:!text-white [&_svg]:text-[#fecaca] dark:!bg-[rgba(76,22,24,0.46)] dark:hover:!bg-[rgba(104,30,34,0.64)] dark:!border-[#fca5a5]/20 dark:!text-white dark:hover:!text-white dark:[&_svg]:text-[#ffb4b4]",
   scheduled:
-    "tg-inline-btn-scheduled !bg-[#281f4f]/64 hover:!bg-[#352968]/76 !border-[#c4b5fd]/25 !text-white hover:!text-white [&_svg]:text-[#d4c9ff] dark:!bg-[#271e4c]/74 dark:hover:!bg-[#362a68]/86 dark:!border-[#a799f0]/26 dark:!text-white dark:hover:!text-white dark:[&_svg]:text-[#a799f0]",
+    "tg-inline-btn-scheduled !bg-[rgba(46,34,92,0.32)] hover:!bg-[rgba(64,48,124,0.48)] !border-[#c4b5fd]/24 !text-white hover:!text-white [&_svg]:text-[#e0d7ff] dark:!bg-[rgba(42,32,84,0.44)] dark:hover:!bg-[rgba(58,44,114,0.62)] dark:!border-[#a799f0]/24 dark:!text-white dark:hover:!text-white dark:[&_svg]:text-[#c8bdff]",
 };
 
 export function telegramInlineButtonClasses({
@@ -30,7 +30,7 @@ export function telegramInlineButtonClasses({
   className?: string;
 } = {}): string {
   return cn(
-    "tg-inline-btn w-full min-w-0 overflow-hidden !rounded-[6px] !font-medium !backdrop-blur-md !shadow-[0_1px_2px_rgba(0,0,0,0.16)] [&>span]:truncate [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4",
+    "tg-inline-btn w-full min-w-0 !h-auto min-h-[36px] py-1.5 overflow-hidden !rounded-[8px] !text-[13.5px] !leading-[1.25] !font-medium !text-white [-webkit-backdrop-filter:blur(12px)] !backdrop-blur-md !shadow-[0_1px_2px_rgba(0,0,0,0.14)] active:enabled:!scale-[0.98] motion-reduce:active:!scale-100 [&>span]:truncate [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4",
     toneClasses[tone],
     fullWidth && "col-span-full",
     className,

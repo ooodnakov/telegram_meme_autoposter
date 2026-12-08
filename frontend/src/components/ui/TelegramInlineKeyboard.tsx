@@ -55,7 +55,7 @@ export function TelegramInlineButton({
       {externalGlyph ? (
         <ArrowUpRight
           aria-hidden="true"
-          className="pointer-events-none absolute top-1 right-1 !size-3 !text-white opacity-75"
+          className="pointer-events-none absolute top-[3px] right-[3px] !size-3 !text-white opacity-75"
         />
       ) : null}
     </button>
@@ -77,7 +77,7 @@ export function TelegramInlineKeyboard({
     <div
       ref={ref}
       className={cn(
-        "tg-inline-kb !mt-[3px] !gap-[3px] [&>button]:w-full [&>a]:w-full [&>[data-inline-row]:last-child>.tg-inline-btn:first-child]:!rounded-bl-[15px] [&>[data-inline-row]:last-child>.tg-inline-btn:last-child]:!rounded-br-[15px]",
+        "tg-inline-kb !mt-[4px] !gap-[4px] [&>button]:w-full [&>a]:w-full [&>[data-inline-row]:last-child>.tg-inline-btn:first-child]:!rounded-bl-[15px] [&>[data-inline-row]:last-child>.tg-inline-btn:last-child]:!rounded-br-[15px]",
         gridColumnClasses[columns],
         bottomCornerClasses[columns],
         className,
@@ -103,7 +103,7 @@ export function TelegramInlineRow({
       ref={ref}
       data-inline-row=""
       className={cn(
-        "grid gap-[3px] [&>button]:w-full [&>a]:w-full",
+        "grid gap-[4px] [&>button]:w-full [&>a]:w-full",
         gridColumnClasses[columns],
         className,
       )}
@@ -115,24 +115,52 @@ export function TelegramInlineRow({
 export interface TelegramDatePillProps {
   children: ReactNode;
   inline?: boolean;
+  sticky?: boolean;
+  stickyOffsetClassName?: string;
   className?: string;
+  "data-testid"?: string;
 }
 
 const DATE_PILL_CLASSES =
-  "tg-date-pill !rounded-full !bg-black/48 dark:!bg-black/54 !px-3 !py-1 !text-[13px] !leading-[18px] !font-medium !text-white !backdrop-blur-md shadow-[0_1px_2px_rgba(0,0,0,0.12)]";
+  "tg-date-pill !rounded-full !bg-black/44 dark:!bg-black/52 !px-3 !py-[3px] !text-[13px] !leading-[18px] !font-medium !text-white [-webkit-backdrop-filter:blur(10px)] !backdrop-blur-md shadow-[0_1px_2px_rgba(0,0,0,0.14)]";
 
 export function TelegramDatePill({
   children,
   inline = false,
+  sticky = false,
+  stickyOffsetClassName,
   className,
+  "data-testid": dataTestId,
 }: TelegramDatePillProps) {
   if (inline) {
-    return <span className={cn(DATE_PILL_CLASSES, className)}>{children}</span>;
+    return (
+      <span data-testid={dataTestId} className={cn(DATE_PILL_CLASSES, className)}>
+        {children}
+      </span>
+    );
   }
 
   return (
-    <div className="flex justify-center">
-      <span className={cn(DATE_PILL_CLASSES, className)}>{children}</span>
+    <div
+      data-testid={dataTestId}
+      className={cn(
+        "flex justify-center",
+        sticky &&
+          cn(
+            "pointer-events-none sticky z-10 py-0.5",
+            stickyOffsetClassName ?? "top-[4.25rem] lg:top-[5rem]",
+          ),
+      )}
+    >
+      <span
+        className={cn(
+          DATE_PILL_CLASSES,
+          sticky && "pointer-events-auto",
+          className,
+        )}
+      >
+        {children}
+      </span>
     </div>
   );
 }

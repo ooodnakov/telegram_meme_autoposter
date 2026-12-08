@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   keepPreviousData,
   useQuery,
@@ -17,6 +17,11 @@ import {
 } from "lucide-react";
 import type { CaptionSavePayload } from "@/components/media/CaptionEditor";
 import {
+  extractMediaGroupDate,
+  groupFeedItemsByDay,
+} from "@/components/media/feed-dates";
+import { FeedScrollFab } from "@/components/media/FeedScrollFab";
+import {
   MediaGroupCard,
   TelegramInlineButton,
   TelegramInlineRow,
@@ -27,6 +32,8 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
+import { TelegramDatePill } from "@/components/ui/TelegramInlineKeyboard";
+import { useLiveStreamState } from "@/hooks/useLiveStream";
 import { useMultiSelect } from "@/hooks/useMultiSelect";
 import { api, type BulkActionResponse, type MediaGroup } from "@/lib/api";
 import { formatItemCount } from "@/lib/i18n";
@@ -56,9 +63,29 @@ export function SuggestionsPage() {
   const { language, t } = useSession();
   const queryClient = useQueryClient();
   const optimistic = useOptimisticModeration();
+  const { lastSnapshot } = useLiveStreamState();
   const search = suggestionsRoute.useSearch();
   const navigate = suggestionsRoute.useNavigate();
   const lastRefillKeyRef = useRef<string>("");
+  const baselineSuggestionsCountRef = useRef<number | null>(null);
+  const [newSuggestionsCount, setNewSuggestionsCount] = useState(0);
+
+  useEffect(() => {
+    const count = lastSnapshot?.suggestions_count;
+    if (typeof count !== "number") {
+      return;
+    }
+    if (baselineSuggestionsCountRef.current === null) {
+      baselineSuggestionsCountRef.current = count;
+      return;
+    }
+    if (count > baselineSuggestionsCountRef.current) {
+      setNewSuggestionsCount(
+        (prev) => prev + (count - baselineSuggestionsCountRef.current!),
+      );
+    }
+    baselineSuggestionsCountRef.current = count;
+  }, [lastSnapshot]);
 
   const query = useQuery({
     queryKey: ["suggestions", search.page, search.sort],
@@ -83,6 +110,20 @@ export function SuggestionsPage() {
   const visible = useMemo(
     () => getVisibleMediaGroups(query.data, optimistic, "suggestions"),
     [query.data, optimistic],
+  );
+
+  const dayGroups = useMemo(
+    () =>
+      groupFeedItemsByDay(
+        visible.items,
+        extractMediaGroupDate,
+        language,
+        {
+          today: t("today"),
+          yesterday: t("yesterday"),
+        },
+      ),
+    [language, t, visible.items],
   );
 
   const multiSelect = useMultiSelect(visible.items, getSuggestionGroupKey);
@@ -254,6 +295,17 @@ export function SuggestionsPage() {
     window.scrollTo({ top: 0, behavior: "auto" });
   };
 
+  const handleRefresh = () => {
+    setNewSuggestionsCount(0);
+    void query.refetch();
+  };
+
+  const handleLoadNewSuggestions = () => {
+    setNewSuggestionsCount(0);
+    void query.refetch();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   if (query.isLoading && !query.data) {
     return (
       <div>
@@ -302,7 +354,7 @@ export function SuggestionsPage() {
           <>
             <Button
               type="button"
-              variant={multiSelect.selectionMode ? "primary" : "outline"}
+              variant={multiSelect.selectionMode ? "primary" : "secondary"}
               size="sm"
               disabled={visible.items.length === 0 && !multiSelect.selectionMode}
               onClick={multiSelect.toggleSelectionMode}
@@ -315,11 +367,11 @@ export function SuggestionsPage() {
             {multiSelect.selectionMode && visible.items.length > 0 ? (
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 data-testid="header-select-all-button"
                 onClick={multiSelect.toggleSelectAll}
-                className="text-tg-link hover:bg-accent-soft hover:text-tg-link"
+                className="bg-accent-soft/80 text-tg-link hover:bg-accent-soft hover:text-tg-link"
               >
                 <CheckCheck className="h-4 w-4" aria-hidden="true" />
                 <span>
@@ -329,10 +381,10 @@ export function SuggestionsPage() {
             ) : null}
 
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={query.isFetching}
-              onClick={() => void query.refetch()}
+              onClick={handleRefresh}
             >
               <RefreshCw
                 className={cn(
@@ -357,30 +409,30 @@ export function SuggestionsPage() {
             <>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() => handleBulkAction("ok")}
-                className="rounded-full text-success-ink hover:bg-success-soft hover:text-success-ink"
+                className="rounded-full bg-success-soft/80 text-success-ink hover:bg-success-soft hover:text-success-ink"
               >
                 <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("sendToBatch")}</span>
               </Button>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() => handleBulkAction("schedule")}
-                className="rounded-full text-scheduled-ink hover:bg-scheduled-soft hover:text-scheduled-ink"
+                className="rounded-full bg-scheduled-soft/80 text-scheduled-ink hover:bg-scheduled-soft hover:text-scheduled-ink"
               >
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("schedule")}</span>
               </Button>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() => handleBulkAction("notok")}
-                className="rounded-full text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
+                className="rounded-full bg-danger-soft/80 text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("moveToTrash")}</span>
@@ -392,10 +444,14 @@ export function SuggestionsPage() {
         /* Floating Telegram Web A Liquid Glass sort bar */
         <section
           aria-label={t("sortOrder")}
-          className="mx-auto mt-2.5 flex w-full max-w-[680px] flex-wrap items-center justify-between gap-2"
+          className="mx-auto mt-2.5 flex w-full max-w-[680px] min-w-0 flex-wrap items-center justify-between gap-2"
         >
-          <Tabs value={search.sort} onValueChange={handleSortChange}>
-            <TabsList glass aria-label={t("sortOrder")} className="p-1">
+          <Tabs
+            value={search.sort}
+            onValueChange={handleSortChange}
+            className="max-w-full"
+          >
+            <TabsList glass aria-label={t("sortOrder")} className="max-w-full p-1">
               <TabsTrigger value="newest" className="rounded-full">
                 {t("newestFirst")}
               </TabsTrigger>
@@ -425,10 +481,10 @@ export function SuggestionsPage() {
             className="weba-glass-island rounded-[24px] border-transparent bg-surface/72"
             action={
               <Button
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 disabled={query.isFetching}
-                onClick={() => void query.refetch()}
+                onClick={handleRefresh}
               >
                 <RefreshCw
                   className={cn(
@@ -449,60 +505,86 @@ export function SuggestionsPage() {
                 : "opacity-100",
             )}
           >
-            {visible.items.map((group) => {
-              const groupKey = getSuggestionGroupKey(group);
-              return (
-                <MediaGroupCard
-                  key={groupKey}
-                  group={group}
-                  selectable
-                  selected={multiSelect.isSelected(groupKey)}
-                  selectionMode={multiSelect.selectionMode}
-                  onToggleSelect={(shiftKey) =>
-                    multiSelect.toggleSelect(groupKey, shiftKey)
-                  }
-                  onSaveCaption={(payload) => handleSaveCaption(group, payload)}
-                  actionsColumns={1}
-                  actions={
-                    <>
-                      <TelegramInlineRow columns={2}>
-                        <TelegramInlineButton
-                          tone="success"
-                          onClick={() => handleModerationAction(group, "ok")}
-                        >
-                          <Layers />
-                          <span className="truncate">{t("sendToBatch")}</span>
-                        </TelegramInlineButton>
-                        <TelegramInlineButton
-                          tone="scheduled"
-                          onClick={() => handleModerationAction(group, "schedule")}
-                        >
-                          <Clock />
-                          <span className="truncate">{t("schedule")}</span>
-                        </TelegramInlineButton>
-                      </TelegramInlineRow>
-                      <TelegramInlineRow columns={2}>
-                        <TelegramInlineButton
-                          tone="accent"
-                          externalGlyph
-                          onClick={() => handleModerationAction(group, "push")}
-                        >
-                          <Send />
-                          <span className="truncate">{t("pushNow")}</span>
-                        </TelegramInlineButton>
-                        <TelegramInlineButton
-                          tone="danger"
-                          onClick={() => handleModerationAction(group, "notok")}
-                        >
-                          <X />
-                          <span className="truncate">{t("reject")}</span>
-                        </TelegramInlineButton>
-                      </TelegramInlineRow>
-                    </>
-                  }
-                />
-              );
-            })}
+            {dayGroups.map((dayGroup) => (
+              <div key={dayGroup.key} className="flex flex-col gap-3.5">
+                {dayGroup.label ? (
+                  <TelegramDatePill
+                    sticky
+                    data-testid="suggestions-day-divider"
+                    stickyOffsetClassName={
+                      multiSelect.selectedCount > 0
+                        ? "top-[8rem] lg:top-[8.5rem]"
+                        : undefined
+                    }
+                  >
+                    {dayGroup.label}
+                  </TelegramDatePill>
+                ) : null}
+
+                {dayGroup.items.map(({ item: group }) => {
+                  const groupKey = getSuggestionGroupKey(group);
+                  return (
+                    <MediaGroupCard
+                      key={groupKey}
+                      group={group}
+                      selectable
+                      selected={multiSelect.isSelected(groupKey)}
+                      selectionMode={multiSelect.selectionMode}
+                      onToggleSelect={(shiftKey) =>
+                        multiSelect.toggleSelect(groupKey, shiftKey)
+                      }
+                      onSaveCaption={(payload) =>
+                        handleSaveCaption(group, payload)
+                      }
+                      actionsColumns={1}
+                      actions={
+                        <>
+                          <TelegramInlineRow columns={2}>
+                            <TelegramInlineButton
+                              tone="success"
+                              onClick={() => handleModerationAction(group, "ok")}
+                            >
+                              <Layers />
+                              <span className="truncate">{t("sendToBatch")}</span>
+                            </TelegramInlineButton>
+                            <TelegramInlineButton
+                              tone="scheduled"
+                              onClick={() =>
+                                handleModerationAction(group, "schedule")
+                              }
+                            >
+                              <Clock />
+                              <span className="truncate">{t("schedule")}</span>
+                            </TelegramInlineButton>
+                          </TelegramInlineRow>
+                          <TelegramInlineRow columns={2}>
+                            <TelegramInlineButton
+                              tone="accent"
+                              externalGlyph
+                              onClick={() =>
+                                handleModerationAction(group, "push")
+                              }
+                            >
+                              <Send />
+                              <span className="truncate">{t("pushNow")}</span>
+                            </TelegramInlineButton>
+                            <TelegramInlineButton
+                              tone="danger"
+                              onClick={() =>
+                                handleModerationAction(group, "notok")
+                              }
+                            >
+                              <X />
+                              <span className="truncate">{t("reject")}</span>
+                            </TelegramInlineButton>
+                          </TelegramInlineRow>
+                        </>
+                      }
+                    />
+                  );
+                })}
+              </div>
+            ))}
           </div>
         )}
 
@@ -513,6 +595,13 @@ export function SuggestionsPage() {
           className="weba-glass rounded-[22px] px-4 py-2.5"
         />
       </div>
+
+      <FeedScrollFab
+        newCount={newSuggestionsCount}
+        onAction={
+          newSuggestionsCount > 0 ? handleLoadNewSuggestions : undefined
+        }
+      />
     </div>
   );
 }

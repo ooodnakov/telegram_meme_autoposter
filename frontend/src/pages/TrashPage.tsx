@@ -10,6 +10,10 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  extractMediaGroupDate,
+  groupFeedItemsByDay,
+} from "@/components/media/feed-dates";
+import {
   MediaGroupCard,
   TelegramInlineButton,
 } from "@/components/media/MediaGroupCard";
@@ -31,6 +35,7 @@ import { buttonClasses } from "@/components/ui/button-styles";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/PageState";
 import { Pagination } from "@/components/ui/Pagination";
+import { TelegramDatePill } from "@/components/ui/TelegramInlineKeyboard";
 import { telegramInlineButtonClasses } from "@/components/ui/telegram-inline-styles";
 import { useMultiSelect } from "@/hooks/useMultiSelect";
 import { api, type MediaGroup } from "@/lib/api";
@@ -86,6 +91,26 @@ export function TrashPage() {
   const visible = useMemo(
     () => getVisibleMediaGroups(query.data, optimistic, "trash"),
     [query.data, optimistic],
+  );
+
+  const dayGroups = useMemo(
+    () =>
+      groupFeedItemsByDay(
+        visible.items,
+        (group) =>
+          extractMediaGroupDate(group, [
+            "trashed_at",
+            "timestamp",
+            "created_at",
+            "last_modified",
+          ]),
+        language,
+        {
+          today: t("today"),
+          yesterday: t("yesterday"),
+        },
+      ),
+    [language, t, visible.items],
   );
 
   const multiSelect = useMultiSelect(visible.items, getTrashGroupKey);
@@ -296,7 +321,7 @@ export function TrashPage() {
           <>
             <Button
               type="button"
-              variant={multiSelect.selectionMode ? "primary" : "outline"}
+              variant={multiSelect.selectionMode ? "primary" : "secondary"}
               size="sm"
               disabled={visible.items.length === 0 && !multiSelect.selectionMode}
               onClick={multiSelect.toggleSelectionMode}
@@ -309,11 +334,11 @@ export function TrashPage() {
             {multiSelect.selectionMode && visible.items.length > 0 ? (
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 data-testid="header-select-all-button"
                 onClick={multiSelect.toggleSelectAll}
-                className="text-tg-link hover:bg-accent-soft hover:text-tg-link"
+                className="bg-accent-soft/80 text-tg-link hover:bg-accent-soft hover:text-tg-link"
               >
                 <CheckCheck className="h-4 w-4" aria-hidden="true" />
                 <span>
@@ -323,7 +348,7 @@ export function TrashPage() {
             ) : null}
 
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={query.isFetching}
               onClick={() => void query.refetch()}
@@ -351,10 +376,10 @@ export function TrashPage() {
             <>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={handleBulkRestore}
-                className="rounded-full text-tg-link hover:bg-accent-soft hover:text-tg-link"
+                className="rounded-full bg-accent-soft/80 text-tg-link hover:bg-accent-soft hover:text-tg-link"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t("restore")}</span>
@@ -363,8 +388,8 @@ export function TrashPage() {
               <AlertDialog>
                 <AlertDialogTrigger
                   className={cn(
-                    buttonClasses({ variant: "outline", size: "sm" }),
-                    "rounded-full text-danger-ink hover:bg-danger-soft hover:text-danger-ink",
+                    buttonClasses({ variant: "ghost", size: "sm" }),
+                    "rounded-full bg-danger-soft/80 text-danger-ink hover:bg-danger-soft hover:text-danger-ink",
                   )}
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -411,85 +436,117 @@ export function TrashPage() {
           />
         ) : (
           <div className="flex flex-col gap-4">
-            {visible.items.map((group) => {
-              const groupKey = getTrashGroupKey(group);
-              const trashedAt = group.trashed_at ?? group.items[0]?.trashed_at ?? null;
-              const expiresAt = group.expires_at ?? group.items[0]?.expires_at ?? null;
+            {dayGroups.map((dayGroup) => (
+              <div key={dayGroup.key} className="flex flex-col gap-4">
+                {dayGroup.label ? (
+                  <TelegramDatePill
+                    sticky
+                    data-testid="trash-day-divider"
+                    stickyOffsetClassName={
+                      multiSelect.selectedCount > 0
+                        ? "top-[8rem] lg:top-[8.5rem]"
+                        : undefined
+                    }
+                  >
+                    {dayGroup.label}
+                  </TelegramDatePill>
+                ) : null}
 
-              return (
-                <MediaGroupCard
-                  key={groupKey}
-                  group={stripTrashTimestamps(group)}
-                  selectable
-                  selected={multiSelect.isSelected(groupKey)}
-                  selectionMode={multiSelect.selectionMode}
-                  onToggleSelect={(shiftKey) =>
-                    multiSelect.toggleSelect(groupKey, shiftKey)
-                  }
-                  scheduleInput={
-                    trashedAt || expiresAt ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {trashedAt ? (
-                          <Badge variant="muted" className="tabular-nums">
-                            <Clock3 className="h-3.5 w-3.5" />
-                            <span>
-                              {t("trashedAt", { time: formatDisplayDate(trashedAt) })}
-                            </span>
-                          </Badge>
-                        ) : null}
-                        {expiresAt ? (
-                          <Badge variant="warning" className="tabular-nums">
-                            <Clock3 className="h-3.5 w-3.5" />
-                            <span>
-                              {t("expiresAt", { time: formatDisplayDate(expiresAt) })}
-                            </span>
-                          </Badge>
-                        ) : null}
-                      </div>
-                    ) : null
-                  }
-                  actionsColumns={2}
-                  actions={
-                    <>
-                      <TelegramInlineButton
-                        tone="accent"
-                        onClick={() => handleRestore(group)}
-                      >
-                        <RotateCcw />
-                        <span className="truncate">{t("restore")}</span>
-                      </TelegramInlineButton>
+                {dayGroup.items.map(({ item: group }) => {
+                  const groupKey = getTrashGroupKey(group);
+                  const trashedAt =
+                    group.trashed_at ?? group.items[0]?.trashed_at ?? null;
+                  const expiresAt =
+                    group.expires_at ?? group.items[0]?.expires_at ?? null;
 
-                      <AlertDialog>
-                        <AlertDialogTrigger
-                          data-tone="danger"
-                          className={telegramInlineButtonClasses({ tone: "danger" })}
-                        >
-                          <Trash2 />
-                          <span className="truncate">{t("deleteForever")}</span>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>{t("deleteForeverTitle")}</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              {t("deleteForeverDescription")}
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
-                            <AlertDialogAction
-                              variant="danger"
-                              onClick={() => handleDeleteForever(group)}
+                  return (
+                    <MediaGroupCard
+                      key={groupKey}
+                      group={stripTrashTimestamps(group)}
+                      selectable
+                      selected={multiSelect.isSelected(groupKey)}
+                      selectionMode={multiSelect.selectionMode}
+                      onToggleSelect={(shiftKey) =>
+                        multiSelect.toggleSelect(groupKey, shiftKey)
+                      }
+                      scheduleInput={
+                        trashedAt || expiresAt ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {trashedAt ? (
+                              <Badge variant="muted" className="tabular-nums">
+                                <Clock3 className="h-3.5 w-3.5" />
+                                <span>
+                                  {t("trashedAt", {
+                                    time: formatDisplayDate(trashedAt),
+                                  })}
+                                </span>
+                              </Badge>
+                            ) : null}
+                            {expiresAt ? (
+                              <Badge variant="warning" className="tabular-nums">
+                                <Clock3 className="h-3.5 w-3.5" />
+                                <span>
+                                  {t("expiresAt", {
+                                    time: formatDisplayDate(expiresAt),
+                                  })}
+                                </span>
+                              </Badge>
+                            ) : null}
+                          </div>
+                        ) : null
+                      }
+                      actionsColumns={2}
+                      actions={
+                        <>
+                          <TelegramInlineButton
+                            tone="accent"
+                            onClick={() => handleRestore(group)}
+                          >
+                            <RotateCcw />
+                            <span className="truncate">{t("restore")}</span>
+                          </TelegramInlineButton>
+
+                          <AlertDialog>
+                            <AlertDialogTrigger
+                              data-tone="danger"
+                              className={telegramInlineButtonClasses({
+                                tone: "danger",
+                              })}
                             >
-                              {t("deleteForever")}
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
-                    </>
-                  }
-                />
-              );
-            })}
+                              <Trash2 />
+                              <span className="truncate">
+                                {t("deleteForever")}
+                              </span>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>
+                                  {t("deleteForeverTitle")}
+                                </AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  {t("deleteForeverDescription")}
+                                </AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>
+                                  {t("cancel")}
+                                </AlertDialogCancel>
+                                <AlertDialogAction
+                                  variant="danger"
+                                  onClick={() => handleDeleteForever(group)}
+                                >
+                                  {t("deleteForever")}
+                                </AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+                        </>
+                      }
+                    />
+                  );
+                })}
+              </div>
+            ))}
           </div>
         )}
 

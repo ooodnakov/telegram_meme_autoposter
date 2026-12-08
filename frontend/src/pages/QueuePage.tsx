@@ -28,6 +28,11 @@ import {
   CaptionEditor,
   type CaptionSavePayload,
 } from "@/components/media/CaptionEditor";
+import {
+  formatBubbleClockTime,
+  formatFeedDateDivider,
+  toLocalDayKey,
+} from "@/components/media/feed-dates";
 import { HoverPreviewVideo } from "@/components/media/HoverPreviewVideo";
 import { MediaLightbox } from "@/components/media/MediaLightbox";
 import { Badge } from "@/components/ui/Badge";
@@ -125,69 +130,12 @@ function formatRelativeTime(
   }
 }
 
-function toLocalDayKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function formatShortClockTime(value: string): string {
   const parsed = parseDateTimeValue(value);
   if (!parsed) {
     return formatDisplayDate(value);
   }
-  const hours = String(parsed.getHours()).padStart(2, "0");
-  const minutes = String(parsed.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
-}
-
-function formatTomorrowLabel(language: SupportedLanguage): string {
-  const locale = language === "ru" ? "ru-RU" : "en-US";
-  try {
-    const raw = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(
-      1,
-      "day",
-    );
-    return raw.charAt(0).toUpperCase() + raw.slice(1);
-  } catch {
-    return language === "ru" ? "Завтра" : "Tomorrow";
-  }
-}
-
-function formatDayDividerLabel(
-  date: Date,
-  language: SupportedLanguage,
-  t: (key: TranslationKey) => string,
-): string {
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const targetStart = new Date(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate(),
-  );
-  const diffDays = Math.round(
-    (targetStart.getTime() - todayStart.getTime()) / 86_400_000,
-  );
-
-  if (diffDays === 0) {
-    return t("today");
-  }
-  if (diffDays === 1) {
-    return formatTomorrowLabel(language);
-  }
-  if (diffDays === -1) {
-    return t("yesterday");
-  }
-
-  const locale = language === "ru" ? "ru-RU" : "en-US";
-  const sameYear = date.getFullYear() === now.getFullYear();
-  return new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "long",
-    ...(sameYear ? {} : { year: "numeric" }),
-  }).format(date);
+  return formatBubbleClockTime(parsed);
 }
 
 interface QueueDayGroup {
@@ -202,8 +150,10 @@ function groupQueueItemsByDay(
   t: (key: TranslationKey) => string,
 ): QueueDayGroup[] {
   const sorted = [...items].sort((a, b) => {
-    const tsA = parseDateTimeValue(a.scheduled_at)?.getTime() ?? Number.POSITIVE_INFINITY;
-    const tsB = parseDateTimeValue(b.scheduled_at)?.getTime() ?? Number.POSITIVE_INFINITY;
+    const tsA =
+      parseDateTimeValue(a.scheduled_at)?.getTime() ?? Number.POSITIVE_INFINITY;
+    const tsB =
+      parseDateTimeValue(b.scheduled_at)?.getTime() ?? Number.POSITIVE_INFINITY;
     return tsA - tsB;
   });
 
@@ -217,7 +167,12 @@ function groupQueueItemsByDay(
     if (!group) {
       group = {
         dayKey,
-        label: parsed ? formatDayDividerLabel(parsed, language, t) : t("scheduledMessages"),
+        label: parsed
+          ? formatFeedDateDivider(parsed, language, {
+              today: t("today"),
+              yesterday: t("yesterday"),
+            })
+          : t("scheduledMessages"),
         items: [],
       };
       byKey.set(dayKey, group);
@@ -316,19 +271,19 @@ function QueueRow({
           className="self-end"
         />
 
-        {/* Authentic Telegram Web A 16px Borderless Scheduled Media Message Bubble */}
+        {/* Authentic Telegram Web A 15px Borderless Scheduled Media Message Bubble */}
         <div className="relative min-w-0 max-w-[440px] flex-1">
           <TelegramBubbleTail />
           <div
             className={cn(
-              "tg-bubble tg-bubble-with-tail !border-0 relative z-[2] flex flex-1 flex-col overflow-hidden !rounded-[16px] !rounded-bl-none shadow-[var(--tg-bubble-shadow)]",
+              "tg-bubble tg-bubble-with-tail !border-0 relative z-[2] flex flex-1 flex-col overflow-hidden !rounded-[15px] !rounded-bl-none shadow-[var(--tg-bubble-shadow)]",
               isDragOver && "ring-2 ring-[#3390EC] dark:ring-[#8774E1]",
             )}
           >
             {/* TOP Header INSIDE bubble ABOVE media */}
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-2 pb-1.5 text-[12.5px] leading-4">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-1.5 text-[13px] leading-[17px]">
               {item.source ? (
-                <span className="inline-flex max-w-full min-w-0 items-center gap-1 font-semibold text-tg-link">
+                <span className="inline-flex max-w-full min-w-0 items-center gap-1 border-l-2 border-[var(--tg-link)]/70 pl-2 font-semibold text-tg-link">
                   <Forward
                     className="h-3.5 w-3.5 shrink-0 opacity-85"
                     aria-hidden="true"
@@ -917,7 +872,7 @@ export function QueuePage() {
         description={description}
         actions={
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             disabled={query.isFetching}
             onClick={() => void query.refetch()}
@@ -969,38 +924,41 @@ export function QueuePage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex max-w-full flex-wrap items-center gap-1.5">
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={pauseMutation.isPending}
               onClick={() =>
                 pauseMutation.mutate({ paused: true, duration_hours: 2 })
               }
+              className="bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
             >
               <Pause className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t("pause2h")}</span>
             </Button>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={pauseMutation.isPending}
               onClick={() =>
                 pauseMutation.mutate({ paused: true, until_tomorrow: true })
               }
+              className="bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
             >
               <span>{t("pauseUntilTomorrow")}</span>
             </Button>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={pauseMutation.isPending}
               onClick={() =>
                 pauseMutation.mutate({ paused: true, indefinite: true })
               }
+              className="bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
             >
               <span>{t("pauseIndefinite")}</span>
             </Button>
@@ -1032,77 +990,85 @@ export function QueuePage() {
           />
         ) : (
           <div className="flex flex-col gap-4">
-            {dayGroups.flatMap((dayGroup, groupIndex) => [
+            {dayGroups.map((dayGroup, groupIndex) => (
               <div
-                key={`day:${dayGroup.dayKey}`}
-                data-testid="queue-day-divider"
-                className={cn(groupIndex > 0 && "pt-1.5")}
+                key={groupIndex}
+                className={cn("flex flex-col gap-4", groupIndex > 0 && "pt-1")}
               >
-                <TelegramDatePill>{dayGroup.label}</TelegramDatePill>
-              </div>,
-              ...dayGroup.items.map((item) => {
-                const draftValue = drafts[item.path] ?? item.scheduled_at;
-                const normalizedDraft = normalizeScheduledAtForApi(draftValue);
-                const normalizedOriginal = normalizeScheduledAtForApi(
-                  item.scheduled_at,
-                );
-                const canSave =
-                  Boolean(normalizedDraft) &&
-                  normalizedDraft !== normalizedOriginal;
-                const flatIdx = itemIndexByPath.get(item.path) ?? 0;
+                <TelegramDatePill
+                  key={dayGroup.dayKey}
+                  sticky
+                  data-testid="queue-day-divider"
+                >
+                  {dayGroup.label}
+                </TelegramDatePill>
 
-                return (
-                  <QueueRow
-                    key={item.path}
-                    item={item}
-                    draftValue={draftValue}
-                    canSave={canSave}
-                    canMoveUp={flatIdx > 0}
-                    canMoveDown={flatIdx < orderedItems.length - 1}
-                    isReordering={reorderMutation.isPending}
-                    isDragging={draggedPath === item.path}
-                    isDragOver={
-                      dragOverPath === item.path && draggedPath !== item.path
-                    }
-                    onMoveUp={() => handleMoveByOffset(item.path, -1)}
-                    onMoveDown={() => handleMoveByOffset(item.path, 1)}
-                    onDragStart={() => setDraggedPath(item.path)}
-                    onDragOver={(event) => {
-                      event.preventDefault();
-                      if (draggedPath && draggedPath !== item.path) {
-                        setDragOverPath(item.path);
+                {dayGroup.items.map((item) => {
+                  const draftValue = drafts[item.path] ?? item.scheduled_at;
+                  const normalizedDraft = normalizeScheduledAtForApi(draftValue);
+                  const normalizedOriginal = normalizeScheduledAtForApi(
+                    item.scheduled_at,
+                  );
+                  const canSave =
+                    Boolean(normalizedDraft) &&
+                    normalizedDraft !== normalizedOriginal;
+                  const flatIdx = itemIndexByPath.get(item.path) ?? 0;
+
+                  return (
+                    <QueueRow
+                      key={item.path}
+                      item={item}
+                      draftValue={draftValue}
+                      canSave={canSave}
+                      canMoveUp={flatIdx > 0}
+                      canMoveDown={flatIdx < orderedItems.length - 1}
+                      isReordering={reorderMutation.isPending}
+                      isDragging={draggedPath === item.path}
+                      isDragOver={
+                        dragOverPath === item.path && draggedPath !== item.path
                       }
-                    }}
-                    onDrop={(event) => {
-                      event.preventDefault();
-                      handleDropOnPath(item.path);
-                    }}
-                    onDragEnd={() => {
-                      setDraggedPath(null);
-                      setDragOverPath(null);
-                    }}
-                    onDraftChange={(nextIso) =>
-                      setDrafts((current) => ({
-                        ...current,
-                        [item.path]: nextIso,
-                      }))
-                    }
-                    onSave={() => {
-                      if (
-                        !normalizedDraft ||
-                        normalizedDraft === normalizedOriginal
-                      ) {
-                        return;
+                      onMoveUp={() => handleMoveByOffset(item.path, -1)}
+                      onMoveDown={() => handleMoveByOffset(item.path, 1)}
+                      onDragStart={() => setDraggedPath(item.path)}
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        if (draggedPath && draggedPath !== item.path) {
+                          setDragOverPath(item.path);
+                        }
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        handleDropOnPath(item.path);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedPath(null);
+                        setDragOverPath(null);
+                      }}
+                      onDraftChange={(nextIso) =>
+                        setDrafts((current) => ({
+                          ...current,
+                          [item.path]: nextIso,
+                        }))
                       }
-                      handleSave(item, normalizedDraft);
-                    }}
-                    onUnschedule={() => handleUnschedule(item)}
-                    onOpenPreview={() => setPreviewItem(item)}
-                    onSaveCaption={(payload) => handleSaveCaption(item, payload)}
-                  />
-                );
-              }),
-            ])}
+                      onSave={() => {
+                        if (
+                          !normalizedDraft ||
+                          normalizedDraft === normalizedOriginal
+                        ) {
+                          return;
+                        }
+                        handleSave(item, normalizedDraft);
+                      }}
+                      onUnschedule={() => handleUnschedule(item)}
+                      onOpenPreview={() => setPreviewItem(item)}
+                      onSaveCaption={(payload) =>
+                        handleSaveCaption(item, payload)
+                      }
+                    />
+                  );
+                })}
+              </div>
+            ))}
           </div>
         )}
 

@@ -249,7 +249,7 @@ export function SwipeReviewPage() {
         className="hidden lg:flex"
         actions={
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             disabled={isRefreshing}
             onClick={handleRefresh}
@@ -268,7 +268,7 @@ export function SwipeReviewPage() {
       {/* Floating Telegram Web A Liquid Glass source switcher row */}
       <section
         aria-label={t("reviewDeck")}
-        className="mx-auto mt-2 flex w-full max-w-2xl items-center justify-between gap-2"
+        className="mx-auto mt-2 flex w-full max-w-2xl min-w-0 items-center justify-between gap-2"
       >
         <Tabs
           value={sourceTab}
@@ -277,12 +277,12 @@ export function SwipeReviewPage() {
               setSourceTab(nextValue);
             }
           }}
-          className="min-w-0 flex-1 sm:flex-initial"
+          className="min-w-0 max-w-full flex-1 sm:flex-initial"
         >
           <TabsList
             glass
             aria-label={t("reviewDeck")}
-            className="flex w-full p-1 sm:inline-flex sm:w-auto"
+            className="flex w-full max-w-full p-1 sm:inline-flex sm:w-auto"
           >
             <TabsTrigger
               value="posts"

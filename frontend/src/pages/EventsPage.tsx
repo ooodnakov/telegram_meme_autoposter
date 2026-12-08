@@ -208,7 +208,7 @@ export function EventsPage() {
             ) : null}
 
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={query.isFetching}
               onClick={() => void query.refetch()}
@@ -227,10 +227,10 @@ export function EventsPage() {
               <AlertDialogTrigger
                 disabled={resetMutation.isPending}
                 className={buttonClasses({
-                  variant: "outline",
+                  variant: "ghost",
                   size: "sm",
                   className:
-                    "text-danger-ink hover:border-transparent hover:bg-danger-soft",
+                    "bg-danger-soft/80 text-danger-ink hover:bg-danger-soft hover:text-danger-ink",
                 })}
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -264,10 +264,10 @@ export function EventsPage() {
       {/* Floating Telegram Web A Liquid Glass search & origin filter island */}
       <section
         aria-label={t("search")}
-        className="weba-glass mx-auto mt-2.5 flex w-full max-w-[680px] flex-col gap-2 rounded-[22px] p-2.5 sm:p-3"
+        className="weba-glass mx-auto mt-2.5 flex w-full max-w-[680px] min-w-0 flex-col gap-2 rounded-[22px] p-2.5 sm:p-3"
       >
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_188px]">
-          <div className="relative flex items-center rounded-full border border-transparent bg-black/[0.05] px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface dark:bg-white/[0.07] dark:focus-within:bg-surface">
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_188px]">
+          <div className="relative flex min-w-0 items-center rounded-full border border-transparent bg-black/[0.05] px-3 transition-colors duration-150 focus-within:border-accent focus-within:bg-surface dark:bg-white/[0.07] dark:focus-within:bg-surface">
             <label htmlFor="events-search-input" className="sr-only">
               {t("search")}
             </label>

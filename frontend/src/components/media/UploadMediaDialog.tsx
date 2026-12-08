@@ -260,7 +260,7 @@ export function UploadMediaDialog({
                   <div className="flex items-center gap-1.5">
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="secondary"
                       size="sm"
                       disabled={uploadMutation.isPending}
                       onClick={() => fileInputRef.current?.click()}

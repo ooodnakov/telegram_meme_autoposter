@@ -31,6 +31,10 @@ import {
   Send,
   X,
 } from "lucide-react";
+import {
+  extractMediaGroupTimestamp,
+  formatBubbleClockTime,
+} from "@/components/media/feed-dates";
 import { MediaLightbox } from "@/components/media/MediaLightbox";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/PageState";
@@ -39,6 +43,7 @@ import {
   TelegramInlineButton,
 } from "@/components/ui/TelegramInlineKeyboard";
 import type { MediaGroup } from "@/lib/api";
+import { formatDisplayDate } from "@/lib/datetime";
 import { formatItemCount } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/SessionProvider";
@@ -525,7 +530,7 @@ export function SwipeDeck({
             emptyAction ??
             (onRefresh ? (
               <Button
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 disabled={isRefreshing}
                 onClick={onRefresh}
@@ -545,11 +550,20 @@ export function SwipeDeck({
     );
   }
 
-  const caption =
+  const caption = (
     activeGroup.caption ||
     activeItem?.caption ||
     activeItems[0]?.caption ||
-    "";
+    ""
+  ).trim();
+  const activeTimestamp = extractMediaGroupTimestamp(activeGroup);
+  const shortTime = activeTimestamp
+    ? formatBubbleClockTime(activeTimestamp.date)
+    : null;
+  const countLabel = formatItemCount(activeGroup.count, language);
+  const isShortInlineCaption = Boolean(
+    caption && caption.length <= 42 && !caption.includes("\n"),
+  );
   const submitter = activeGroup.submitter;
   const shouldShowSubmitter = Boolean(
     submitter &&
@@ -583,7 +597,7 @@ export function SwipeDeck({
               y: nextCardY,
               opacity: nextCardOpacity,
             }}
-            className="tg-bubble pointer-events-none absolute inset-x-2 top-0 bottom-0 z-0 overflow-hidden !rounded-[15px]"
+            className="tg-bubble !border-0 pointer-events-none absolute inset-x-2 top-0 bottom-0 z-0 overflow-hidden !rounded-[15px]"
           >
             <div className="flex h-full flex-col">
               <div className="relative h-[clamp(220px,42dvh,380px)] w-full overflow-hidden bg-black/[0.05] dark:bg-black/30 lg:h-[min(54vh,500px)]">
@@ -623,29 +637,37 @@ export function SwipeDeck({
           onPointerCancel={handleCardPointerCancel}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
-          className="tg-bubble relative z-10 flex cursor-grab flex-col overflow-hidden !rounded-[15px] text-text touch-none active:cursor-grabbing"
+          className="tg-bubble !border-0 relative z-10 flex cursor-grab flex-col overflow-hidden !rounded-[15px] text-text touch-none active:cursor-grabbing"
         >
-          {/* Telegram blue forwarded / suggestion header */}
+          {/* Authentic Telegram Web A forwarded / suggestion header */}
           {hasBubbleHeader ? (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-3.5 py-2 text-[12.5px] leading-4">
-              {activeGroup.source ? (
-                <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-semibold text-tg-link">
-                  <Forward className="h-3.5 w-3.5 shrink-0 opacity-85" />
-                  <span className="truncate">
-                    {t("forwardedFrom", { source: activeGroup.source })}
+            <div className="px-3 py-1.5">
+              <div
+                className={cn(
+                  "flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] leading-[17px]",
+                  activeGroup.source &&
+                    "border-l-2 border-[var(--tg-link)]/70 pl-2",
+                )}
+              >
+                {activeGroup.source ? (
+                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-semibold text-tg-link">
+                    <Forward className="h-3.5 w-3.5 shrink-0 opacity-85" />
+                    <span className="truncate">
+                      {t("forwardedFrom", { source: activeGroup.source })}
+                    </span>
                   </span>
-                </span>
-              ) : null}
-              {shouldShowSubmitter && submitter ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] font-medium text-tg-link">
-                  {t("suggestedBy")}:{" "}
-                  {submitter.is_admin && submitter.source
-                    ? `${submitter.source} (${t("admin")})`
-                    : submitter.user_id
-                      ? t("userId", { id: submitter.user_id })
-                      : submitter.source || t("unknown")}
-                </span>
-              ) : null}
+                ) : null}
+                {shouldShowSubmitter && submitter ? (
+                  <span className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-tg-link">
+                    {t("suggestedBy")}:{" "}
+                    {submitter.is_admin && submitter.source
+                      ? `${submitter.source} (${t("admin")})`
+                      : submitter.user_id
+                        ? t("userId", { id: submitter.user_id })
+                        : submitter.source || t("unknown")}
+                  </span>
+                ) : null}
+              </div>
             </div>
           ) : null}
 
@@ -704,11 +726,30 @@ export function SwipeDeck({
 
             {/* Top-right album counter */}
             {activeItems.length > 1 ? (
-              <span className="pointer-events-none absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-xs font-medium text-white tabular-nums backdrop-blur-sm">
+              <span className="pointer-events-none absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 rounded-full bg-black/48 px-2 py-0.5 text-xs font-medium text-white tabular-nums backdrop-blur-sm">
                 <Images className="h-3.5 w-3.5" />
                 <span>
                   {safeItemIndex + 1} / {activeItems.length}
                 </span>
+              </span>
+            ) : null}
+
+            {/* Authentic Telegram Web A overlaid MessageMeta pill for captionless swipe cards */}
+            {!caption ? (
+              <span
+                data-testid="swipe-media-meta-overlay"
+                className="pointer-events-none absolute right-2 bottom-2 z-20 inline-flex items-center gap-1 rounded-full bg-black/48 px-1.5 py-0.5 text-[11px] leading-[15px] font-medium text-white tabular-nums backdrop-blur-sm"
+              >
+                <span>{countLabel}</span>
+                {shortTime ? (
+                  <time
+                    dateTime={activeTimestamp?.raw}
+                    title={formatDisplayDate(activeTimestamp?.raw)}
+                  >
+                    {shortTime}
+                  </time>
+                ) : null}
+                <CheckCheck aria-hidden="true" className="h-3 w-3 shrink-0" />
               </span>
             ) : null}
 
@@ -796,31 +837,60 @@ export function SwipeDeck({
             </div>
           ) : null}
 
-          {/* Telegram message caption & bottom-right stamp */}
-          <div className="space-y-1 px-3.5 py-2.5">
-            {caption ? (
-              <p className="line-clamp-2 break-words text-[13.5px] leading-[1.4] text-text sm:line-clamp-3 sm:text-[14px]">
-                {caption}
-              </p>
-            ) : (
-              <p className="text-xs text-text-secondary">{t("noCaption")}</p>
-            )}
-
-            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11.5px] leading-4 text-text-secondary tabular-nums">
-              {activeItem?.name ? (
-                <code className="max-w-[200px] truncate rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
-                  {activeItem.name}
-                </code>
-              ) : null}
-              <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
-                <span>{formatItemCount(activeGroup.count, language)}</span>
-                <CheckCheck
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0 text-tg-link/80"
-                />
-              </span>
+          {/* Telegram message caption & bottom-right stamp (omitted when captionless; meta overlays media directly) */}
+          {caption ? (
+            <div className="px-3 py-2">
+              {isShortInlineCaption ? (
+                <div className="flex flex-wrap items-end justify-between gap-x-2.5 gap-y-0.5">
+                  <p className="min-w-0 line-clamp-2 break-words text-[14px] leading-[1.35] text-text sm:line-clamp-3 sm:text-[14.5px]">
+                    {caption}
+                  </p>
+                  <span
+                    data-testid="swipe-media-meta-inline"
+                    className="ml-auto inline-flex shrink-0 items-center gap-1 self-end text-[11px] leading-[15px] text-text-secondary tabular-nums"
+                  >
+                    <span>{countLabel}</span>
+                    {shortTime ? (
+                      <time
+                        dateTime={activeTimestamp?.raw}
+                        title={formatDisplayDate(activeTimestamp?.raw)}
+                      >
+                        {shortTime}
+                      </time>
+                    ) : null}
+                    <CheckCheck
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 shrink-0 text-tg-link/80"
+                    />
+                  </span>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <p className="line-clamp-2 break-words text-[14px] leading-[1.35] text-text sm:line-clamp-3 sm:text-[14.5px]">
+                    {caption}
+                  </p>
+                  <div
+                    data-testid="swipe-media-meta-inline"
+                    className="flex items-center justify-end gap-1 text-[11px] leading-[15px] text-text-secondary tabular-nums"
+                  >
+                    <span>{countLabel}</span>
+                    {shortTime ? (
+                      <time
+                        dateTime={activeTimestamp?.raw}
+                        title={formatDisplayDate(activeTimestamp?.raw)}
+                      >
+                        {shortTime}
+                      </time>
+                    ) : null}
+                    <CheckCheck
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 shrink-0 text-tg-link/80"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
+          ) : null}
         </motion.div>
 
         {/* Non-blocking fly-out visual ghosts so swipes animate ~150ms without delaying the next card */}
@@ -847,7 +917,7 @@ export function SwipeDeck({
                 ease: [0.23, 1, 0.32, 1],
               }}
               onAnimationComplete={() => removeExitingCard(ghost.id)}
-              className="tg-bubble pointer-events-none absolute inset-0 z-20 flex flex-col overflow-hidden !rounded-[15px]"
+              className="tg-bubble !border-0 pointer-events-none absolute inset-0 z-20 flex flex-col overflow-hidden !rounded-[15px]"
             >
               <div className="relative h-[clamp(220px,42dvh,380px)] w-full overflow-hidden bg-black/[0.05] dark:bg-black/30 lg:h-[min(54vh,500px)]">
                 {ghost.previewUrl ? (

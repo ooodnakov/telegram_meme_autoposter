@@ -12,6 +12,10 @@ import {
   CaptionEditor,
   type CaptionSavePayload,
 } from "@/components/media/CaptionEditor";
+import {
+  extractMediaGroupTimestamp,
+  formatBubbleClockTime,
+} from "@/components/media/feed-dates";
 import { HoverPreviewVideo } from "@/components/media/HoverPreviewVideo";
 import { MediaLightbox } from "@/components/media/MediaLightbox";
 import { TelegramAvatar } from "@/components/ui/TelegramAvatar";
@@ -143,10 +147,22 @@ export const MediaGroupCard = memo(function MediaGroupCard({
     : null;
 
   const countLabel = formatItemCount(group.count, language);
+  const groupTimestamp = extractMediaGroupTimestamp(group);
+  const shortTime = groupTimestamp
+    ? formatBubbleClockTime(groupTimestamp.date)
+    : null;
+  const isCaptionlessMedia = !hasBottomBody;
   const isCaptionlessVideo =
-    !hasBottomBody && !isPureImageMosaic && activeItem?.kind === "video";
-  const isCaptionlessImage =
-    !hasBottomBody && (isPureImageMosaic || activeItem?.kind !== "video");
+    isCaptionlessMedia && !isPureImageMosaic && activeItem?.kind === "video";
+  const isCaptionlessImage = isCaptionlessMedia && !isCaptionlessVideo;
+  const isShortInlineCaption = Boolean(
+    caption &&
+      !isEditingCaption &&
+      !hasTrashMeta &&
+      !scheduleInput &&
+      caption.length <= 42 &&
+      !caption.includes("\n"),
+  );
 
   const initialIncludeAttribution =
     group.include_attribution ?? items[0]?.include_attribution ?? true;
@@ -288,8 +304,8 @@ export const MediaGroupCard = memo(function MediaGroupCard({
       className={cn(
         "tg-bubble !border-0 relative z-[2] flex flex-1 flex-col overflow-hidden shadow-[var(--tg-bubble-shadow)] transition-shadow duration-150",
         showBubbleTail
-          ? "tg-bubble-with-tail !rounded-[16px] !rounded-bl-none"
-          : "!rounded-[16px]",
+          ? "tg-bubble-with-tail !rounded-[15px] !rounded-bl-none"
+          : "!rounded-[15px]",
         isHorizontal && "md:flex-row",
         focused
           ? "ring-2 ring-[#3390EC] dark:ring-[#8774E1]"
@@ -298,38 +314,45 @@ export const MediaGroupCard = memo(function MediaGroupCard({
             : undefined,
       )}
     >
-      {/* TOP Header INSIDE bubble ABOVE media (authentic Telegram Forwarded / Submitter position) */}
+      {/* TOP Header INSIDE bubble ABOVE media (authentic Telegram Web A Forwarded / Submitter header) */}
       {hasTopHeader && !isHorizontal ? (
-        <div className="space-y-0.5 px-3 pt-2 pb-1.5">
-          {shouldShowSubmitter && submitter && submitterLabel ? (
-            <div className="flex items-center gap-1.5 text-[12.5px] leading-4 font-semibold text-tg-link">
-              <span className="truncate">
-                {submitter.is_suggestion
-                  ? `${t("suggestions")} · ${submitterLabel}`
-                  : submitterLabel}
-              </span>
-            </div>
-          ) : null}
+        <div className="px-3 py-1.5">
+          <div
+            className={cn(
+              "space-y-0.5",
+              group.source && "border-l-2 border-[var(--tg-link)]/70 pl-2",
+            )}
+          >
+            {shouldShowSubmitter && submitter && submitterLabel ? (
+              <div className="flex items-center gap-1.5 text-[13px] leading-[17px] font-semibold text-tg-link">
+                <span className="truncate">
+                  {submitter.is_suggestion
+                    ? `${t("suggestions")} · ${submitterLabel}`
+                    : submitterLabel}
+                </span>
+              </div>
+            ) : null}
 
-          {group.source ? (
-            <div className="inline-flex max-w-full min-w-0 items-center gap-1 text-[12.5px] leading-4 font-semibold text-tg-link">
-              <Forward
-                className="h-3.5 w-3.5 shrink-0 opacity-85"
-                aria-hidden="true"
-              />
-              <span className="truncate">
-                {t("forwardedFrom", { source: group.source })}
-              </span>
-            </div>
-          ) : null}
+            {group.source ? (
+              <div className="inline-flex max-w-full min-w-0 items-center gap-1 text-[13px] leading-[17px] font-semibold text-tg-link">
+                <Forward
+                  className="h-3.5 w-3.5 shrink-0 opacity-85"
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  {t("forwardedFrom", { source: group.source })}
+                </span>
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
-      {/* Flush edge-to-edge media preview region */}
+      {/* Flush edge-to-edge borderless media preview region */}
       <div
         className={cn(
-          "flex flex-col bg-black/[0.05] dark:bg-black/30",
-          !hasTopHeader && !isHorizontal && "rounded-t-[16px] overflow-hidden",
+          "flex flex-col bg-black/[0.04] dark:bg-black/30",
+          !hasTopHeader && !isHorizontal && "rounded-t-[15px] overflow-hidden",
           isHorizontal
             ? "md:w-72 md:shrink-0 md:border-r md:border-border lg:w-80"
             : "w-full",
@@ -447,23 +470,15 @@ export const MediaGroupCard = memo(function MediaGroupCard({
               </div>
             )}
 
-            {/* Top-right album counter (and captionless video count stamp so native video controls stay unobstructed) */}
-            {(isAlbum && !isPureImageMosaic) || isCaptionlessVideo ? (
+            {/* Top-right album counter for mixed/video carousels */}
+            {isAlbum && !isPureImageMosaic ? (
               <div className="pointer-events-none absolute top-2 right-2 flex items-center gap-1.5">
-                {isAlbum && !isPureImageMosaic ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-xs">
-                    <Images className="h-3 w-3" aria-hidden="true" />
-                    <span>
-                      {safeIndex + 1}/{items.length}
-                    </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-black/48 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums backdrop-blur-sm">
+                  <Images className="h-3 w-3" aria-hidden="true" />
+                  <span>
+                    {safeIndex + 1}/{items.length}
                   </span>
-                ) : null}
-                {isCaptionlessVideo ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-xs">
-                    <span>{countLabel}</span>
-                    <CheckCheck aria-hidden="true" className="h-3 w-3 shrink-0" />
-                  </span>
-                ) : null}
+                </span>
               </div>
             ) : null}
 
@@ -478,16 +493,27 @@ export const MediaGroupCard = memo(function MediaGroupCard({
                   event.stopPropagation();
                   setIsEditingCaption(true);
                 }}
-                className="tap-pressable absolute bottom-2 left-2 z-20 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/50 text-white/90 opacity-80 shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-sm transition-[opacity,background-color] duration-150 group-hover/card:opacity-100 hover:bg-black/72 hover:text-white hover:opacity-100 focus-visible:opacity-100"
+                className="tap-pressable absolute bottom-2 left-2 z-20 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/48 text-white/90 opacity-80 backdrop-blur-sm transition-[opacity,background-color] duration-150 group-hover/card:opacity-100 hover:bg-black/68 hover:text-white hover:opacity-100 focus-visible:opacity-100"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             ) : null}
 
-            {/* Authentic Telegram captionless floating count/check pill in bottom-right of image */}
-            {isCaptionlessImage ? (
-              <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] leading-4 font-medium text-white tabular-nums shadow-[0_1px_2px_rgba(0,0,0,0.2)] backdrop-blur-xs">
+            {/* Authentic Telegram Web A overlaid MessageMeta pill in bottom-right corner of captionless media */}
+            {isCaptionlessMedia ? (
+              <span
+                data-testid="media-meta-overlay"
+                className="pointer-events-none absolute right-2 bottom-2 z-10 inline-flex items-center gap-1 rounded-full bg-black/48 px-1.5 py-0.5 text-[11px] leading-[15px] font-medium text-white tabular-nums backdrop-blur-sm"
+              >
                 <span>{countLabel}</span>
+                {shortTime ? (
+                  <time
+                    dateTime={groupTimestamp?.raw}
+                    title={formatDisplayDate(groupTimestamp?.raw)}
+                  >
+                    {shortTime}
+                  </time>
+                ) : null}
                 <CheckCheck aria-hidden="true" className="h-3 w-3 shrink-0" />
               </span>
             ) : null}
@@ -538,10 +564,15 @@ export const MediaGroupCard = memo(function MediaGroupCard({
 
       {/* Message Bubble Footer Body (only rendered when caption, editor, meta, scheduleInput, or list header exists) */}
       {hasBottomBody || (isHorizontal && hasTopHeader) ? (
-        <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5 px-3 py-2">
+        <div className="flex min-w-0 flex-1 flex-col justify-between gap-1 px-3 py-2">
           <div className="space-y-1.5">
             {isHorizontal && hasTopHeader ? (
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] leading-4">
+              <div
+                className={cn(
+                  "flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-[17px]",
+                  group.source && "border-l-2 border-[var(--tg-link)]/70 pl-2",
+                )}
+              >
                 {group.source ? (
                   <span className="inline-flex max-w-full min-w-0 items-center gap-1 font-semibold text-tg-link">
                     <Forward
@@ -571,10 +602,42 @@ export const MediaGroupCard = memo(function MediaGroupCard({
                 onSave={handleSaveCaption}
                 onCancel={() => setIsEditingCaption(false)}
               />
+            ) : isShortInlineCaption ? (
+              <div className="flex flex-wrap items-end justify-between gap-x-2.5 gap-y-0.5">
+                <p
+                  className={cn(
+                    "min-w-0 break-words text-[14.5px] leading-[1.35] text-text",
+                    isGrid ? "line-clamp-3" : "whitespace-pre-line",
+                  )}
+                >
+                  {caption}
+                </p>
+                <div
+                  data-testid="media-meta-inline"
+                  className="ml-auto inline-flex shrink-0 items-center gap-1 self-end text-[11px] leading-[15px] text-text-secondary tabular-nums"
+                >
+                  {renderEditTriggerInline()}
+                  <span className="inline-flex items-center gap-1">
+                    <span>{countLabel}</span>
+                    {shortTime ? (
+                      <time
+                        dateTime={groupTimestamp?.raw}
+                        title={formatDisplayDate(groupTimestamp?.raw)}
+                      >
+                        {shortTime}
+                      </time>
+                    ) : null}
+                    <CheckCheck
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 shrink-0 text-tg-link/80"
+                    />
+                  </span>
+                </div>
+              </div>
             ) : caption ? (
               <p
                 className={cn(
-                  "break-words text-[14px] leading-[1.4] text-text",
+                  "break-words text-[14.5px] leading-[1.35] text-text",
                   isGrid ? "line-clamp-3" : "whitespace-pre-line",
                 )}
               >
@@ -586,33 +649,46 @@ export const MediaGroupCard = memo(function MediaGroupCard({
           </div>
 
           {/* Bottom-right Telegram message metadata stamp */}
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-[11px] leading-4 text-text-secondary tabular-nums">
-            {hasTrashMeta ? (
-              <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-text-secondary">
-                {group.trashed_at ? (
-                  <span>
-                    {t("trashedAt", { time: formatDisplayDate(group.trashed_at) })}
-                  </span>
-                ) : null}
-                {group.expires_at ? (
-                  <span>
-                    {t("expiresAt", { time: formatDisplayDate(group.expires_at) })}
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
+          {!isShortInlineCaption ? (
+            <div
+              data-testid="media-meta-inline"
+              className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-[11px] leading-[15px] text-text-secondary tabular-nums"
+            >
+              {hasTrashMeta ? (
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-text-secondary">
+                  {group.trashed_at ? (
+                    <span>
+                      {t("trashedAt", { time: formatDisplayDate(group.trashed_at) })}
+                    </span>
+                  ) : null}
+                  {group.expires_at ? (
+                    <span>
+                      {t("expiresAt", { time: formatDisplayDate(group.expires_at) })}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
 
-            <div className="ml-auto inline-flex items-center gap-1.5 text-text-secondary">
-              {renderEditTriggerInline()}
-              <span className="inline-flex items-center gap-1">
-                <span>{countLabel}</span>
-                <CheckCheck
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0 text-tg-link/80"
-                />
-              </span>
+              <div className="ml-auto inline-flex items-center gap-1.5 text-text-secondary">
+                {renderEditTriggerInline()}
+                <span className="inline-flex items-center gap-1">
+                  <span>{countLabel}</span>
+                  {shortTime ? (
+                    <time
+                      dateTime={groupTimestamp?.raw}
+                      title={formatDisplayDate(groupTimestamp?.raw)}
+                    >
+                      {shortTime}
+                    </time>
+                  ) : null}
+                  <CheckCheck
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 text-tg-link/80"
+                  />
+                </span>
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
       ) : null}
     </div>

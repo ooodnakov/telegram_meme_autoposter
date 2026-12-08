@@ -354,7 +354,7 @@ export function BatchPage() {
             <AlertDialog>
               <AlertDialogTrigger
                 disabled={isGlobalBusy || !hasItems}
-                className={buttonClasses({ variant: "outline", size: "sm" })}
+                className={buttonClasses({ variant: "secondary", size: "sm" })}
               >
                 <CalendarClock className="h-4 w-4" aria-hidden="true" />
                 <span>
@@ -386,7 +386,7 @@ export function BatchPage() {
             </AlertDialog>
 
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={query.isFetching}
               onClick={() => void query.refetch()}
@@ -429,7 +429,7 @@ export function BatchPage() {
                   group={group}
                   onSaveCaption={(payload) => handleSaveCaption(group, payload)}
                   scheduleInput={
-                    <div className="space-y-1.5 rounded-[12px] bg-black/[0.04] p-2.5 dark:bg-white/[0.06]">
+                    <div className="min-w-0 space-y-1.5 rounded-[12px] bg-black/[0.04] p-2.5 dark:bg-white/[0.06]">
                       <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-text-secondary">
                         <CalendarClock className="h-3.5 w-3.5 shrink-0 text-tg-link" aria-hidden="true" />
                         <span>{t("manualSchedule")}</span>
