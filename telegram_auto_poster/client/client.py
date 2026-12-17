@@ -61,6 +61,9 @@ _IMAGE_MIME_EXTS: dict[str, str] = {
     "image/webp": "webp",
 }
 
+_CONFIG_SYNC_INTERVAL_SECONDS = 2.0
+_ALBUM_DOWNLOAD_CONCURRENCY = 5
+
 _LINK_ENTITY_TYPES: tuple[type[Any], ...] = tuple(
     entity_type
     for entity_type in (
@@ -129,6 +132,7 @@ class TelegramMemeClient:
         self.selected_chats = list(config.chats.selected_chats)
         self._selected_chat_ids: set[int] = set()
         self._selected_chat_usernames: set[str] = set()
+        self._last_config_sync_mono: float | None = None
         self._update_selected_chat_lookup(self.selected_chats)
         self._running = False
         self.rate_limiters: dict[int, RateLimiter] = {}
@@ -169,6 +173,7 @@ class TelegramMemeClient:
 
     def _sync_runtime_config(self) -> None:
         """Reload ``config.ini`` when modified on disk and sync client/bot state."""
+        self._last_config_sync_mono = time.monotonic()
         try:
             changed, cfg = reload_config_if_changed()
         except Exception as exc:
@@ -196,24 +201,59 @@ class TelegramMemeClient:
     async def _refresh_selected_chats(self, *, force: bool = False) -> None:
         """Reload ``config.ini`` when modified on disk to refresh monitored chats."""
 
-        del force
+        now = time.monotonic()
+        if (
+            not force
+            and self._last_config_sync_mono is not None
+            and (now - self._last_config_sync_mono) < _CONFIG_SYNC_INTERVAL_SECONDS
+        ):
+            return
         self._sync_runtime_config()
+
+    def _matches_selected_chat_id(self, candidate_id: object) -> bool:
+        """Return ``True`` if ``candidate_id`` matches a configured numeric chat ID."""
+        if not isinstance(candidate_id, int) or isinstance(candidate_id, bool):
+            return False
+        if (
+            candidate_id in self._selected_chat_ids
+            or abs(candidate_id) in self._selected_chat_ids
+        ):
+            return True
+        if candidate_id < -1_000_000_000_000:
+            bare_id = -candidate_id - 1_000_000_000_000
+            if bare_id in self._selected_chat_ids:
+                return True
+        return False
 
     async def _is_selected_chat(self, event: EventCommon) -> bool:
         """Return ``True`` when the event is from a monitored chat."""
 
         await self._refresh_selected_chats()
-        chat = event.chat if getattr(event, "chat", None) else await event.get_chat()
-        candidate_ids = {
-            candidate
-            for candidate in (
-                getattr(chat, "id", None),
-                getattr(event, "chat_id", None),
-            )
-            if isinstance(candidate, int)
-        }
-        candidate_ids.update(abs(candidate) for candidate in tuple(candidate_ids))
-        if candidate_ids.intersection(self._selected_chat_ids):
+
+        event_chat_id = getattr(event, "chat_id", None)
+        if self._matches_selected_chat_id(event_chat_id):
+            return True
+
+        chat = getattr(event, "chat", None)
+        if chat is not None:
+            if self._matches_selected_chat_id(getattr(chat, "id", None)):
+                return True
+            username = getattr(chat, "username", None)
+            if (
+                isinstance(username, str)
+                and username.lower() in self._selected_chat_usernames
+            ):
+                return True
+            return False
+
+        if not self._selected_chat_usernames and isinstance(event_chat_id, int):
+            return False
+
+        if not self._selected_chat_ids and not self._selected_chat_usernames:
+            return False
+
+        chat = await event.get_chat()
+        if self._matches_selected_chat_id(getattr(chat, "id", None)):
             return True
 
         username = getattr(chat, "username", None)
@@ -515,31 +555,57 @@ class TelegramMemeClient:
         ):
             return
 
+        messages = list(getattr(event, "messages", []))
         files: list[tuple[str, str, str]] = []
         media_hashes: dict[str, str | None] = {}
         downloaded_paths: list[str] = []
         downloaded_any = False
-        try:
-            for message in event.messages:
-                log, file_info = await self._download_media(
+        sem = asyncio.Semaphore(_ALBUM_DOWNLOAD_CONCURRENCY)
+
+        async def _download_and_check_item(
+            message: Any,
+        ) -> tuple[tuple[str, str, str] | None, str | None]:
+            nonlocal downloaded_any
+            async with sem:
+                item_log, file_info = await self._download_media(
                     message, log, chat_id=event.chat_id
                 )
                 if not file_info:
-                    continue
+                    return None, None
                 downloaded_any = True
                 path, basename, media_type = file_info
                 downloaded_paths.append(path)
                 is_dup, media_hash = await self._compute_and_check_duplicate(
-                    path, basename, media_type, source_name, log
+                    path, basename, media_type, source_name, item_log
                 )
                 if is_dup:
                     cleanup_temp_file(path)
+                    return None, None
+                return file_info, media_hash
+
+        try:
+            results = await asyncio.gather(
+                *(_download_and_check_item(message) for message in messages),
+                return_exceptions=True,
+            )
+            first_error: BaseException | None = None
+            for result in results:
+                if isinstance(result, BaseException):
+                    if first_error is None:
+                        first_error = result
                     continue
+                file_info, media_hash = result
+                if not file_info:
+                    continue
+                _, basename, _ = file_info
                 files.append(file_info)
                 media_hashes[basename] = media_hash
-                if stats_module.stats:
-                    await stats_module.stats.record_submission(source_name)
+            if first_error is not None:
+                raise first_error
             if files:
+                if stats_module.stats:
+                    for _ in files:
+                        await stats_module.stats.record_submission(source_name)
                 await process_media_group(
                     "New post found with grouped media",
                     files,

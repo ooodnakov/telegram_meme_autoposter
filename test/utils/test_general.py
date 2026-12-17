@@ -1,3 +1,4 @@
+import asyncio
 import io
 import os
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from telegram_auto_poster.utils.general import (
     get_file_extension,
     prepare_group_items,
     send_group_media,
+    send_media_to_telegram,
 )
 from telegram_auto_poster.utils.stats import stats
 from telegram_auto_poster.utils.storage import storage
@@ -371,3 +373,142 @@ def test_rate_limiter_sync_init_and_validation():
         RateLimiter(rate=-1.0, capacity=2)
     with pytest.raises(ValueError, match="capacity"):
         RateLimiter(rate=1.0, capacity=0)
+
+
+@pytest.mark.asyncio
+async def test_download_from_minio_skips_file_exists_on_happy_path_and_reports_missing(
+    monkeypatch,
+):
+    file_exists_mock = AsyncMock(return_value=True)
+    monkeypatch.setattr(storage, "file_exists", file_exists_mock)
+    monkeypatch.setattr(storage, "download_file", AsyncMock(return_value=True))
+
+    temp_path, mime = await download_from_minio("photos/fast.jpg", "bucket")
+    try:
+        assert temp_path is not None
+        assert mime == "image/jpeg"
+        file_exists_mock.assert_not_awaited()
+    finally:
+        cleanup_temp_file(temp_path)
+
+    # Missing file on download failure still raises MinioError("File not found: ...")
+    missing_exists_mock = AsyncMock(return_value=False)
+    monkeypatch.setattr(storage, "file_exists", missing_exists_mock)
+    monkeypatch.setattr(storage, "download_file", AsyncMock(return_value=False))
+
+    with pytest.raises(
+        MinioError, match="File not found: photos/missing.jpg in bucket"
+    ):
+        await download_from_minio("photos/missing.jpg", "bucket")
+
+    missing_exists_mock.assert_awaited_once_with("photos/missing.jpg", "bucket")
+
+
+@pytest.mark.asyncio
+async def test_prepare_group_items_uses_bulk_metadata_and_concurrent_downloads(
+    mocker, tmp_path
+):
+    f1 = tmp_path / "one.jpg"
+    f2 = tmp_path / "two.mp4"
+    f1.write_bytes(b"img-1")
+    f2.write_bytes(b"vid-2")
+
+    bulk_mock = mocker.patch.object(
+        storage,
+        "get_submission_metadata_bulk",
+        new=AsyncMock(return_value=[{"user_id": 42}, None]),
+    )
+    both_started = asyncio.Event()
+    started = 0
+
+    async def _download(path, _bucket):
+        nonlocal started
+        started += 1
+        if started == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=1.0)
+        if path.endswith("one.jpg"):
+            await asyncio.sleep(0.02)
+            return str(f1), "image/jpeg"
+        return str(f2), "video/mp4"
+
+    mocker.patch(
+        "telegram_auto_poster.utils.general.download_from_minio",
+        side_effect=_download,
+    )
+
+    items, caption = await prepare_group_items(["photos/one.jpg", "videos/two.mp4"])
+    try:
+        bulk_mock.assert_awaited_once_with(["photos/one.jpg", "videos/two.mp4"])
+        assert [it["file_name"] for it in items] == ["one.jpg", "two.mp4"]
+        assert caption != ""
+    finally:
+        for item in items:
+            item["file_obj"].close()
+
+
+@pytest.mark.asyncio
+async def test_send_media_to_telegram_reuses_file_id_across_channels(tmp_path, mocker):
+    file_path = tmp_path / "meme.jpg"
+    file_path.write_bytes(b"photo-bytes")
+
+    sent_msg = SimpleNamespace(
+        photo=[
+            SimpleNamespace(file_id="small_id"),
+            SimpleNamespace(file_id="largest_photo_id"),
+        ]
+    )
+    bot = SimpleNamespace(send_photo=mocker.AsyncMock(return_value=sent_msg))
+
+    await send_media_to_telegram(bot, [111, 222, 333], str(file_path), caption="hi")
+
+    assert bot.send_photo.await_count == 3
+    first_photo_arg = bot.send_photo.await_args_list[0].kwargs["photo"]
+    second_photo_arg = bot.send_photo.await_args_list[1].kwargs["photo"]
+    third_photo_arg = bot.send_photo.await_args_list[2].kwargs["photo"]
+    assert not isinstance(first_photo_arg, str)
+    assert second_photo_arg == "largest_photo_id"
+    assert third_photo_arg == "largest_photo_id"
+
+
+@pytest.mark.asyncio
+async def test_send_group_media_reuses_file_ids_across_channels(mocker):
+    sent_group = (
+        SimpleNamespace(photo=[SimpleNamespace(file_id="photo_fid_1")]),
+        SimpleNamespace(video=SimpleNamespace(file_id="video_fid_2")),
+    )
+    bot = SimpleNamespace(send_media_group=mocker.AsyncMock(return_value=sent_group))
+    fh1 = io.BytesIO(b"img")
+    fh2 = io.BytesIO(b"vid")
+    items = [
+        {
+            "file_name": "a.jpg",
+            "media_type": "photo",
+            "file_prefix": "photos/",
+            "path": "photos/a.jpg",
+            "temp_path": "/tmp/a.jpg",
+            "file_obj": fh1,
+            "meta": None,
+        },
+        {
+            "file_name": "b.mp4",
+            "media_type": "video",
+            "file_prefix": "videos/",
+            "path": "videos/b.mp4",
+            "temp_path": "/tmp/b.mp4",
+            "file_obj": fh2,
+            "meta": None,
+        },
+    ]
+
+    await send_group_media(bot, ["@ch1", "@ch2"], items, "Cap")
+
+    assert bot.send_media_group.await_count == 2
+    first_media = bot.send_media_group.await_args_list[0].kwargs["media"]
+    second_media = bot.send_media_group.await_args_list[1].kwargs["media"]
+    assert not isinstance(first_media[0].media, str)
+    assert not isinstance(first_media[1].media, str)
+    assert second_media[0].media == "photo_fid_1"
+    assert second_media[0].caption == "Cap"
+    assert second_media[1].media == "video_fid_2"
+    assert second_media[1].caption is None

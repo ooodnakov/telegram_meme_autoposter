@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 from types import SimpleNamespace
 
@@ -794,3 +795,168 @@ async def test_send_schedule_preview_builds_markup(tmp_path, mocker: MockerFixtu
     assert row[1].callback_data == "/sch_unschedule:2"
     assert row[2].callback_data == "/sch_push:2"
     assert row[3].callback_data == "/sch_next:2"
+
+
+@pytest.mark.asyncio
+async def test_prepare_batch_media_items_uses_bulk_metadata_and_concurrent_downloads(
+    tmp_path, mocker: MockerFixture, commands
+):
+    f1 = tmp_path / "batch_one.jpg"
+    f2 = tmp_path / "batch_two.mp4"
+    f1.write_bytes(b"img")
+    f2.write_bytes(b"vid")
+
+    bulk_mock = mocker.patch.object(
+        commands.storage,
+        "get_submission_metadata_bulk",
+        new=mocker.AsyncMock(return_value=[{"source": "@s1"}, {"source": "@s2"}]),
+    )
+    both_started = asyncio.Event()
+    started = 0
+
+    async def _download(path, _bucket):
+        nonlocal started
+        started += 1
+        if started == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=1.0)
+        if path.endswith("batch_one.jpg"):
+            await asyncio.sleep(0.02)
+            return str(f1), "image/jpeg"
+        return str(f2), "video/mp4"
+
+    mocker.patch.object(commands, "download_from_minio", side_effect=_download)
+
+    items = await commands._prepare_batch_media_items(
+        ["photos/batch_one.jpg", "videos/batch_two.mp4"]
+    )
+    try:
+        bulk_mock.assert_awaited_once_with(["batch_one.jpg", "batch_two.mp4"])
+        assert [it["base_name"] for it in items] == ["batch_one.jpg", "batch_two.mp4"]
+        assert items[0]["user_metadata"] == {"source": "@s1"}
+        assert items[1]["user_metadata"] == {"source": "@s2"}
+    finally:
+        commands._cleanup_prepared_batch_items(items)
+
+
+@pytest.mark.asyncio
+async def test_send_batch_to_channels_reuses_file_ids_across_target_channels(
+    tmp_path, mocker: MockerFixture, commands
+):
+    # 1. Single-item batch reuses file_id across channels
+    single_file = tmp_path / "single.jpg"
+    single_file.write_bytes(b"img")
+    mocker.patch.object(
+        commands,
+        "download_from_minio",
+        new=mocker.AsyncMock(return_value=(str(single_file), "image/jpeg")),
+    )
+    send_single = mocker.patch.object(
+        commands,
+        "send_media_to_telegram",
+        new=mocker.AsyncMock(
+            return_value=SimpleNamespace(
+                photo=[SimpleNamespace(file_id="batch_single_fid")]
+            )
+        ),
+    )
+    mocker.patch.object(
+        commands.storage,
+        "get_submission_metadata_bulk",
+        new=mocker.AsyncMock(return_value=[None]),
+    )
+    mocker.patch.object(commands.storage, "delete_file", new=mocker.AsyncMock())
+    mocker.patch.object(commands.db, "decrement_batch_count", new=mocker.AsyncMock())
+    mocker.patch.object(commands.stats, "record_post_published", new=mocker.AsyncMock())
+    mocker.patch.object(commands.stats, "record_approved", new=mocker.AsyncMock())
+    mocker.patch.object(commands.stats, "record_batch_sent", new=mocker.AsyncMock())
+
+    ctx = SimpleNamespace(bot=SimpleNamespace(send_media_group=mocker.AsyncMock()))
+    await commands.send_batch_to_channels(
+        ctx, ["@ch1", "@ch2"], batch_files=["photos/batch_single.jpg"]
+    )
+
+    assert send_single.await_count == 2
+    assert "file_id" not in send_single.await_args_list[0].kwargs
+    assert send_single.await_args_list[1].kwargs["file_id"] == "batch_single_fid"
+
+    # 2. Multi-item batch reuses media group file_ids on second channel
+    p1 = tmp_path / "g1.jpg"
+    p2 = tmp_path / "g2.mp4"
+    p1.write_bytes(b"1")
+    p2.write_bytes(b"2")
+    mocker.patch.object(
+        commands,
+        "download_from_minio",
+        side_effect=[(str(p1), "image/jpeg"), (str(p2), "video/mp4")],
+    )
+    mocker.patch.object(
+        commands.storage,
+        "get_submission_metadata_bulk",
+        new=mocker.AsyncMock(return_value=[None, None]),
+    )
+    ctx.bot.send_media_group = mocker.AsyncMock(
+        return_value=(
+            SimpleNamespace(photo=[SimpleNamespace(file_id="grp_fid_1")]),
+            SimpleNamespace(video=SimpleNamespace(file_id="grp_fid_2")),
+        )
+    )
+
+    await commands.send_batch_to_channels(
+        ctx,
+        ["@ch1", "@ch2"],
+        batch_files=["photos/batch_g1.jpg", "videos/batch_g2.mp4"],
+    )
+
+    assert ctx.bot.send_media_group.await_count == 2
+    second_group = ctx.bot.send_media_group.await_args_list[1].kwargs["media"]
+    assert second_group[0].media == "grp_fid_1"
+    assert second_group[1].media == "grp_fid_2"
+
+
+@pytest.mark.asyncio
+async def test_post_scheduled_media_job_reuses_file_id_across_target_channels(
+    tmp_path, mocker: MockerFixture, commands
+):
+    scheduled_path = f"{SCHEDULED_PATH}/clip.mp4"
+    video_file = tmp_path / "clip.mp4"
+    video_file.write_bytes(b"mp4")
+
+    mocker.patch.object(
+        commands, "_maybe_run_periodic_maintenance", new=mocker.AsyncMock()
+    )
+    mocker.patch.object(commands, "is_schedule_paused", return_value=False)
+    mocker.patch.object(commands, "get_due_posts", return_value=[(scheduled_path, 0)])
+    mocker.patch.object(
+        commands,
+        "download_from_minio",
+        new=mocker.AsyncMock(return_value=(str(video_file), "video/mp4")),
+    )
+    mocker.patch.object(
+        commands.storage,
+        "get_submission_metadata_bulk",
+        new=mocker.AsyncMock(return_value=[None]),
+    )
+    send_media = mocker.patch.object(
+        commands,
+        "send_media_to_telegram",
+        new=mocker.AsyncMock(
+            return_value=SimpleNamespace(
+                video=SimpleNamespace(file_id="sched_video_fid")
+            )
+        ),
+    )
+    mocker.patch.object(commands.storage, "delete_file", new=mocker.AsyncMock())
+    mocker.patch.object(commands.db, "remove_scheduled_post")
+    mocker.patch.object(commands.stats, "record_post_published", new=mocker.AsyncMock())
+    mocker.patch.object(commands.stats, "record_approved", new=mocker.AsyncMock())
+    mocker.patch.object(commands, "_maybe_send_low_queue_alert", new=mocker.AsyncMock())
+
+    context = SimpleNamespace(
+        bot=SimpleNamespace(), bot_data={"target_channel_ids": ["@ch1", "@ch2"]}
+    )
+    await commands.post_scheduled_media_job(context)
+
+    assert send_media.await_count == 2
+    assert "file_id" not in send_media.await_args_list[0].kwargs
+    assert send_media.await_args_list[1].kwargs["file_id"] == "sched_video_fid"

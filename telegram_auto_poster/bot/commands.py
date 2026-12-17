@@ -37,6 +37,8 @@ from telegram_auto_poster.utils.general import (
     cleanup_temp_file,
     download_from_minio,
     extract_paths_from_message,
+    extract_telegram_file_id,
+    fetch_submission_metadata_bulk,
     send_media_to_telegram,
 )
 from telegram_auto_poster.utils.i18n import _, resolve_locale, set_locale
@@ -59,6 +61,7 @@ _VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
 _PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 _MAINTENANCE_INTERVAL_SECONDS = 30 * 60
 _LOW_QUEUE_ALERT_COOLDOWN_SECONDS = 6 * 60 * 60
+_BATCH_DOWNLOAD_CONCURRENCY = 6
 _LAST_MAINTENANCE_RUN_MONO: float | None = None
 
 
@@ -96,10 +99,21 @@ def _cleanup_prepared_batch_items(items: list[dict[str, object]]) -> None:
 async def _prepare_batch_media_items(
     batch_files: list[str],
 ) -> list[dict[str, object]]:
-    """Load a chunk of batch media, cleaning up handles and temp files on failure."""
-    media_items: list[dict[str, object]] = []
-    try:
-        for file_path in batch_files:
+    """Load a chunk of batch media concurrently, cleaning up handles and temp files on failure."""
+    if not batch_files:
+        return []
+
+    base_names = [os.path.basename(file_path) for file_path in batch_files]
+    metadata_list = await fetch_submission_metadata_bulk(storage, base_names)
+    sem = asyncio.Semaphore(_BATCH_DOWNLOAD_CONCURRENCY)
+    created_items: list[dict[str, object]] = []
+
+    async def _prepare_one(
+        file_path: str,
+        base_name: str,
+        user_metadata: dict[str, Any] | None,
+    ) -> dict[str, object]:
+        async with sem:
             temp_path, _mime = await download_from_minio(file_path, BUCKET_MAIN)
             if temp_path is None:
                 raise MinioError(f"Failed to download {file_path} from MinIO")
@@ -110,8 +124,6 @@ async def _prepare_batch_media_items(
                 cleanup_temp_file(temp_path)
                 raise
 
-            base_name = os.path.basename(file_path)
-            user_metadata = await storage.get_submission_metadata(base_name)
             is_video = ext in _VIDEO_EXTENSIONS
             is_photo = ext in _PHOTO_EXTENSIONS
             info: dict[str, object] = {
@@ -129,9 +141,31 @@ async def _prepare_batch_media_items(
                 info["input_media"] = InputMediaPhoto(file_obj)
             else:
                 info["input_media"] = InputMediaDocument(file_obj)
-            media_items.append(info)
-    except Exception:
-        _cleanup_prepared_batch_items(media_items)
+            created_items.append(info)
+            return info
+
+    try:
+        results = await asyncio.gather(
+            *(
+                _prepare_one(file_path, base_name, user_metadata)
+                for file_path, base_name, user_metadata in zip(
+                    batch_files, base_names, metadata_list
+                )
+            ),
+            return_exceptions=True,
+        )
+        first_error: BaseException | None = None
+        media_items: list[dict[str, object]] = []
+        for result in results:
+            if isinstance(result, BaseException):
+                if first_error is None:
+                    first_error = result
+                continue
+            media_items.append(result)
+        if first_error is not None:
+            raise first_error
+    except BaseException:
+        _cleanup_prepared_batch_items(created_items)
         raise
 
     return media_items
@@ -841,7 +875,10 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
             return
 
         published_count = 0
-        for post in scheduled_posts:
+        scheduled_metas = await fetch_submission_metadata_bulk(
+            storage, [post[0] for post in scheduled_posts]
+        )
+        for post, meta in zip(scheduled_posts, scheduled_metas):
             file_path, timestamp = post
             logger.info(
                 f"Processing scheduled post: {file_path} scheduled for "
@@ -850,7 +887,6 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
 
             temp_path = None
             try:
-                meta = await storage.get_submission_metadata(file_path)
                 caption = (
                     CONFIG.branding.suggestion_caption
                     if (meta and meta.get("user_id"))
@@ -859,18 +895,37 @@ async def post_scheduled_media_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                 temp_path, _mime = await download_from_minio(file_path, BUCKET_MAIN)
                 if temp_path is None:
                     raise MinioError(f"Failed to download {file_path} from MinIO")
-                is_video = os.path.splitext(temp_path)[1].lower() in _VIDEO_EXTENSIONS
+                ext = os.path.splitext(temp_path)[1].lower()
+                is_video = ext in _VIDEO_EXTENSIONS
+                if is_video:
+                    media_kind = "video"
+                elif ext == ".gif":
+                    media_kind = "animation"
+                elif ext in _PHOTO_EXTENSIONS:
+                    media_kind = "photo"
+                else:
+                    media_kind = "document"
 
+                reused_file_id: str | None = None
                 delivered_channels = 0
                 for channel in target_channels:
                     try:
-                        await send_media_to_telegram(
+                        send_kwargs: dict[str, Any] = {
+                            "caption": caption,
+                            "supports_streaming": is_video,
+                        }
+                        if reused_file_id is not None:
+                            send_kwargs["file_id"] = reused_file_id
+                        sent_msg = await send_media_to_telegram(
                             context.bot,
                             [channel],
                             temp_path,
-                            caption=caption,
-                            supports_streaming=is_video,
+                            **send_kwargs,
                         )
+                        if reused_file_id is None:
+                            reused_file_id = extract_telegram_file_id(
+                                sent_msg, media_kind
+                            )
                         delivered_channels += 1
                     except Exception as send_exc:
                         logger.error(
@@ -1104,15 +1159,30 @@ async def send_batch_to_channels(
                 single = group[0]
                 temp_path = cast(str, single["temp_path"])
                 is_video = single["media_type"] == "video"
+                media_kind = (
+                    "video"
+                    if is_video
+                    else ("document" if single.get("is_document") else "photo")
+                )
+                reused_file_id: str | None = None
                 for channel in target_channels:
                     try:
-                        await send_media_to_telegram(
+                        send_kwargs: dict[str, Any] = {
+                            "caption": None,
+                            "supports_streaming": is_video,
+                        }
+                        if reused_file_id is not None:
+                            send_kwargs["file_id"] = reused_file_id
+                        sent_msg = await send_media_to_telegram(
                             context.bot,
                             [channel],
                             temp_path,
-                            caption=None,
-                            supports_streaming=is_video,
+                            **send_kwargs,
                         )
+                        if reused_file_id is None:
+                            reused_file_id = extract_telegram_file_id(
+                                sent_msg, media_kind
+                            )
                         delivered_channels += 1
                     except Exception as e:
                         logger.error(f"Error sending single batch item: {e}")
@@ -1121,21 +1191,60 @@ async def send_batch_to_channels(
                         )
                         continue
             else:
-                media_group = [
-                    cast(
-                        InputMediaPhoto | InputMediaVideo | InputMediaDocument,
-                        item["input_media"],
-                    )
-                    for item in group
-                ]
+                reused_group_ids: list[str | None] | None = None
                 for channel in target_channels:
                     try:
-                        for item in group:
-                            file_obj = cast(IO[bytes], item["file_obj"])
-                            file_obj.seek(0)
-                        await context.bot.send_media_group(
+                        media_group: list[
+                            InputMediaPhoto | InputMediaVideo | InputMediaDocument
+                        ] = []
+                        for idx, item in enumerate(group):
+                            reused_id = (
+                                reused_group_ids[idx]
+                                if reused_group_ids is not None
+                                and idx < len(reused_group_ids)
+                                else None
+                            )
+                            if reused_id is not None:
+                                if item["media_type"] == "video":
+                                    media_group.append(
+                                        InputMediaVideo(
+                                            reused_id, supports_streaming=True
+                                        )
+                                    )
+                                elif item.get("is_document"):
+                                    media_group.append(InputMediaDocument(reused_id))
+                                else:
+                                    media_group.append(InputMediaPhoto(reused_id))
+                            else:
+                                file_obj = cast(IO[bytes], item["file_obj"])
+                                file_obj.seek(0)
+                                media_group.append(
+                                    cast(
+                                        InputMediaPhoto
+                                        | InputMediaVideo
+                                        | InputMediaDocument,
+                                        item["input_media"],
+                                    )
+                                )
+                        sent_messages = await context.bot.send_media_group(
                             chat_id=channel, media=media_group
                         )
+                        if (
+                            reused_group_ids is None
+                            and isinstance(sent_messages, (list, tuple))
+                            and len(sent_messages) == len(group)
+                        ):
+                            extracted = [
+                                extract_telegram_file_id(
+                                    msg,
+                                    "document"
+                                    if item.get("is_document")
+                                    else cast(str, item["media_type"]),
+                                )
+                                for msg, item in zip(sent_messages, group)
+                            ]
+                            if any(extracted):
+                                reused_group_ids = extracted
                         delivered_channels += 1
                     except Exception as e:
                         logger.error(f"Error sending media group: {e}")

@@ -511,6 +511,7 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         approved_counts = {"photo": 0, "video": 0}
         total_batch_count = None
         batch_paths: list[str] = []
+        pending_notifications: list[tuple[dict[str, Any] | None, str, str]] = []
 
         for file_path in paths:
             file_name = os.path.basename(file_path)
@@ -521,10 +522,6 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 else f"{VIDEOS_PATH}/"
             )
             src_path = f"{file_prefix}{file_name}"
-
-            # Verify file existence
-            if not await storage.file_exists(src_path, BUCKET_MAIN):
-                raise MinioError(f"File not found: {src_path} in {BUCKET_MAIN}")
 
             src_meta = await storage.get_submission_metadata(src_path)
             media_hash = await _add_media_hash(
@@ -574,22 +571,14 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                     await storage.mark_notified(dest_path)
             await storage.delete_submission_metadata(src_path)
 
-            user_metadata = await storage.get_submission_metadata(dest_path)
             batch_paths.append(dest_path)
 
             total_batch_count = await db.increment_batch_count()
             approved_counts[media_type] += 1
             await stats.record_added_to_batch(media_type)
+            pending_notifications.append((src_meta, media_type, dest_path))
 
-            await _notify_submitter(
-                context,
-                user_metadata,
-                media_type,
-                "Отличные новости! Ваша {translated_media_type} публикация была одобрена и скоро будет размещена. Спасибо за ваш вклад!",
-                dest_path,
-            )
-
-        # Update the summary message
+        # Update the summary message before sending submitter notifications
         summary = f"Added to batch: {approved_counts['photo']} photos, {approved_counts['video']} videos.\n"
         if total_batch_count is not None:
             summary += f"There are {total_batch_count} items in the batch."
@@ -600,6 +589,20 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             summary,
             reply_markup=batch_result_keyboard() if batch_paths else None,
         )
+
+        if pending_notifications:
+            await asyncio.gather(
+                *(
+                    _notify_submitter(
+                        context,
+                        user_metadata,
+                        media_type,
+                        "Отличные новости! Ваша {translated_media_type} публикация была одобрена и скоро будет размещена. Спасибо за ваш вклад!",
+                        dest_path,
+                    )
+                    for user_metadata, media_type, dest_path in pending_notifications
+                )
+            )
     except MinioError as e:
         logger.error(f"MinIO error in ok_callback: {e}")
         await message.reply_text(get_user_friendly_error_message(e))
@@ -795,9 +798,9 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     try:
         await _clear_reply_markup(query)
-        await purge_expired_trash()
 
         trashed_entries: list[tuple[str, str, datetime.datetime]] = []
+        pending_notifications: list[tuple[dict[str, Any] | None, str, str]] = []
         for file_path in paths:
             file_name = os.path.basename(file_path)
             media_type = _media_type_from_path(file_path)
@@ -810,14 +813,7 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                 filename=file_name,
                 source=_opt_str(user_metadata.get("source")) if user_metadata else None,
             )
-
-            await _notify_submitter(
-                context,
-                user_metadata,
-                media_type,
-                "Ваша {translated_media_type} публикация была рассмотрена, но не была опубликована. Вы можете попробовать еще раз в будущем!",
-                file_path,
-            )
+            pending_notifications.append((user_metadata, media_type, file_path))
 
         if trashed_entries:
             expires_display = format_display(trashed_entries[-1][2])
@@ -829,6 +825,20 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                 query,
                 "\n".join(text_lines),
                 reply_markup=trashed_keyboard(),
+            )
+
+        if pending_notifications:
+            await asyncio.gather(
+                *(
+                    _notify_submitter(
+                        context,
+                        user_metadata,
+                        media_type,
+                        "Ваша {translated_media_type} публикация была рассмотрена, но не была опубликована. Вы можете попробовать еще раз в будущем!",
+                        file_path,
+                    )
+                    for user_metadata, media_type, file_path in pending_notifications
+                )
             )
     except Exception as e:
         logger.error(f"Error in notok_callback: {e}")

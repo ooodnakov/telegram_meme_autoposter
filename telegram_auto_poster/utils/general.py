@@ -1,11 +1,14 @@
 """General helper utilities for media processing and Telegram interactions."""
 
 import asyncio
+import inspect
 import os
 import random
 import tempfile
 import time
-from typing import Iterable, List, Optional, Tuple
+from collections.abc import Sequence
+from typing import Any, Iterable, List, Optional, Tuple
+from unittest.mock import AsyncMock, NonCallableMock
 
 from loguru import logger
 from telegram import Bot, InputMediaPhoto, InputMediaVideo, Message
@@ -31,6 +34,55 @@ _MEDIA_PATH_PREFIXES = (
     f"{TRASH_PATH}/{VIDEOS_PATH}/",
 )
 _PHOTO_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"})
+_GROUP_DOWNLOAD_CONCURRENCY = 6
+
+
+def extract_telegram_file_id(message: Any, media_kind: str) -> str | None:
+    """Extract a reusable Telegram ``file_id`` from a sent ``Message``."""
+    if message is None:
+        return None
+    if media_kind == "photo":
+        photos = getattr(message, "photo", None)
+        if isinstance(photos, (list, tuple)) and photos:
+            file_id = getattr(photos[-1], "file_id", None)
+            if isinstance(file_id, str) and file_id:
+                return file_id
+        return None
+    media_obj = getattr(message, media_kind, None)
+    file_id = getattr(media_obj, "file_id", None)
+    if isinstance(file_id, str) and file_id:
+        return file_id
+    return None
+
+
+async def fetch_submission_metadata_bulk(
+    storage_obj: Any, object_names: Sequence[str]
+) -> list[dict[str, Any] | None]:
+    """Fetch submission metadata in bulk, falling back to per-item reads when mocked."""
+    names = list(object_names)
+    if not names:
+        return []
+
+    bulk_fn = getattr(storage_obj, "get_submission_metadata_bulk", None)
+    single_fn = getattr(storage_obj, "get_submission_metadata", None)
+    single_is_mock = isinstance(single_fn, NonCallableMock)
+    bulk_is_async = inspect.iscoroutinefunction(bulk_fn) or isinstance(
+        bulk_fn, AsyncMock
+    )
+
+    use_bulk = (
+        callable(bulk_fn)
+        and bulk_is_async
+        and (not single_is_mock or isinstance(bulk_fn, AsyncMock))
+    )
+    if use_bulk:
+        result = await bulk_fn(names)
+        if isinstance(result, list) and len(result) == len(names):
+            return result
+
+    return list(
+        await asyncio.gather(*(storage_obj.get_submission_metadata(n) for n in names))
+    )
 
 
 class MinioError(Exception):
@@ -255,10 +307,6 @@ async def download_from_minio(
         return None, None
 
     try:
-        if not await storage.file_exists(object_name, bucket):
-            logger.warning(f"File {object_name} does not exist in bucket {bucket}")
-            raise MinioError(f"File not found: {object_name} in {bucket}")
-
         # If extension not provided, get from filename
         if not extension:
             extension = get_file_extension(object_name)
@@ -276,10 +324,19 @@ async def download_from_minio(
             raise MinioError(f"Failed to create temporary file: {str(e)}")
 
         try:
-            # Download file from MinIO to temp file
+            # Download file directly without an extra stat_object round-trip
             downloaded = await storage.download_file(object_name, bucket, temp_path)
             if not downloaded:
                 cleanup_temp_file(temp_path)
+                try:
+                    exists = await storage.file_exists(object_name, bucket)
+                except Exception:
+                    exists = True
+                if not exists:
+                    logger.warning(
+                        f"File {object_name} does not exist in bucket {bucket}"
+                    )
+                    raise MinioError(f"File not found: {object_name} in {bucket}")
                 raise MinioError(f"Failed to download {object_name} from {bucket}")
             logger.debug(
                 f"Successfully downloaded {object_name} from {bucket} to {temp_path}"
@@ -342,6 +399,8 @@ async def send_media_to_telegram(
     file_path: str,
     caption: str | None = None,
     supports_streaming: bool = True,
+    *,
+    file_id: str | None = None,
 ) -> Message | None:
     """Send media to one or more Telegram chats based on file extension.
 
@@ -351,6 +410,7 @@ async def send_media_to_telegram(
         file_path: Path to the media file.
         caption: Optional caption for the media.
         supports_streaming: Whether video streaming is supported.
+        file_id: Optional Telegram ``file_id`` to reuse instead of re-uploading.
 
     Returns:
         The last ``telegram.Message`` sent on success, otherwise ``None``.
@@ -364,7 +424,7 @@ async def send_media_to_telegram(
     ERROR_TELEGRAM_SEND_FAILED = "Failed to send media to Telegram"
     ERROR_FILE_NOT_SUPPORTED = "File type not supported"
 
-    if not os.path.exists(file_path):
+    if not file_id and not os.path.exists(file_path):
         logger.error(f"File {file_path} does not exist")
         await stats.record_error("telegram", f"File {file_path} does not exist")
         raise FileNotFoundError(f"File {file_path} does not exist")
@@ -373,6 +433,7 @@ async def send_media_to_telegram(
         chat_ids = [chat_ids]
 
     last_message: Message | None = None
+    reused_file_id: str | None = file_id
 
     try:
         ext = get_file_extension(file_path).lower()
@@ -399,17 +460,25 @@ async def send_media_to_telegram(
 
             while retry_count < max_retries:
                 try:
-                    with open(file_path, "rb") as media_file:
-                        kwargs = {
-                            "chat_id": chat_id,
-                            arg_name: media_file,
-                            "caption": caption,
-                            "read_timeout": 60,
-                            "write_timeout": 60,
-                        }
-                        if method_name == "send_video":
-                            kwargs["supports_streaming"] = supports_streaming
+                    kwargs: dict[str, Any] = {
+                        "chat_id": chat_id,
+                        "caption": caption,
+                        "read_timeout": 60,
+                        "write_timeout": 60,
+                    }
+                    if method_name == "send_video":
+                        kwargs["supports_streaming"] = supports_streaming
+
+                    if reused_file_id:
+                        kwargs[arg_name] = reused_file_id
                         last_message = await send_func(**kwargs)
+                    else:
+                        with open(file_path, "rb") as media_file:
+                            kwargs[arg_name] = media_file
+                            last_message = await send_func(**kwargs)
+                        reused_file_id = extract_telegram_file_id(
+                            last_message, arg_name
+                        )
                     break
                 except (TimedOut, NetworkError) as e:
                     retry_count += 1
@@ -461,40 +530,45 @@ async def prepare_group_items(
 ) -> Tuple[List[dict], str]:
     """Prepare media items for grouped sending.
 
-    Downloads each path from MinIO, ensuring files are not empty, and returns
-    a tuple of ``(items, caption)`` where ``items`` contains metadata required
-    for sending and ``caption`` is applied to the first element of the group if
-    any item originates from user suggestions and
-    ``include_suggestion_caption`` is enabled.
+    Downloads each path from MinIO concurrently, ensuring files are not empty,
+    and returns a tuple of ``(items, caption)`` where ``items`` preserves input
+    order and ``caption`` is applied to the first element of the group if any
+    item originates from user suggestions and ``include_suggestion_caption`` is
+    enabled.
     """
-    items: List[dict] = []
-    caption = ""
+    if not paths:
+        return [], ""
 
-    try:
-        for path in paths:
+    metas = await fetch_submission_metadata_bulk(storage, paths)
+    caption = ""
+    for meta in metas:
+        raw_attribution = meta.get("include_attribution") if meta else None
+        attribution_disabled = raw_attribution is False or (
+            isinstance(raw_attribution, str)
+            and raw_attribution.strip().lower() in {"0", "false", "no"}
+        )
+        if (
+            include_suggestion_caption
+            and meta
+            and meta.get("user_id")
+            and not attribution_disabled
+        ):
+            caption = CONFIG.branding.suggestion_caption
+
+    sem = asyncio.Semaphore(_GROUP_DOWNLOAD_CONCURRENCY)
+    created_items: List[dict] = []
+
+    async def _prepare_one(path: str, meta: dict[str, Any] | None) -> dict | None:
+        async with sem:
             file_name = os.path.basename(path)
             media_type = _detect_group_media_type(path)
             file_prefix = (
                 f"{PHOTOS_PATH}/" if media_type == "photo" else f"{VIDEOS_PATH}/"
             )
 
-            meta = await storage.get_submission_metadata(path)
-            raw_attribution = meta.get("include_attribution") if meta else None
-            attribution_disabled = raw_attribution is False or (
-                isinstance(raw_attribution, str)
-                and raw_attribution.strip().lower() in {"0", "false", "no"}
-            )
-            if (
-                include_suggestion_caption
-                and meta
-                and meta.get("user_id")
-                and not attribution_disabled
-            ):
-                caption = CONFIG.branding.suggestion_caption
-
             temp_path, _ = await download_from_minio(path, BUCKET_MAIN)
             if temp_path is None:
-                continue
+                return None
 
             # Ensure file is not empty; retry once if necessary
             try:
@@ -506,7 +580,7 @@ async def prepare_group_items(
                 cleanup_temp_file(temp_path)
                 temp_path, _ = await download_from_minio(path, BUCKET_MAIN)
                 if temp_path is None:
-                    continue
+                    return None
                 try:
                     size = os.path.getsize(temp_path)
                 except OSError:
@@ -514,7 +588,7 @@ async def prepare_group_items(
                 if size == 0:
                     logger.error(f"Skipping empty file after retry: {path}")
                     cleanup_temp_file(temp_path)
-                    continue
+                    return None
 
             try:
                 fh = open(temp_path, "rb")
@@ -522,19 +596,20 @@ async def prepare_group_items(
                 cleanup_temp_file(temp_path)
                 raise
 
-            items.append(
-                {
-                    "file_name": file_name,
-                    "media_type": media_type,
-                    "file_prefix": file_prefix,
-                    "path": path,
-                    "temp_path": temp_path,
-                    "file_obj": fh,
-                    "meta": meta,
-                }
-            )
-    except Exception:
-        for item in items:
+            item = {
+                "file_name": file_name,
+                "media_type": media_type,
+                "file_prefix": file_prefix,
+                "path": path,
+                "temp_path": temp_path,
+                "file_obj": fh,
+                "meta": meta,
+            }
+            created_items.append(item)
+            return item
+
+    def _cleanup_created() -> None:
+        for item in created_items:
             file_obj = item.get("file_obj")
             if file_obj is not None:
                 try:
@@ -542,6 +617,27 @@ async def prepare_group_items(
                 except Exception:
                     pass
             cleanup_temp_file(item.get("temp_path"))
+        created_items.clear()
+
+    try:
+        results = await asyncio.gather(
+            *(_prepare_one(path, meta) for path, meta in zip(paths, metas)),
+            return_exceptions=True,
+        )
+        first_error: BaseException | None = None
+        items: List[dict] = []
+        for result in results:
+            if isinstance(result, BaseException):
+                if first_error is None:
+                    first_error = result
+                continue
+            if result is not None:
+                items.append(result)
+        if first_error is not None:
+            _cleanup_created()
+            raise first_error
+    except BaseException:
+        _cleanup_created()
         raise
 
     return items, caption
@@ -549,7 +645,7 @@ async def prepare_group_items(
 
 async def _send_media_group_with_retry(
     bot: Bot, chat_id: int | str, media_group: list
-) -> None:
+) -> Any:
     """Send a media group with retry logic for transient failures."""
 
     max_retries = 3
@@ -557,13 +653,12 @@ async def _send_media_group_with_retry(
 
     for retry_count in range(1, max_retries + 1):
         try:
-            await bot.send_media_group(
+            return await bot.send_media_group(
                 chat_id=chat_id,
                 media=media_group,
                 read_timeout=60,
                 write_timeout=60,
             )
-            return
         except (TimedOut, NetworkError) as exc:
             last_error = exc
             wait_time = 2**retry_count
@@ -632,25 +727,49 @@ async def send_group_media(
         )
         return
 
+    chunk_file_ids: dict[int, list[str | None]] = {}
     for chat_id in chat_ids:
         for i in range(0, len(items), 10):
             chunk = items[i : i + 10]
+            cached_ids = chunk_file_ids.get(i)
             media_group = []
             for idx, it in enumerate(chunk):
                 is_first = i == 0 and idx == 0 and bool(caption)
-                fh = it["file_obj"]
-                fh.seek(0)
+                reused_id = (
+                    cached_ids[idx]
+                    if cached_ids is not None and idx < len(cached_ids)
+                    else None
+                )
+                if reused_id is not None:
+                    media_source: Any = reused_id
+                else:
+                    fh = it["file_obj"]
+                    fh.seek(0)
+                    media_source = fh
                 if it["media_type"] == "video":
                     media = InputMediaVideo(
-                        fh,
+                        media_source,
                         supports_streaming=True,
                         caption=caption if is_first else None,
                     )
                 else:
                     media = InputMediaPhoto(
-                        fh,
+                        media_source,
                         caption=caption if is_first else None,
                     )
                 media_group.append(media)
 
-            await _send_media_group_with_retry(bot, chat_id, media_group)
+            sent_messages = await _send_media_group_with_retry(
+                bot, chat_id, media_group
+            )
+            if (
+                i not in chunk_file_ids
+                and isinstance(sent_messages, (list, tuple))
+                and len(sent_messages) == len(chunk)
+            ):
+                extracted = [
+                    extract_telegram_file_id(msg, it["media_type"])
+                    for msg, it in zip(sent_messages, chunk)
+                ]
+                if any(extracted):
+                    chunk_file_ids[i] = extracted

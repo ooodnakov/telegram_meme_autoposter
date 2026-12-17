@@ -82,7 +82,7 @@ async def test_ok_callback_hides_raw_exception_in_reply(mocker: MockerFixture):
         return_value=["photos/test.jpg"],
     )
     mocker.patch(
-        "telegram_auto_poster.bot.callbacks.storage.file_exists",
+        "telegram_auto_poster.bot.callbacks.storage.get_submission_metadata",
         new=mocker.AsyncMock(side_effect=RuntimeError("token-leak")),
     )
     record_error = mocker.patch(

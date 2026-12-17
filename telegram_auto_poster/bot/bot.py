@@ -98,7 +98,14 @@ class TelegramMemeBot:
 
         """
         logger.info("Setting up bot application...")
-        self.application = ApplicationBuilder().token(self.bot_token).build()
+        builder = ApplicationBuilder().token(self.bot_token)
+        if hasattr(builder, "concurrent_updates"):
+            builder = builder.concurrent_updates(16)
+        if hasattr(builder, "connection_pool_size"):
+            builder = builder.connection_pool_size(32)
+        if hasattr(builder, "get_updates_connection_pool_size"):
+            builder = builder.get_updates_connection_pool_size(4)
+        self.application = builder.build()
         application = self.application
         if application is None:
             raise RuntimeError("Failed to initialize bot application")
@@ -292,8 +299,8 @@ class TelegramMemeBot:
 
         logger.info("Starting updater polling...")
         await application.updater.start_polling(
-            poll_interval=0.5,
-            timeout=10,
+            poll_interval=0.0,
+            timeout=30,
             bootstrap_retries=1,
             allowed_updates=Update.ALL_TYPES,
             drop_pending_updates=False,
