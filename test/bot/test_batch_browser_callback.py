@@ -40,7 +40,14 @@ async def test_batch_browser_navigation_wraps(
     await batch_browser_callback(update, context)
 
     preview.assert_awaited_once_with(
-        context.bot, 1, expected_path, expected_idx, None, False
+        context.bot,
+        1,
+        expected_path,
+        expected_idx,
+        None,
+        False,
+        total=3,
+        edit_message=message,
     )
 
 
@@ -78,7 +85,16 @@ async def test_batch_browser_remove_shows_next(mocker: MockerFixture):
 
     delete.assert_awaited_once_with("p2", callbacks.BUCKET_MAIN)
     dec.assert_awaited_once_with(1)
-    preview.assert_awaited_once_with(context.bot, 1, "p3", 1, None, False)
+    preview.assert_awaited_once_with(
+        context.bot,
+        1,
+        "p3",
+        1,
+        None,
+        False,
+        total=2,
+        edit_message=message,
+    )
 
 
 @pytest.mark.asyncio
@@ -166,7 +182,14 @@ async def test_batch_browser_push_sends_records_stats_notifies_and_shows_next(
     record_app.assert_awaited_once_with("video", filename="batch_p2.mp4", source="@u")
     notify.assert_awaited_once()
     preview.assert_awaited_once_with(
-        context.bot, 1, "videos/batch_p1.mp4", 0, [99], False
+        context.bot,
+        1,
+        "videos/batch_p1.mp4",
+        0,
+        [99],
+        False,
+        total=1,
+        edit_message=message,
     )
 
 

@@ -27,22 +27,22 @@ def test_approval_keyboard_default_push():
     callbacks = [btn.callback_data for row in markup.inline_keyboard for btn in row]
     assert CALLBACK_PUSH in callbacks
     assert f"{CALLBACK_COMMENT}:1" in callbacks
-    assert markup.inline_keyboard[-1][0].text == "comment ✔️"
+    assert markup.inline_keyboard[-1][0].text == "✍️ Attribution: ON"
 
 
 def test_approval_keyboard_localized_in_russian():
     i18n.set_locale("ru")
     markup = approval_keyboard(comment_enabled=False)
-    assert markup.inline_keyboard[0][0].text == "В пакет!"
-    assert markup.inline_keyboard[1][1].text == "Нет!"
-    assert markup.inline_keyboard[-1][0].text == "комментарий ✖️"
-    assert trashed_keyboard().inline_keyboard[0][0].text == "Восстановить"
+    assert markup.inline_keyboard[0][0].text == "📦 В пакет"
+    assert markup.inline_keyboard[1][1].text == "🗑 В корзину"
+    assert markup.inline_keyboard[-1][0].text == "✍️ Подпись: ВЫКЛ"
+    assert trashed_keyboard().inline_keyboard[0][0].text == "♻️ Восстановить"
 
 
 def test_approval_keyboard_can_disable_comment():
     markup = approval_keyboard(comment_enabled=False)
     assert markup.inline_keyboard[-1][0].callback_data == f"{CALLBACK_COMMENT}:0"
-    assert markup.inline_keyboard[-1][0].text == "comment ✖️"
+    assert markup.inline_keyboard[-1][0].text == "✍️ Attribution: OFF"
 
 
 def test_approval_keyboard_can_hide_comment_for_channel_posts():

@@ -7,13 +7,21 @@ import time
 from typing import IO, Any, cast
 
 from loguru import logger
-from telegram import InputMediaDocument, InputMediaPhoto, InputMediaVideo, Update
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaDocument,
+    InputMediaPhoto,
+    InputMediaVideo,
+    Update,
+)
 from telegram.ext import ContextTypes
 
 import telegram_auto_poster.utils.db as db
 from telegram_auto_poster.bot.callbacks import (
     _add_media_hash,
     _media_type_from_path,
+    build_status_panel,
     list_batch_files,
     send_batch_preview,
     send_schedule_preview,
@@ -42,19 +50,30 @@ from telegram_auto_poster.utils.general import (
     send_media_to_telegram,
 )
 from telegram_auto_poster.utils.i18n import _, resolve_locale, set_locale
-from telegram_auto_poster.utils.scheduler import get_due_posts, is_schedule_paused
+from telegram_auto_poster.utils.scheduler import (
+    get_due_posts,
+    is_schedule_paused,
+    set_schedule_pause,
+)
 from telegram_auto_poster.utils.stats import stats
 from telegram_auto_poster.utils.storage import storage
 from telegram_auto_poster.utils.timezone import (
     UTC,
     format_display,
     now_utc,
-    parse_to_utc_timestamp,
+    parse_human_schedule_time,
+    parse_relative_duration_seconds,
 )
 from telegram_auto_poster.utils.trash import (
     move_to_trash,
     purge_expired_trash,
     restore_from_trash,
+)
+from telegram_auto_poster.utils.ui import (
+    CALLBACK_CONFIRM_DELETE_BATCH,
+    CALLBACK_CONFIRM_RESET_STATS,
+    CALLBACK_STATUS_ACTION,
+    confirm_action_keyboard,
 )
 
 _VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
@@ -222,36 +241,43 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         admin_ids = context.bot_data["admin_ids"]
         if user_id in admin_ids:
             is_admin = True
+    channel_label = CONFIG.branding.attribution or "@ooodnakov_memes"
     help_text_parts = [
         _(
-            "<b>Предложка для @ooodnakov_memes</b>\n\n"
+            "<b>Предложка для {channel}</b>\n\n"
             "<b>Команды пользователя:</b>\n"
-            "• /start - Запустить бота\n"
-            "• /help - Показать это сообщение помощи\n\n"
-            "<b>Как использовать:</b>\n"
-            "1. Отправьте фото или видео этому боту\n"
-            "2. Администраторы проверят ваши отправления\n"
-            "3. Вы получите уведомление, когда ваш контент будет одобрен или отклонен"
-        )
+            "• /start — Запустить бота\n"
+            "• /help — Показать справку\n\n"
+            "<b>Как предложить мем:</b>\n"
+            "1. Отправьте фото или видео этому боту (как медиа, не файлом)\n"
+            "2. Администраторы проверят вашу предложку\n"
+            "3. Вы получите уведомление о результате"
+        ).format(channel=channel_label)
     ]
 
     if is_admin:
         help_text_parts.append(
             _(
                 "<b>Команды администратора:</b>\n"
-                "• /stats - Просмотр статистики обработки медиа\n"
-                "• /reset_stats - Сбросить ежедневную статистику\n"
-                "• /save_stats - Принудительно сохранить статистику\n"
-                "• /sendall - Отправить все одобренные медиафайлы из пакета в целевой канал\n"
-                "• /delete_batch - Удалить текущий пакет медиафайлов\n"
-                "• /untrash - Восстановить медиа из корзины\n"
-                "• /get - Получить текущий ID чата\n\n"
-                "<b>Проверка контента администратором:</b>\n"
-                "При проверке контента вы можете использовать кнопки для:\n"
-                "• Send to batch - Добавить медиа в пакет для последующей отправки\n"
-                "• Schedule - Добавляет медиа в очередь\n"
-                "• Push - Немедленно опубликовать медиа в канале\n"
-                "• No - Отправить медиа в корзину"
+                "• /status — Панель управления (очередь, пакет, пауза)\n"
+                "• /sch — Просмотр и управление очередью\n"
+                "• /batch — Просмотр текущего пакета\n"
+                "• /sendall — Опубликовать весь пакет в канал\n"
+                "• /pause [время] — Пауза автопостинга (напр. /pause 2h)\n"
+                "• /resume — Возобновить автопостинг\n"
+                "• /schedule <время> — Запланировать/перенести (ответом: 18:30, +2h, завтра 10:00, YYYY-MM-DD HH:MM)\n"
+                "• /stats — Статистика обработки медиа\n"
+                "• /delete_batch — Очистить пакет (с подтверждением)\n"
+                "• /reset_stats — Сбросить дневную статистику (с подтверждением)\n"
+                "• /save_stats — Принудительно сохранить статистику\n"
+                "• /ok / /notok / /untrash — Быстрая модерация ответом на пост\n"
+                "• /get — Показать ID текущего чата\n\n"
+                "<b>Кнопки на карточке модерации:</b>\n"
+                "• 📦 В пакет — Добавить медиа в пакет\n"
+                "• ⏰ В очередь — Поставить в ближайший свободный слот\n"
+                "• 🚀 Опубликовать — Опубликовать сразу в канал\n"
+                "• 🗑 В корзину — Отклонить и перенести в корзину\n"
+                "• ✍️ Подпись — Вкл/выкл подпись предложки"
             )
         )
 
@@ -298,10 +324,100 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
 
 
+async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Display an interactive admin status and quick-actions panel."""
+    message = _get_message(update)
+    if message is None:
+        return
+    set_locale(resolve_locale(update))
+    logger.info(f"Received /status command from user {_get_user_id(update)}")
+
+    if not await check_admin_rights(update, context):
+        return
+
+    try:
+        text, keyboard = await build_status_panel()
+        await message.reply_text(text, parse_mode="HTML", reply_markup=keyboard)
+    except Exception as e:
+        logger.error(f"Error in status_command: {e}")
+        await message.reply_text(
+            _("Sorry, there was an error retrieving the bot status.")
+        )
+
+
+async def pause_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Pause scheduled autoposting indefinitely or for a relative duration."""
+    message = _get_message(update)
+    if message is None:
+        return
+    set_locale(resolve_locale(update))
+    logger.info(f"Received /pause command from user {_get_user_id(update)}")
+
+    if not await check_admin_rights(update, context):
+        return
+
+    args = getattr(context, "args", None) or []
+    until_ts: int | None = None
+    if args:
+        raw = " ".join(args)
+        try:
+            seconds = parse_relative_duration_seconds(raw)
+            until_ts = int(
+                (now_utc() + datetime.timedelta(seconds=seconds)).timestamp()
+            )
+        except ValueError:
+            try:
+                until_ts = parse_human_schedule_time(raw)
+            except ValueError:
+                await message.reply_text(
+                    _(
+                        "Invalid pause duration. Examples: /pause, /pause 2h, /pause 30m, /pause 18:30"
+                    )
+                )
+                return
+
+    state = await asyncio.to_thread(set_schedule_pause, paused=True, until_ts=until_ts)
+    if state.get("paused_until"):
+        until_display = format_display(
+            datetime.datetime.fromtimestamp(int(state["paused_until"]), tz=UTC)
+        )
+        text = _("⏸ Autoposting paused until {time}.").format(time=until_display)
+    else:
+        text = _("⏸ Autoposting paused until resumed.")
+    await message.reply_text(
+        text,
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton(
+                        _("▶️ Resume"),
+                        callback_data=f"{CALLBACK_STATUS_ACTION}:resume",
+                    )
+                ]
+            ]
+        ),
+    )
+
+
+async def resume_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Resume scheduled autoposting."""
+    message = _get_message(update)
+    if message is None:
+        return
+    set_locale(resolve_locale(update))
+    logger.info(f"Received /resume command from user {_get_user_id(update)}")
+
+    if not await check_admin_rights(update, context):
+        return
+
+    await asyncio.to_thread(set_schedule_pause, paused=False, until_ts=None)
+    await message.reply_text(_("▶️ Autoposting resumed."))
+
+
 async def reset_stats_command(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
-    """Reset daily statistics."""
+    """Reset daily statistics (with inline confirmation unless ``confirm`` is passed)."""
     message = _get_message(update)
     if message is None:
         return
@@ -309,6 +425,21 @@ async def reset_stats_command(
     logger.info(f"Received /reset_stats command from user {_get_user_id(update)}")
 
     if not await check_admin_rights(update, context):
+        return
+
+    args = getattr(context, "args", None) or []
+    confirmed = any(
+        str(arg).strip().lower() in {"confirm", "yes", "--force"} for arg in args
+    )
+    if not confirmed:
+        await message.reply_text(
+            _("Reset daily statistics? This cannot be undone."),
+            reply_markup=confirm_action_keyboard(
+                f"{CALLBACK_CONFIRM_RESET_STATS}:yes",
+                f"{CALLBACK_CONFIRM_RESET_STATS}:no",
+                _("✅ Reset stats"),
+            ),
+        )
         return
 
     try:
@@ -627,7 +758,24 @@ async def delete_batch_command(
         batch_files = photo_batch + video_batch
 
         if not batch_files:
-            await message.reply_text("No files in batch to delete!")
+            await message.reply_text(_("No files in batch to delete!"))
+            return
+
+        args = getattr(context, "args", None) or []
+        confirmed = any(
+            str(arg).strip().lower() in {"confirm", "yes", "--force"} for arg in args
+        )
+        if not confirmed:
+            await message.reply_text(
+                _("Delete all {count} file(s) from the batch?").format(
+                    count=len(batch_files)
+                ),
+                reply_markup=confirm_action_keyboard(
+                    f"{CALLBACK_CONFIRM_DELETE_BATCH}:yes",
+                    f"{CALLBACK_CONFIRM_DELETE_BATCH}:no",
+                    _("✅ Delete ({count})").format(count=len(batch_files)),
+                ),
+            )
             return
 
         deleted_count = 0
@@ -1026,14 +1174,23 @@ async def schedule_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     args = getattr(context, "args", None)
     if not args:
-        await message.reply_text("Usage: /schedule <YYYY-MM-DD HH:MM>")
+        await message.reply_text(
+            _(
+                "Usage: /schedule <time>\n"
+                "Examples: /schedule 18:30, /schedule +2h, /schedule tomorrow 10:00, /schedule YYYY-MM-DD HH:MM"
+            )
+        )
         return
 
     dt_str = " ".join(args)
     try:
-        utc_ts = parse_to_utc_timestamp(dt_str)
+        utc_ts = parse_human_schedule_time(dt_str)
     except ValueError:
-        await message.reply_text("Invalid datetime format")
+        await message.reply_text(
+            _(
+                "Invalid datetime format. Try: 18:30, +2h, tomorrow 10:00, or YYYY-MM-DD HH:MM"
+            )
+        )
         return
 
     paths = extract_paths_from_message(reply_to)
@@ -1095,7 +1252,7 @@ async def sch_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await message.reply_text("No posts scheduled.")
             return
 
-        first_path = scheduled_posts[0][0]
+        first_path, first_ts = scheduled_posts[0]
         await send_schedule_preview(
             context.bot,
             chat.id,
@@ -1103,6 +1260,8 @@ async def sch_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             0,
             context.bot_data.get("target_channel_ids"),
             bool(context.bot_data.get("prompt_target_channel")),
+            total=len(scheduled_posts),
+            scheduled_ts=first_ts,
         )
     except Exception as e:
         logger.error(f"Error in sch_command: {e}")
@@ -1132,6 +1291,7 @@ async def batch_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             0,
             context.bot_data.get("target_channel_ids"),
             bool(context.bot_data.get("prompt_target_channel")),
+            total=len(batch_files),
         )
     except Exception as e:
         logger.error(f"Error in batch_command: {e}")

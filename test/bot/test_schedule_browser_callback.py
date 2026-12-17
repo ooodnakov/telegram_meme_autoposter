@@ -40,7 +40,15 @@ async def test_schedule_browser_navigation_wraps(
     await schedule_browser_callback(update, context)
 
     preview.assert_awaited_once_with(
-        context.bot, 1, expected_path, expected_idx, None, False
+        context.bot,
+        1,
+        expected_path,
+        expected_idx,
+        None,
+        False,
+        total=3,
+        scheduled_ts=0,
+        edit_message=message,
     )
 
 
@@ -82,7 +90,17 @@ async def test_schedule_browser_unschedule_removes_and_shows_next(
     remove.assert_called_once_with("p2")
     exists.assert_awaited_once()
     delete.assert_awaited_once()
-    preview.assert_awaited_once_with(context.bot, 1, "p3", 1, None, False)
+    preview.assert_awaited_once_with(
+        context.bot,
+        1,
+        "p3",
+        1,
+        None,
+        False,
+        total=2,
+        scheduled_ts=0,
+        edit_message=message,
+    )
 
 
 @pytest.mark.asyncio
@@ -130,7 +148,17 @@ async def test_schedule_browser_push_sends_and_shows_next(mocker: MockerFixture)
     send_media.assert_awaited_once_with(
         context.bot, [99], "/tmp/t.mp4", caption=None, supports_streaming=True
     )
-    preview.assert_awaited_once_with(context.bot, 1, "p1.mp4", 0, [99], False)
+    preview.assert_awaited_once_with(
+        context.bot,
+        1,
+        "p1.mp4",
+        0,
+        [99],
+        False,
+        total=1,
+        scheduled_ts=0,
+        edit_message=message,
+    )
 
 
 @pytest.mark.asyncio

@@ -3,7 +3,7 @@
 import datetime
 
 from loguru import logger
-from telegram import Update
+from telegram import BotCommand, BotCommandScopeChat, BotCommandScopeDefault, Update
 from telegram.ext import (
     Application,
     ApplicationBuilder,
@@ -17,15 +17,20 @@ from telegram.ext import (
 from telegram_auto_poster.bot.callbacks import (
     batch_browser_callback,
     comment_callback,
+    confirm_delete_batch_callback,
+    confirm_reset_stats_callback,
+    noop_callback,
     notok_callback,
     ok_callback,
     open_schedule_callback,
     push_callback,
     reschedule_callback,
+    reschedule_preset_callback,
     restore_callback,
     schedule_browser_callback,
     schedule_callback,
     send_batch_callback,
+    status_action_callback,
     undo_batch_callback,
     undo_schedule_callback,
     unschedule_callback,
@@ -40,8 +45,10 @@ from telegram_auto_poster.bot.commands import (
     help_command,
     notok_command,
     ok_command,
+    pause_command,
     post_scheduled_media_job,
     reset_stats_command,
+    resume_command,
     save_stats_command,
     sch_command,
     schedule_command,
@@ -49,23 +56,29 @@ from telegram_auto_poster.bot.commands import (
     send_luba_command,
     start_command,
     stats_command,
+    status_command,
     untrash_command,
 )
 
 # Import media handlers from handlers.py
-from telegram_auto_poster.bot.handlers import handle_media
+from telegram_auto_poster.bot.handlers import handle_media, handle_unsupported_message
 from telegram_auto_poster.config import Config
 from telegram_auto_poster.utils.timezone import get_display_tz
 from telegram_auto_poster.utils.ui import (
     CALLBACK_COMMENT,
+    CALLBACK_CONFIRM_DELETE_BATCH,
+    CALLBACK_CONFIRM_RESET_STATS,
+    CALLBACK_NOOP,
     CALLBACK_NOTOK,
     CALLBACK_OK,
     CALLBACK_OPEN_SCHEDULE,
     CALLBACK_PUSH,
     CALLBACK_RESCHEDULE,
+    CALLBACK_RESCHEDULE_PRESET,
     CALLBACK_RESTORE,
     CALLBACK_SCHEDULE,
     CALLBACK_SEND_BATCH,
+    CALLBACK_STATUS_ACTION,
     CALLBACK_UNDO_BATCH,
     CALLBACK_UNDO_SCHEDULE,
 )
@@ -185,6 +198,15 @@ class TelegramMemeBot:
         application.add_handler(
             CommandHandler("batch", batch_command, filters=new_message_filter)
         )
+        application.add_handler(
+            CommandHandler("status", status_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("pause", pause_command, filters=new_message_filter)
+        )
+        application.add_handler(
+            CommandHandler("resume", resume_command, filters=new_message_filter)
+        )
 
         # Register callback handlers - fixed to use exact pattern matching with regex
         logger.info("Registering callback handlers...")
@@ -223,6 +245,11 @@ class TelegramMemeBot:
         )
         application.add_handler(
             CallbackQueryHandler(
+                reschedule_preset_callback, pattern=rf"^{CALLBACK_RESCHEDULE_PRESET}:"
+            )
+        )
+        application.add_handler(
+            CallbackQueryHandler(
                 open_schedule_callback, pattern=rf"^{CALLBACK_OPEN_SCHEDULE}$"
             )
         )
@@ -239,14 +266,35 @@ class TelegramMemeBot:
         application.add_handler(
             CallbackQueryHandler(
                 schedule_browser_callback,
-                pattern=r"^/sch_(prev|next|unschedule|push):",
+                pattern=r"^/sch_(prev|next|unschedule|push|resched):",
             )
         )
         application.add_handler(
             CallbackQueryHandler(
                 batch_browser_callback,
-                pattern=r"^/batch_(prev|next|remove|push):",
+                pattern=r"^/batch_(prev|next|remove|push|sendall):",
             )
+        )
+        application.add_handler(
+            CallbackQueryHandler(
+                confirm_delete_batch_callback,
+                pattern=rf"^{CALLBACK_CONFIRM_DELETE_BATCH}:(yes|no)$",
+            )
+        )
+        application.add_handler(
+            CallbackQueryHandler(
+                confirm_reset_stats_callback,
+                pattern=rf"^{CALLBACK_CONFIRM_RESET_STATS}:(yes|no)$",
+            )
+        )
+        application.add_handler(
+            CallbackQueryHandler(
+                status_action_callback,
+                pattern=rf"^{CALLBACK_STATUS_ACTION}:",
+            )
+        )
+        application.add_handler(
+            CallbackQueryHandler(noop_callback, pattern=rf"^{CALLBACK_NOOP}$")
         )
 
         # Register media handler (exclude edited messages)
@@ -255,6 +303,15 @@ class TelegramMemeBot:
             MessageHandler(
                 (filters.PHOTO | filters.VIDEO) & filters.UpdateType.MESSAGE,
                 handle_media,
+            )
+        )
+        application.add_handler(
+            MessageHandler(
+                filters.ChatType.PRIVATE
+                & filters.UpdateType.MESSAGE
+                & ~filters.COMMAND
+                & ~(filters.PHOTO | filters.VIDEO),
+                handle_unsupported_message,
             )
         )
 
@@ -279,9 +336,56 @@ class TelegramMemeBot:
         # Just initialize the application
         logger.info("Initializing application...")
         await application.initialize()
+        await self._register_bot_commands(application)
 
         self.application = application
         return application
+
+    async def _register_bot_commands(self, application: "Application") -> None:
+        """Register native Telegram command menus (basic for users, full for admins)."""
+        set_commands = getattr(application.bot, "set_my_commands", None)
+        if not callable(set_commands):
+            return
+
+        user_commands = [
+            BotCommand("start", "Запустить бота"),
+            BotCommand("help", "Справка по отправке мемов"),
+        ]
+        admin_commands = [
+            BotCommand("status", "Панель управления ботом"),
+            BotCommand("sch", "Просмотр очереди публикаций"),
+            BotCommand("batch", "Просмотр текущего пакета"),
+            BotCommand("sendall", "Опубликовать весь пакет"),
+            BotCommand("pause", "Пауза автопостинга (/pause 2h)"),
+            BotCommand("resume", "Возобновить автопостинг"),
+            BotCommand("stats", "Статистика бота"),
+            BotCommand("delete_batch", "Очистить пакет"),
+            BotCommand("reset_stats", "Сбросить дневную статистику"),
+            BotCommand("untrash", "Восстановить из корзины"),
+            BotCommand("help", "Справка по командам"),
+        ]
+
+        try:
+            await set_commands(user_commands, scope=BotCommandScopeDefault())
+        except Exception as exc:
+            logger.warning(f"Failed to register default bot commands: {exc}")
+
+        admin_chat_targets: set[int | str] = set()
+        if self.bot_chat_id:
+            admin_chat_targets.add(self.bot_chat_id)
+        for admin_id in self.config.bot.admin_ids:
+            admin_chat_targets.add(admin_id)
+
+        for target_chat_id in admin_chat_targets:
+            try:
+                await set_commands(
+                    admin_commands,
+                    scope=BotCommandScopeChat(chat_id=target_chat_id),
+                )
+            except Exception as exc:
+                logger.debug(
+                    f"Could not register admin bot commands for chat {target_chat_id}: {exc}"
+                )
 
     async def start_polling(self) -> None:
         """Start receiving updates without running a separate event loop."""

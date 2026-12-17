@@ -10,6 +10,7 @@ from typing import IO, Any, Awaitable, Callable, Protocol, TypedDict
 
 from loguru import logger
 from telegram import InputMediaPhoto, InputMediaVideo, Message, Update
+from telegram.constants import ChatAction
 from telegram.ext import Application, ContextTypes
 
 from telegram_auto_poster.config import (
@@ -166,6 +167,60 @@ async def _run_background_ocr(
         cleanup_temp_file(image_path)
 
 
+def _format_source_label(source: object) -> str:
+    """Format a channel or username source consistently for review headers."""
+    text = str(source or "").strip()
+    if not text:
+        return ""
+    if text.startswith("@"):
+        return text
+    if text.lstrip("-").isdigit():
+        return f"#{text}"
+    if " " not in text and "/" not in text:
+        return f"@{text}"
+    return text
+
+
+def _format_review_header(
+    custom_text: str,
+    user_metadata: dict[str, Any] | None,
+    media_type: str,
+    *,
+    group_size: int | None = None,
+) -> str:
+    """Build a clean human-readable review header showing origin and media type."""
+    source_label = _format_source_label(
+        user_metadata.get("source") if user_metadata else None
+    )
+    is_suggestion = bool(user_metadata and user_metadata.get("user_id"))
+
+    if group_size is not None:
+        base = _("📚 Album ({count})").format(count=group_size)
+        if is_suggestion:
+            return (
+                f"{base} • "
+                + _("🙋 Suggestion from {source}").format(source=source_label)
+                if source_label
+                else f"{base} • " + _("🙋 User suggestion")
+            )
+        if source_label:
+            return f"{base} • {source_label}"
+        return custom_text or base
+
+    icon = "🎬" if media_type == "video" else "🖼"
+    if is_suggestion:
+        if source_label:
+            return f"{icon} " + _("🙋 Suggestion from {source}").format(
+                source=source_label
+            )
+        return f"{icon} " + _("🙋 User suggestion")
+    if source_label:
+        return f"{icon} " + _("📢 Channel: {source}").format(source=source_label)
+    return custom_text or (
+        f"{icon} " + (_("New video") if media_type == "video" else _("New photo"))
+    )
+
+
 def _build_review_caption(
     base_caption: str,
     suggested_caption: str,
@@ -275,6 +330,18 @@ async def handle_media_type(
     )
 
     await stats.record_received(media_type)
+
+    send_chat_action = getattr(getattr(context, "bot", None), "send_chat_action", None)
+    if callable(send_chat_action):
+        try:
+            action = (
+                ChatAction.UPLOAD_VIDEO
+                if media_type == "video"
+                else ChatAction.UPLOAD_PHOTO
+            )
+            await send_chat_action(chat_id=chat_id, action=action)
+        except Exception:
+            pass
 
     temp_path = None
     try:
@@ -586,8 +653,9 @@ async def process_photo(
         async def _send(
             media_file: IO[bytes], caption: str, keyboard: object
         ) -> Message:
+            header = _format_review_header(custom_text, user_metadata, "photo")
             full_caption = _build_review_caption(
-                f"{custom_text}\nNew post found\n{PHOTOS_PATH}/{processed_name}",
+                f"{header}\n{PHOTOS_PATH}/{processed_name}",
                 caption,
             )
             return await application.bot.send_photo(
@@ -710,8 +778,9 @@ async def process_video(
         async def _send(
             media_file: IO[bytes], caption: str, keyboard: object
         ) -> Message:
+            header = _format_review_header(custom_text, user_metadata, "video")
             full_caption = _build_review_caption(
-                f"{custom_text}\nNew post found\n{VIDEOS_PATH}/{processed_name}",
+                f"{header}\n{VIDEOS_PATH}/{processed_name}",
                 caption,
             )
             return await application.bot.send_video(
@@ -948,7 +1017,10 @@ async def process_media_group(
                 bot_data.get("prompt_target_channel", False),
                 include_comment=bool(user_metadata and user_metadata.get("user_id")),
             )
-            summary_text = custom_text + "\nNew grouped post:\n" + "\n".join(sent_paths)
+            header = _format_review_header(
+                custom_text, user_metadata, "group", group_size=len(sent_paths)
+            )
+            summary_text = f"{header}\n" + "\n".join(sent_paths)
             summary_msg = await application.bot.send_message(
                 chat_id=bot_chat_id,
                 text=summary_text,
@@ -1017,3 +1089,24 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 "Cannot send error reply in handle_media: both update.message and "
                 "update.effective_chat are missing"
             )
+
+
+async def handle_unsupported_message(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Guide users in private chats who send unsupported content instead of photo/video."""
+    del context
+    chat = getattr(update, "effective_chat", None)
+    if getattr(chat, "type", None) != "private":
+        return
+    message = _get_message(update)
+    if message is None:
+        return
+    set_locale(resolve_locale(update))
+    await message.reply_text(
+        _(
+            "Отправьте фото или видео (как медиа, не файлом), чтобы предложить мем в канал. "
+            "Для справки нажмите /help."
+        ),
+        do_quote=True,
+    )

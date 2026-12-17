@@ -361,6 +361,7 @@ async def test_reset_stats_command(mocker: MockerFixture, commands, response, ex
         message=SimpleNamespace(reply_text=mocker.AsyncMock()),
     )
     context = mocker.MagicMock()
+    context.args = ["confirm"]
     mocker.patch.object(commands, "check_admin_rights", return_value=True)
     mock_stats = mocker.patch.object(commands, "stats")
     mock_stats.reset_daily_stats = mocker.AsyncMock(return_value=response)
@@ -414,6 +415,7 @@ async def test_reset_stats_command_handles_exception(mocker: MockerFixture, comm
         message=SimpleNamespace(reply_text=mocker.AsyncMock()),
     )
     context = mocker.MagicMock()
+    context.args = ["confirm"]
     mocker.patch.object(commands, "check_admin_rights", return_value=True)
     mock_stats = mocker.patch.object(commands, "stats")
     mock_stats.reset_daily_stats = mocker.AsyncMock(side_effect=Exception("boom"))
@@ -578,7 +580,7 @@ async def test_delete_batch_command_replies_to_effective_message_when_empty(
 
     await commands.delete_batch_command(update, context)
 
-    msg.reply_text.assert_awaited_once_with("No files in batch to delete!")
+    msg.reply_text.assert_awaited_once_with("В пакете нет файлов для удаления.")
     bot.send_message.assert_not_awaited()
 
 
@@ -741,7 +743,9 @@ async def test_sch_command_uses_preview(mocker: MockerFixture, commands):
 
     await commands.sch_command(update, context)
 
-    preview.assert_awaited_once_with(context.bot, 99, "p1.jpg", 0, None, False)
+    preview.assert_awaited_once_with(
+        context.bot, 99, "p1.jpg", 0, None, False, total=1, scheduled_ts=0
+    )
 
 
 @pytest.mark.asyncio
@@ -762,7 +766,7 @@ async def test_batch_command_uses_preview(mocker: MockerFixture, commands):
 
     await commands.batch_command(update, context)
 
-    preview.assert_awaited_once_with(context.bot, 99, "p1.jpg", 0, None, False)
+    preview.assert_awaited_once_with(context.bot, 99, "p1.jpg", 0, None, False, total=1)
 
 
 @pytest.mark.asyncio
@@ -776,25 +780,31 @@ async def test_send_schedule_preview_builds_markup(tmp_path, mocker: MockerFixtu
         "telegram_auto_poster.bot.callbacks.download_from_minio",
         return_value=(str(temp_file), None),
     )
-    edit_mock = mocker.AsyncMock()
-    msg = SimpleNamespace(edit_reply_markup=edit_mock)
+    mocker.patch(
+        "telegram_auto_poster.bot.callbacks.storage.get_submission_metadata",
+        new=mocker.AsyncMock(return_value={"source": "cool_memes"}),
+    )
+    msg = SimpleNamespace()
     send_media = mocker.AsyncMock(return_value=msg)
     mocker.patch(
         "telegram_auto_poster.bot.callbacks.send_media_to_telegram", send_media
     )
 
     bot = SimpleNamespace()
-    await send_schedule_preview(bot, 1, "photos/a.jpg", 2)
+    await send_schedule_preview(
+        bot, 1, "photos/a.jpg", 2, total=5, scheduled_ts=1700000000
+    )
 
     send_media.assert_awaited_once()
-    assert edit_mock.awaited
-    markup = edit_mock.call_args.kwargs["reply_markup"]
-    texts = [b.text for b in markup.inline_keyboard[0]]
-    assert texts == ["Prev", "Unschedule", "Push", "Next"]
-    row = markup.inline_keyboard[0]
-    assert row[1].callback_data == "/sch_unschedule:2"
-    assert row[2].callback_data == "/sch_push:2"
-    assert row[3].callback_data == "/sch_next:2"
+    kwargs = send_media.await_args.kwargs
+    assert "3 / 5" in kwargs["caption"]
+    assert "@cool_memes" in kwargs["caption"]
+    assert kwargs["caption"].endswith("photos/a.jpg")
+    markup = kwargs["reply_markup"]
+    nav_callbacks = [b.callback_data for b in markup.inline_keyboard[0]]
+    assert nav_callbacks == ["/sch_prev:2", "/noop", "/sch_next:2"]
+    action_callbacks = [b.callback_data for b in markup.inline_keyboard[1]]
+    assert action_callbacks == ["/sch_push:2", "/sch_resched:2", "/sch_unschedule:2"]
 
 
 @pytest.mark.asyncio

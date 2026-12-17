@@ -117,10 +117,10 @@ async def test_schedule_callback_attaches_result_keyboard(mocker: MockerFixture)
     )
     markup = query.message.edit_caption.await_args.kwargs["reply_markup"]
     first_row = markup.inline_keyboard[0]
-    assert first_row[0].text == "Undo: processed_x.jpg"
+    assert first_row[0].text == "↩️ Undo"
     assert first_row[0].callback_data.startswith(f"{CALLBACK_UNDO_SCHEDULE}:")
     assert first_row[1].callback_data.startswith(f"{CALLBACK_RESCHEDULE}:")
-    assert markup.inline_keyboard[-1][0].text == "Scheduled posts"
+    assert markup.inline_keyboard[-1][0].text == "📅 Scheduled posts"
     assert not callbacks._IN_FLIGHT_KEYS
 
 
@@ -268,7 +268,7 @@ async def test_undo_schedule_restores_post_using_move_file_and_review_keyboard(
     text = query.message.edit_text.await_args.args[0]
     assert text == "Returned to review:\nphotos/processed_x.jpg"
     markup = query.message.edit_text.await_args.kwargs["reply_markup"]
-    assert markup.inline_keyboard[0][1].text == "Schedule"
+    assert markup.inline_keyboard[0][1].text == "⏰ Schedule"
     assert not callbacks._IN_FLIGHT_KEYS
 
 
@@ -457,6 +457,8 @@ async def test_open_schedule_callback_opens_preview(mocker: MockerFixture):
         0,
         ["@channel"],
         False,
+        total=1,
+        scheduled_ts=1000,
     )
 
 
@@ -776,7 +778,7 @@ async def test_schedule_then_undo_round_trip(mocker: MockerFixture):
         "photos/processed_x.jpg",
     )
     assert message.caption == "Returned to review:\nphotos/processed_x.jpg"
-    assert message.reply_markup.inline_keyboard[0][1].text == "Schedule"
+    assert message.reply_markup.inline_keyboard[0][1].text == "⏰ Schedule"
     assert not callbacks._IN_FLIGHT_KEYS
 
 
@@ -811,7 +813,7 @@ async def test_schedule_callback_localizes_result_keyboard_in_russian(
 
     markup = query.message.edit_caption.await_args.kwargs["reply_markup"]
     first_row = markup.inline_keyboard[0]
-    assert first_row[0].text == "Отменить: processed_x.jpg"
-    assert first_row[1].text == "Перенести"
-    assert markup.inline_keyboard[-1][0].text == "Запланированные"
+    assert first_row[0].text == "↩️ Отменить"
+    assert first_row[1].text == "⏰ Перенести"
+    assert markup.inline_keyboard[-1][0].text == "📅 Открыть очередь"
     assert not callbacks._IN_FLIGHT_KEYS

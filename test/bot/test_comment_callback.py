@@ -26,11 +26,11 @@ async def test_comment_callback_toggles_keyboard_off(mocker):
 
     await comment_callback(update, context)
 
-    query.answer.assert_awaited_once_with()
+    query.answer.assert_awaited_once_with("✍️ Подпись: ВЫКЛ")
     query.edit_message_reply_markup.assert_awaited_once()
     markup = query.edit_message_reply_markup.await_args.kwargs["reply_markup"]
     assert markup.inline_keyboard[-1][0].callback_data == f"{CALLBACK_COMMENT}:0"
-    assert markup.inline_keyboard[-1][0].text == "комментарий ✖️"
+    assert markup.inline_keyboard[-1][0].text == "✍️ Подпись: ВЫКЛ"
 
 
 @pytest.mark.asyncio
@@ -54,7 +54,7 @@ async def test_comment_callback_respects_user_locale_en(mocker):
     await comment_callback(update, context)
 
     markup = query.edit_message_reply_markup.await_args.kwargs["reply_markup"]
-    assert markup.inline_keyboard[-1][0].text == "comment ✖️"
+    assert markup.inline_keyboard[-1][0].text == "✍️ Attribution: OFF"
 
 
 @pytest.mark.asyncio
@@ -77,7 +77,7 @@ async def test_comment_callback_ignores_message_not_modified(mocker):
     )
 
     await comment_callback(update, context)
-    query.answer.assert_awaited_once_with()
+    query.answer.assert_awaited_once_with("✍️ Подпись: ВЫКЛ")
 
 
 @pytest.mark.asyncio

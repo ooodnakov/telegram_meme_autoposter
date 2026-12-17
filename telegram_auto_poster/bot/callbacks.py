@@ -13,6 +13,8 @@ from telegram import (
     InaccessibleMessage,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputMediaPhoto,
+    InputMediaVideo,
     Message,
     Update,
 )
@@ -54,7 +56,11 @@ from telegram_auto_poster.utils.i18n import (
     resolve_locale,
     set_locale,
 )
-from telegram_auto_poster.utils.scheduler import find_next_available_slot
+from telegram_auto_poster.utils.scheduler import (
+    find_next_available_slot,
+    get_schedule_pause_state,
+    set_schedule_pause,
+)
 from telegram_auto_poster.utils.stats import stats
 from telegram_auto_poster.utils.storage import storage
 from telegram_auto_poster.utils.timezone import (
@@ -81,9 +87,13 @@ from telegram_auto_poster.utils.ui import (
     CALLBACK_UNDO_BATCH,
     CALLBACK_UNDO_SCHEDULE,
     approval_keyboard,
+    batch_browser_keyboard,
     batch_result_keyboard,
     comment_enabled_from_message,
+    reschedule_presets_keyboard,
+    schedule_browser_keyboard,
     scheduled_result_keyboard,
+    status_panel_keyboard,
     trashed_keyboard,
 )
 
@@ -397,15 +407,17 @@ async def schedule_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     )
     if not await check_callback_admin_rights(update, context):
         return
-    await query.answer()
 
     paths = extract_paths_from_message(message)
     if not paths:
+        await query.answer()
         return
 
     claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
     if claimed is None:
+        await query.answer(i18n_("⏳ Already processing..."))
         return
+    await query.answer(i18n_("⏰ Scheduling..."))
 
     try:
         await _clear_reply_markup(query)
@@ -496,15 +508,17 @@ async def ok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if not await check_callback_admin_rights(update, context):
         return
-    await query.answer()
 
     paths = extract_paths_from_message(message)
     if not paths:
+        await query.answer()
         return
 
     claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
     if claimed is None:
+        await query.answer(i18n_("⏳ Already processing..."))
         return
+    await query.answer(i18n_("📦 Adding to batch..."))
 
     try:
         await _clear_reply_markup(query)
@@ -631,10 +645,12 @@ async def comment_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     )
     if not await check_callback_admin_rights(update, context):
         return
-    await query.answer()
 
     current_enabled = (query.data or "").rsplit(":", 1)[-1] == "1"
     comment_enabled = not current_enabled
+    await query.answer(
+        i18n_("✍️ Attribution: ON") if comment_enabled else i18n_("✍️ Attribution: OFF")
+    )
     bot_data = _get_bot_data(context)
     try:
         await query.edit_message_reply_markup(
@@ -666,7 +682,6 @@ async def push_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if not await check_callback_admin_rights(update, context):
         return
-    await query.answer()
 
     bot_data = _get_bot_data(context)
     target_channels = bot_data.get("target_channel_ids")
@@ -678,16 +693,20 @@ async def push_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             target_channels = [selected]
 
     if not target_channels:
+        await query.answer()
         await message.reply_text("Target channel ID not set!")
         return
 
     paths = extract_paths_from_message(message)
     if not paths:
+        await query.answer()
         return
 
     claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
     if claimed is None:
+        await query.answer(i18n_("⏳ Already processing..."))
         return
+    await query.answer(i18n_("🚀 Publishing..."))
 
     media_items: list[dict[str, Any]] = []
     try:
@@ -786,15 +805,17 @@ async def notok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if not await check_callback_admin_rights(update, context):
         return
-    await query.answer()
 
     paths = extract_paths_from_message(message)
     if not paths:
+        await query.answer()
         return
 
     claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
     if claimed is None:
+        await query.answer(i18n_("⏳ Already processing..."))
         return
+    await query.answer(i18n_("🗑 Moving to trash..."))
 
     try:
         await _clear_reply_markup(query)
@@ -859,15 +880,17 @@ async def restore_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     )
     if not await check_callback_admin_rights(update, context):
         return
-    await query.answer()
 
     paths = extract_paths_from_message(message)
     if not paths:
+        await query.answer()
         return
 
     claimed = _claim_moderation_keys(_moderation_keys_for_query(query, paths))
     if claimed is None:
+        await query.answer(i18n_("⏳ Already processing..."))
         return
+    await query.answer(i18n_("♻️ Restoring..."))
 
     try:
         await _clear_reply_markup(query)
@@ -1141,14 +1164,155 @@ async def reschedule_callback(
     scheduled = {int(ts): path for path, ts in scheduled_posts}
     file_path = scheduled.get(timestamp)
     if file_path is None:
-        await message.reply_text("This post is no longer scheduled.")
+        await message.reply_text(i18n_("This post is no longer scheduled."))
         return
 
+    current_time = format_display(datetime.datetime.fromtimestamp(timestamp, tz=UTC))
     await message.reply_text(
-        "Reply to this message with the new time:\n"
-        f"{file_path}\n"
-        "/schedule YYYY-MM-DD HH:MM"
+        i18n_(
+            "⏰ Current time: {time}\n"
+            "Pick a quick preset or reply with /schedule <time> "
+            "(e.g. 18:30, +2h, tomorrow 10:00, YYYY-MM-DD HH:MM):\n"
+            "{path}"
+        ).format(time=current_time, path=file_path),
+        reply_markup=reschedule_presets_keyboard(timestamp),
     )
+
+
+async def reschedule_preset_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Apply a quick inline reschedule preset to a scheduled post."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    message = _get_query_message(query)
+    if query is None or message is None:
+        return
+    if not await check_callback_admin_rights(update, context):
+        return
+
+    data = query.data or ""
+    parts = data.split(":")
+    if len(parts) < 3:
+        await query.answer()
+        await message.reply_text("Invalid request")
+        return
+
+    try:
+        old_timestamp = int(parts[1])
+    except ValueError:
+        await query.answer()
+        await message.reply_text("Invalid request")
+        return
+
+    preset = parts[2]
+    if preset == "cancel":
+        await query.answer(i18n_("Cancelled"))
+        await _edit_message(query, i18n_("Reschedule cancelled."))
+        return
+
+    try:
+        scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+    except Exception as e:
+        logger.exception("Error loading schedule in reschedule_preset_callback")
+        await stats.record_error(
+            "processing", f"Error in reschedule_preset_callback: {str(e)}"
+        )
+        await query.answer()
+        await message.reply_text(
+            i18n_("Sorry, an unexpected error occurred. Please try again later.")
+        )
+        return
+
+    scheduled_map = {int(ts): path for path, ts in scheduled_posts}
+    file_path = scheduled_map.get(old_timestamp)
+    if file_path is None:
+        paths = extract_paths_from_message(message)
+        if paths:
+            file_path = next(
+                (p for p, _ts in scheduled_posts if p == paths[0]),
+                None,
+            )
+    if file_path is None:
+        await query.answer(i18n_("This post is no longer scheduled."), show_alert=True)
+        await _edit_message(query, i18n_("This post is no longer scheduled."))
+        return
+
+    claimed = _claim_moderation_keys(_moderation_keys_for_query(query, [file_path]))
+    if claimed is None:
+        await query.answer(i18n_("⏳ Already processing..."))
+        return
+
+    try:
+        now = now_utc()
+        display_tz = get_display_tz()
+        local_now = now.astimezone(display_tz)
+        bot_data = _get_bot_data(context)
+
+        if preset == "1h":
+            target_dt = now + datetime.timedelta(hours=1)
+        elif preset == "3h":
+            target_dt = now + datetime.timedelta(hours=3)
+        elif preset == "eve":
+            candidate = local_now.replace(hour=20, minute=0, second=0, microsecond=0)
+            if candidate <= local_now:
+                candidate += datetime.timedelta(days=1)
+            target_dt = candidate.astimezone(UTC)
+        elif preset == "tom":
+            candidate = (local_now + datetime.timedelta(days=1)).replace(
+                hour=10, minute=0, second=0, microsecond=0
+            )
+            target_dt = candidate.astimezone(UTC)
+        elif preset == "next":
+            remaining_posts = [
+                (path, ts) for path, ts in scheduled_posts if path != file_path
+            ]
+            target_dt = find_next_available_slot(
+                now,
+                remaining_posts,
+                bot_data.get("quiet_hours_start", 22),
+                bot_data.get("quiet_hours_end", 10),
+                interval_minutes=CONFIG.schedule.interval_minutes,
+                jitter_minutes=CONFIG.schedule.jitter_minutes,
+            )
+        else:
+            await query.answer()
+            await message.reply_text("Invalid request")
+            return
+
+        new_ts = int(target_dt.timestamp())
+        await asyncio.to_thread(db.add_scheduled_post, new_ts, file_path)
+        await stats.record_scheduled(new_ts, is_reschedule=True)
+
+        display_str = format_display(target_dt)
+        await query.answer(i18n_("⏰ Rescheduled to {time}").format(time=display_str))
+        await _edit_message(
+            query,
+            i18n_("✅ Rescheduled to {time}\n{path}").format(
+                time=display_str, path=file_path
+            ),
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton(
+                            i18n_("📅 Scheduled posts"),
+                            callback_data=CALLBACK_OPEN_SCHEDULE,
+                        )
+                    ]
+                ]
+            ),
+        )
+    except Exception as e:
+        logger.exception("Error applying reschedule preset")
+        await stats.record_error(
+            "processing", f"Error in reschedule_preset_callback: {str(e)}"
+        )
+        await query.answer()
+        await message.reply_text(
+            i18n_("Sorry, an unexpected error occurred. Please try again later.")
+        )
+    finally:
+        _release_moderation_keys(claimed)
 
 
 async def open_schedule_callback(
@@ -1181,6 +1345,8 @@ async def open_schedule_callback(
             0,
             bot_data.get("target_channel_ids"),
             bool(bot_data.get("prompt_target_channel")),
+            total=len(scheduled_posts),
+            scheduled_ts=scheduled_posts[0][1],
         )
     except Exception as e:
         logger.error(f"Error in open_schedule_callback: {e}")
@@ -1350,6 +1516,135 @@ async def send_batch_callback(
         _release_moderation_keys(claimed)
 
 
+async def _build_browser_caption(
+    file_path: str,
+    *,
+    kind: str,
+    index: int,
+    total: int | None = None,
+    scheduled_ts: int | float | None = None,
+) -> str:
+    """Build an informative browser caption keeping ``file_path`` on the last line."""
+    lines: list[str] = []
+    if kind == "schedule":
+        pos = (
+            i18n_("📅 Queue: {current} / {total}").format(
+                current=index + 1, total=total
+            )
+            if total is not None
+            else i18n_("📅 Queue #{current}").format(current=index + 1)
+        )
+        lines.append(pos)
+        if scheduled_ts is not None:
+            dt_str = format_display(
+                datetime.datetime.fromtimestamp(int(scheduled_ts), tz=UTC)
+            )
+            lines.append(i18n_("⏰ {time}").format(time=dt_str))
+    else:
+        pos = (
+            i18n_("📦 Batch: {current} / {total}").format(
+                current=index + 1, total=total
+            )
+            if total is not None
+            else i18n_("📦 Batch #{current}").format(current=index + 1)
+        )
+        lines.append(pos)
+
+    try:
+        meta = await storage.get_submission_metadata(file_path)
+    except Exception:
+        meta = None
+    source = _opt_str(meta.get("source")) if meta else None
+    if source:
+        source_display = (
+            source
+            if source.startswith("@") or source.lstrip("-").isdigit() or " " in source
+            else f"@{source}"
+        )
+        lines.append(i18n_("📢 Source: {source}").format(source=source_display))
+
+    lines.append(file_path)
+    return "\n".join(lines)
+
+
+async def _send_or_edit_browser_preview(
+    bot: Bot,
+    chat_id: int,
+    file_path: str,
+    *,
+    caption: str,
+    markup: InlineKeyboardMarkup,
+    edit_message: Message | None = None,
+) -> Message:
+    """Display a media preview, editing ``edit_message`` in place when possible."""
+    temp_path = None
+    try:
+        temp_path, _ = await download_from_minio(file_path, BUCKET_MAIN)
+        if temp_path is None:
+            raise MinioError(f"Failed to download {file_path} from MinIO")
+
+        is_video = _is_streaming_video(temp_path)
+        edit_media_fn = (
+            getattr(edit_message, "edit_media", None)
+            if edit_message is not None
+            else None
+        )
+        if edit_message is not None and callable(edit_media_fn):
+            try:
+                with open(temp_path, "rb") as media_fh:
+                    media_obj: InputMediaPhoto | InputMediaVideo = (
+                        InputMediaVideo(
+                            media_fh,
+                            caption=caption,
+                            supports_streaming=True,
+                        )
+                        if is_video
+                        else InputMediaPhoto(media_fh, caption=caption)
+                    )
+                    edited = await edit_media_fn(media=media_obj, reply_markup=markup)
+                if isinstance(edited, Message):
+                    return edited
+                return edit_message
+            except Exception as exc:
+                logger.debug(
+                    f"Falling back to resend for preview {file_path}: edit_media failed ({exc})"
+                )
+
+        if edit_message is not None:
+            delete_fn = getattr(edit_message, "delete", None)
+            if callable(delete_fn):
+                try:
+                    await delete_fn()
+                except Exception as exc:
+                    logger.debug(f"Could not delete previous preview message: {exc}")
+
+        try:
+            message = await send_media_to_telegram(
+                bot,
+                chat_id,
+                temp_path,
+                caption=caption,
+                supports_streaming=is_video,
+                reply_markup=markup,
+            )
+        except TypeError:
+            message = await send_media_to_telegram(
+                bot,
+                chat_id,
+                temp_path,
+                caption=caption,
+                supports_streaming=is_video,
+            )
+            if message is not None and hasattr(message, "edit_reply_markup"):
+                await message.edit_reply_markup(reply_markup=markup)
+
+        if message is None:
+            raise TelegramMediaError(f"Failed to send preview for {file_path}")
+        return message
+    finally:
+        cleanup_temp_file(temp_path)
+
+
 async def send_schedule_preview(
     bot: Bot,
     chat_id: int,
@@ -1357,55 +1652,33 @@ async def send_schedule_preview(
     index: int,
     target_channels: list[str] | None = None,
     prompt_channel: bool = False,
+    *,
+    total: int | None = None,
+    scheduled_ts: int | float | None = None,
+    edit_message: Message | None = None,
 ) -> Message:
-    """Send a preview of a scheduled post with navigation buttons."""
-    buttons = [
-        [
-            InlineKeyboardButton("Prev", callback_data=f"/sch_prev:{index}"),
-            InlineKeyboardButton(
-                "Unschedule",
-                callback_data=f"/sch_unschedule:{index}",
-            ),
-            InlineKeyboardButton("Next", callback_data=f"/sch_next:{index}"),
-        ]
-    ]
-    channels = target_channels or []
-    if prompt_channel and len(channels) > 1:
-        for ch in channels:
-            buttons.append(
-                [
-                    InlineKeyboardButton(
-                        f"Push {ch}", callback_data=f"/sch_push:{index}:{ch}"
-                    )
-                ]
-            )
-        buttons.append(
-            [InlineKeyboardButton("Push all", callback_data=f"/sch_push:{index}:all")]
-        )
-    else:
-        buttons[0].insert(
-            2, InlineKeyboardButton("Push", callback_data=f"/sch_push:{index}")
-        )
-    markup = InlineKeyboardMarkup(buttons)
-
-    temp_path = None
-    try:
-        temp_path, _ = await download_from_minio(file_path, BUCKET_MAIN)
-        if temp_path is None:
-            raise MinioError(f"Failed to download {file_path} from MinIO")
-        message = await send_media_to_telegram(
-            bot,
-            chat_id,
-            temp_path,
-            caption=file_path,
-            supports_streaming=_is_streaming_video(temp_path),
-        )
-        if message is None:
-            raise TelegramMediaError(f"Failed to send schedule preview for {file_path}")
-        await message.edit_reply_markup(reply_markup=markup)
-        return message
-    finally:
-        cleanup_temp_file(temp_path)
+    """Send or update a preview of a scheduled post with navigation buttons."""
+    markup = schedule_browser_keyboard(
+        index,
+        total=total,
+        target_channels=target_channels,
+        prompt_channel=prompt_channel,
+    )
+    caption = await _build_browser_caption(
+        file_path,
+        kind="schedule",
+        index=index,
+        total=total,
+        scheduled_ts=scheduled_ts,
+    )
+    return await _send_or_edit_browser_preview(
+        bot,
+        chat_id,
+        file_path,
+        caption=caption,
+        markup=markup,
+        edit_message=edit_message,
+    )
 
 
 async def _remove_post_and_show_next(
@@ -1424,9 +1697,8 @@ async def _remove_post_and_show_next(
     message = _get_query_message(query)
     if message is None:
         return
-    await message.delete()
     idx = min(index, len(scheduled_posts) - 1)
-    next_path = scheduled_posts[idx][0]
+    next_path, next_ts = scheduled_posts[idx]
     bot_data = _get_bot_data(context)
     await send_schedule_preview(
         context.bot,
@@ -1435,6 +1707,9 @@ async def _remove_post_and_show_next(
         idx,
         bot_data.get("target_channel_ids"),
         bool(bot_data.get("prompt_target_channel")),
+        total=len(scheduled_posts),
+        scheduled_ts=next_ts,
+        edit_message=message,
     )
 
 
@@ -1478,8 +1753,7 @@ async def schedule_browser_callback(
             else:
                 idx = (idx + 1) % len(scheduled_posts)
 
-            await message.delete()
-            file_path = scheduled_posts[idx][0]
+            file_path, scheduled_ts = scheduled_posts[idx]
             await send_schedule_preview(
                 context.bot,
                 message.chat_id,
@@ -1487,6 +1761,38 @@ async def schedule_browser_callback(
                 idx,
                 bot_data.get("target_channel_ids"),
                 bool(bot_data.get("prompt_target_channel")),
+                total=len(scheduled_posts),
+                scheduled_ts=scheduled_ts,
+                edit_message=message,
+            )
+            return
+
+        if action == "resched":
+            try:
+                idx = int(payload_parts[0])
+            except (ValueError, IndexError):
+                await message.reply_text("Invalid request")
+                return
+            scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+            scheduled_paths = [p[0] for p in scheduled_posts]
+            file_path, resolved_idx = _resolve_indexed_target(
+                scheduled_paths, idx, message
+            )
+            if file_path is None or resolved_idx is None:
+                await _edit_message(query, "No posts scheduled.")
+                return
+            timestamp = int(scheduled_posts[resolved_idx][1])
+            current_time = format_display(
+                datetime.datetime.fromtimestamp(timestamp, tz=UTC)
+            )
+            await message.reply_text(
+                i18n_(
+                    "⏰ Current time: {time}\n"
+                    "Pick a quick preset or reply with /schedule <time> "
+                    "(e.g. 18:30, +2h, tomorrow 10:00, YYYY-MM-DD HH:MM):\n"
+                    "{path}"
+                ).format(time=current_time, path=file_path),
+                reply_markup=reschedule_presets_keyboard(timestamp),
             )
             return
 
@@ -1608,51 +1914,31 @@ async def send_batch_preview(
     index: int,
     target_channels: list[str] | None = None,
     prompt_channel: bool = False,
+    *,
+    total: int | None = None,
+    edit_message: Message | None = None,
 ) -> Message:
-    """Show a preview of a batch file with navigation buttons."""
-    buttons = [
-        [
-            InlineKeyboardButton("Prev", callback_data=f"/batch_prev:{index}"),
-            InlineKeyboardButton("Remove", callback_data=f"/batch_remove:{index}"),
-            InlineKeyboardButton("Next", callback_data=f"/batch_next:{index}"),
-        ]
-    ]
-    channels = target_channels or []
-    if prompt_channel and len(channels) > 1:
-        for ch in channels:
-            buttons.append(
-                [
-                    InlineKeyboardButton(
-                        f"Push {ch}", callback_data=f"/batch_push:{index}:{ch}"
-                    )
-                ]
-            )
-        buttons.append(
-            [InlineKeyboardButton("Push all", callback_data=f"/batch_push:{index}:all")]
-        )
-    else:
-        buttons[0].insert(
-            2, InlineKeyboardButton("Push", callback_data=f"/batch_push:{index}")
-        )
-    markup = InlineKeyboardMarkup(buttons)
-    temp_path = None
-    try:
-        temp_path, _ = await download_from_minio(file_path, BUCKET_MAIN)
-        if temp_path is None:
-            raise MinioError(f"Failed to download {file_path} from MinIO")
-        message = await send_media_to_telegram(
-            bot,
-            chat_id,
-            temp_path,
-            caption=file_path,
-            supports_streaming=_is_streaming_video(temp_path),
-        )
-        if message is None:
-            raise TelegramMediaError(f"Failed to send batch preview for {file_path}")
-        await message.edit_reply_markup(reply_markup=markup)
-        return message
-    finally:
-        cleanup_temp_file(temp_path)
+    """Show or update a preview of a batch file with navigation buttons."""
+    markup = batch_browser_keyboard(
+        index,
+        total=total,
+        target_channels=target_channels,
+        prompt_channel=prompt_channel,
+    )
+    caption = await _build_browser_caption(
+        file_path,
+        kind="batch",
+        index=index,
+        total=total,
+    )
+    return await _send_or_edit_browser_preview(
+        bot,
+        chat_id,
+        file_path,
+        caption=caption,
+        markup=markup,
+        edit_message=edit_message,
+    )
 
 
 async def batch_browser_callback(
@@ -1691,7 +1977,6 @@ async def batch_browser_callback(
                 idx = (idx - 1) % len(batch_files)
             else:
                 idx = (idx + 1) % len(batch_files)
-            await message.delete()
             file_path = batch_files[idx]
             await send_batch_preview(
                 context.bot,
@@ -1700,7 +1985,30 @@ async def batch_browser_callback(
                 idx,
                 bot_data.get("target_channel_ids"),
                 bool(bot_data.get("prompt_target_channel")),
+                total=len(batch_files),
+                edit_message=message,
             )
+            return
+        if action == "sendall":
+            target_channels = bot_data.get("target_channel_ids")
+            if not target_channels:
+                await message.reply_text("Target channel ID not set!")
+                return
+            claimed = _claim_moderation_keys(
+                [*_moderation_keys_for_query(query, []), "batch:send"]
+            )
+            if claimed is None:
+                return
+            from telegram_auto_poster.bot.commands import send_batch_to_channels
+
+            await _clear_reply_markup(query)
+            sent_count = await send_batch_to_channels(context, list(target_channels))
+            if sent_count:
+                await _edit_message(
+                    query, i18n_("Batch sent: {count} items.").format(count=sent_count)
+                )
+            else:
+                await _edit_message(query, "No items in batch.")
             return
         if action == "remove":
             try:
@@ -1726,7 +2034,6 @@ async def batch_browser_callback(
             if not batch_files:
                 await _edit_message(query, "No items in batch.")
                 return
-            await message.delete()
             next_idx = min(resolved_idx, len(batch_files) - 1)
             await send_batch_preview(
                 context.bot,
@@ -1735,6 +2042,8 @@ async def batch_browser_callback(
                 next_idx,
                 bot_data.get("target_channel_ids"),
                 bool(bot_data.get("prompt_target_channel")),
+                total=len(batch_files),
+                edit_message=message,
             )
             return
         if action == "push":
@@ -1805,7 +2114,6 @@ async def batch_browser_callback(
             if not batch_files:
                 await _edit_message(query, "No items in batch.")
                 return
-            await message.delete()
             next_idx = min(resolved_idx, len(batch_files) - 1)
             await send_batch_preview(
                 context.bot,
@@ -1814,6 +2122,8 @@ async def batch_browser_callback(
                 next_idx,
                 bot_data.get("target_channel_ids"),
                 bool(bot_data.get("prompt_target_channel")),
+                total=len(batch_files),
+                edit_message=message,
             )
     except Exception as e:
         logger.error(f"Error in batch_browser_callback: {e}")
@@ -1821,3 +2131,244 @@ async def batch_browser_callback(
     finally:
         if claimed:
             _release_moderation_keys(claimed)
+
+
+async def noop_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Acknowledge informational non-interactive inline buttons (e.g. page counter)."""
+    del context
+    query = update.callback_query
+    if query is not None:
+        await query.answer()
+
+
+async def build_status_panel() -> tuple[str, InlineKeyboardMarkup]:
+    """Build the admin status summary text and control-panel keyboard."""
+    scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+    pause_state = await asyncio.to_thread(get_schedule_pause_state)
+    batch_files = await list_batch_files()
+    trashed_count = await db.get_trashed_posts_count()
+
+    is_paused = bool(pause_state.get("paused"))
+    paused_until = pause_state.get("paused_until")
+    if is_paused:
+        if paused_until:
+            until_str = format_display(
+                datetime.datetime.fromtimestamp(int(paused_until), tz=UTC)
+            )
+            pause_label = i18n_("⏸ Paused until {time}").format(time=until_str)
+        else:
+            pause_label = i18n_("⏸ Paused (indefinite)")
+    else:
+        pause_label = i18n_("▶️ Active")
+
+    if scheduled_posts:
+        next_ts = int(scheduled_posts[0][1])
+        next_str = format_display(datetime.datetime.fromtimestamp(next_ts, tz=UTC))
+        queue_line = i18n_("📅 Queue: {count} (next: {time})").format(
+            count=len(scheduled_posts), time=next_str
+        )
+    else:
+        queue_line = i18n_("📅 Queue: 0")
+
+    lines = [
+        i18n_("🎛 <b>Bot status</b>"),
+        "",
+        i18n_("Autoposting: {state}").format(state=pause_label),
+        queue_line,
+        i18n_("📦 Batch: {count}").format(count=len(batch_files)),
+        i18n_("🗑 Trash: {count}").format(count=trashed_count),
+    ]
+    keyboard = status_panel_keyboard(
+        is_paused=is_paused,
+        has_batch=bool(batch_files),
+    )
+    return "\n".join(lines), keyboard
+
+
+async def status_action_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Handle interactive button presses on the ``/status`` control panel."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    message = _get_query_message(query)
+    if query is None or message is None:
+        return
+    if not await check_callback_admin_rights(update, context):
+        return
+
+    action = (query.data or "").split(":", 1)[1] if ":" in (query.data or "") else ""
+    bot_data = _get_bot_data(context)
+
+    try:
+        if action == "refresh":
+            text, keyboard = await build_status_panel()
+            await query.answer(i18n_("🔄 Updated"))
+            try:
+                await message.edit_text(text, parse_mode="HTML", reply_markup=keyboard)
+            except BadRequest as exc:
+                if "not modified" not in str(exc).lower():
+                    raise
+            return
+
+        if action == "pause":
+            await asyncio.to_thread(set_schedule_pause, paused=True, until_ts=None)
+            text, keyboard = await build_status_panel()
+            await query.answer(i18n_("⏸ Autoposting paused"))
+            await message.edit_text(text, parse_mode="HTML", reply_markup=keyboard)
+            return
+
+        if action == "resume":
+            await asyncio.to_thread(set_schedule_pause, paused=False, until_ts=None)
+            text, keyboard = await build_status_panel()
+            await query.answer(i18n_("▶️ Autoposting resumed"))
+            await message.edit_text(text, parse_mode="HTML", reply_markup=keyboard)
+            return
+
+        if action == "sch":
+            scheduled_posts = await asyncio.to_thread(db.get_scheduled_posts)
+            if not scheduled_posts:
+                await query.answer(i18n_("No posts scheduled."), show_alert=True)
+                return
+            await query.answer()
+            await send_schedule_preview(
+                context.bot,
+                message.chat_id,
+                scheduled_posts[0][0],
+                0,
+                bot_data.get("target_channel_ids"),
+                bool(bot_data.get("prompt_target_channel")),
+                total=len(scheduled_posts),
+                scheduled_ts=scheduled_posts[0][1],
+            )
+            return
+
+        if action == "batch":
+            batch_files = await list_batch_files()
+            if not batch_files:
+                await query.answer(i18n_("No items in batch."), show_alert=True)
+                return
+            await query.answer()
+            await send_batch_preview(
+                context.bot,
+                message.chat_id,
+                batch_files[0],
+                0,
+                bot_data.get("target_channel_ids"),
+                bool(bot_data.get("prompt_target_channel")),
+                total=len(batch_files),
+            )
+            return
+
+        if action == "send_batch":
+            target_channels = bot_data.get("target_channel_ids")
+            if not target_channels:
+                await query.answer("Target channel ID not set!", show_alert=True)
+                return
+            await query.answer(i18n_("🚀 Sending batch..."))
+            from telegram_auto_poster.bot.commands import send_batch_to_channels
+
+            sent_count = await send_batch_to_channels(context, list(target_channels))
+            text, keyboard = await build_status_panel()
+            try:
+                await message.edit_text(text, parse_mode="HTML", reply_markup=keyboard)
+            except BadRequest:
+                pass
+            await message.reply_text(
+                i18n_("Batch sent: {count} items.").format(count=sent_count)
+                if sent_count
+                else i18n_("No items in batch.")
+            )
+            return
+
+        if action == "stats":
+            await query.answer()
+            report = await stats.generate_stats_report()
+            if not report or not report.strip():
+                report = i18n_("No statistics available.")
+            await message.reply_text(report, parse_mode="HTML")
+            return
+
+        await query.answer()
+    except Exception as exc:
+        logger.error(f"Error in status_action_callback ({action}): {exc}")
+        await query.answer(
+            i18n_("Sorry, an unexpected error occurred. Please try again later."),
+            show_alert=True,
+        )
+
+
+async def confirm_delete_batch_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Confirm or cancel deleting all files in the batch."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    message = _get_query_message(query)
+    if query is None or message is None:
+        return
+    if not await check_callback_admin_rights(update, context):
+        return
+
+    decision = (query.data or "").split(":", 1)[1] if ":" in (query.data or "") else ""
+    if decision != "yes":
+        await query.answer(i18n_("Cancelled"))
+        await _edit_message(query, i18n_("Batch deletion cancelled."))
+        return
+
+    await query.answer(i18n_("🗑 Deleting batch..."))
+    try:
+        batch_files = await list_batch_files()
+        if not batch_files:
+            await _edit_message(query, i18n_("No files in batch to delete!"))
+            return
+        deleted_count = 0
+        for object_name in batch_files:
+            try:
+                await storage.delete_file(object_name, BUCKET_MAIN)
+                deleted_count += 1
+            except Exception as exc:
+                logger.error(f"Error deleting {object_name}: {exc}")
+                await stats.record_error(
+                    "storage", f"Failed to delete batch file: {str(exc)}"
+                )
+        await db.decrement_batch_count(deleted_count)
+        await _edit_message(
+            query,
+            i18n_("Batch deleted! ({count} files removed)").format(count=deleted_count),
+        )
+    except Exception as exc:
+        logger.error(f"Error in confirm_delete_batch_callback: {exc}")
+        await _edit_message(query, f"Error: {str(exc)}")
+
+
+async def confirm_reset_stats_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Confirm or cancel resetting daily statistics."""
+    set_locale(resolve_locale(update))
+    query = update.callback_query
+    message = _get_query_message(query)
+    if query is None or message is None:
+        return
+    if not await check_callback_admin_rights(update, context):
+        return
+
+    decision = (query.data or "").split(":", 1)[1] if ":" in (query.data or "") else ""
+    if decision != "yes":
+        await query.answer(i18n_("Cancelled"))
+        await _edit_message(query, i18n_("Statistics reset cancelled."))
+        return
+
+    await query.answer(i18n_("Resetting..."))
+    try:
+        result = await stats.reset_daily_stats()
+        if not result or not result.strip():
+            result = i18n_("Daily statistics have been reset.")
+        await _edit_message(query, result)
+    except Exception as exc:
+        logger.error(f"Error in confirm_reset_stats_callback: {exc}")
+        await _edit_message(
+            query,
+            i18n_("Sorry, there was an error resetting the statistics."),
+        )

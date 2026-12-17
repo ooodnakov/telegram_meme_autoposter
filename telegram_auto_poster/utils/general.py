@@ -401,6 +401,7 @@ async def send_media_to_telegram(
     supports_streaming: bool = True,
     *,
     file_id: str | None = None,
+    reply_markup: Any | None = None,
 ) -> Message | None:
     """Send media to one or more Telegram chats based on file extension.
 
@@ -468,6 +469,8 @@ async def send_media_to_telegram(
                     }
                     if method_name == "send_video":
                         kwargs["supports_streaming"] = supports_streaming
+                    if reply_markup is not None:
+                        kwargs["reply_markup"] = reply_markup
 
                     if reused_file_id:
                         kwargs[arg_name] = reused_file_id

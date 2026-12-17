@@ -785,3 +785,301 @@ msgstr ""
 "Произошла ошибка при обработке вашего сообщения. Пожалуйста, попробуйте "
 "позже."
 
+msgid "📦 Send to batch"
+msgstr "📦 В пакет"
+
+msgid "⏰ Schedule"
+msgstr "⏰ В очередь"
+
+msgid "🚀 Push to {channel}"
+msgstr "🚀 В {channel}"
+
+msgid "🚀 Push to all"
+msgstr "🚀 Во все каналы"
+
+msgid "🚀 Push"
+msgstr "🚀 Опубликовать"
+
+msgid "🗑 Trash"
+msgstr "🗑 В корзину"
+
+msgid "✍️ Attribution: ON"
+msgstr "✍️ Подпись: ВКЛ"
+
+msgid "✍️ Attribution: OFF"
+msgstr "✍️ Подпись: ВЫКЛ"
+
+msgid "↩️ Undo"
+msgstr "↩️ Отменить"
+
+msgid "↩️ Undo #{idx}"
+msgstr "↩️ Отменить #{idx}"
+
+msgid "⏰ Reschedule"
+msgstr "⏰ Перенести"
+
+msgid "⏰ Reschedule #{idx}"
+msgstr "⏰ Перенести #{idx}"
+
+msgid "📅 Scheduled posts"
+msgstr "📅 Открыть очередь"
+
+msgid "⏰ +1h"
+msgstr "⏰ +1ч"
+
+msgid "⏰ +3h"
+msgstr "⏰ +3ч"
+
+msgid "⏭ Next slot"
+msgstr "⏭ След. слот"
+
+msgid "🌆 Today 20:00"
+msgstr "🌆 Сегодня 20:00"
+
+msgid "🌅 Tomorrow 10:00"
+msgstr "🌅 Завтра 10:00"
+
+msgid "✖️ Cancel"
+msgstr "✖️ Отмена"
+
+msgid "❌ Cancel"
+msgstr "❌ Отмена"
+
+msgid "🚀 Send batch"
+msgstr "🚀 Отправить пакет"
+
+msgid "♻️ Restore"
+msgstr "♻️ Восстановить"
+
+msgid "📅 Queue"
+msgstr "📅 Очередь"
+
+msgid "📦 Batch"
+msgstr "📦 Пакет"
+
+msgid "▶️ Resume"
+msgstr "▶️ Возобновить"
+
+msgid "⏸ Pause"
+msgstr "⏸ Пауза"
+
+msgid "📊 Stats"
+msgstr "📊 Статистика"
+
+msgid "🔄 Refresh"
+msgstr "🔄 Обновить"
+
+msgid "◀️ Prev"
+msgstr "◀️ Назад"
+
+msgid "Next ▶️"
+msgstr "Далее ▶️"
+
+msgid "🚀 Push {channel}"
+msgstr "🚀 В {channel}"
+
+msgid "🚀 Push all"
+msgstr "🚀 Во все"
+
+msgid "🗑 Unschedule"
+msgstr "🗑 Убрать"
+
+msgid "🗑 Remove"
+msgstr "🗑 Удалить"
+
+msgid "📦 Send entire batch"
+msgstr "📦 Отправить весь пакет"
+
+msgid "📚 Album ({count})"
+msgstr "📚 Альбом ({count})"
+
+msgid "🙋 Suggestion from {source}"
+msgstr "🙋 Предложка от {source}"
+
+msgid "🙋 User suggestion"
+msgstr "🙋 Предложка"
+
+msgid "📢 Channel: {source}"
+msgstr "📢 Канал: {source}"
+
+msgid "New video"
+msgstr "Новое видео"
+
+msgid "New photo"
+msgstr "Новое фото"
+
+msgid "⏳ Already processing..."
+msgstr "⏳ Уже обрабатывается..."
+
+msgid "⏰ Scheduling..."
+msgstr "⏰ Планирую..."
+
+msgid "📦 Adding to batch..."
+msgstr "📦 Добавляю в пакет..."
+
+msgid "🚀 Publishing..."
+msgstr "🚀 Публикую..."
+
+msgid "🗑 Moving to trash..."
+msgstr "🗑 Переношу в корзину..."
+
+msgid "♻️ Restoring..."
+msgstr "♻️ Восстанавливаю..."
+
+msgid "Cancelled"
+msgstr "Отменено"
+
+msgid "Reschedule cancelled."
+msgstr "Перенос отменён."
+
+msgid "This post is no longer scheduled."
+msgstr "Этот пост больше не в очереди."
+
+msgid "⏰ Rescheduled to {time}"
+msgstr "⏰ Перенесено на {time}"
+
+msgid ""
+"✅ Rescheduled to {time}\n"
+"{path}"
+msgstr ""
+"✅ Перенесено на {time}\n"
+"{path}"
+
+msgid ""
+"⏰ Current time: {time}\n"
+"Pick a quick preset or reply with /schedule <time> (e.g. 18:30, +2h, "
+"tomorrow 10:00, YYYY-MM-DD HH:MM):\n"
+"{path}"
+msgstr ""
+"⏰ Текущее время: {time}\n"
+"Выберите быстрый пресет или ответьте командой /schedule <время> "
+"(напр. 18:30, +2ч, завтра 10:00, YYYY-MM-DD HH:MM):\n"
+"{path}"
+
+msgid "📅 Queue: {current} / {total}"
+msgstr "📅 Очередь: {current} / {total}"
+
+msgid "📅 Queue #{current}"
+msgstr "📅 Очередь #{current}"
+
+msgid "⏰ {time}"
+msgstr "⏰ {time}"
+
+msgid "📦 Batch: {current} / {total}"
+msgstr "📦 Пакет: {current} / {total}"
+
+msgid "📦 Batch #{current}"
+msgstr "📦 Пакет #{current}"
+
+msgid "📢 Source: {source}"
+msgstr "📢 Источник: {source}"
+
+msgid "Batch sent: {count} items."
+msgstr "Пакет отправлен: {count} шт."
+
+msgid "🎛 <b>Bot status</b>"
+msgstr "🎛 <b>Статус бота</b>"
+
+msgid "⏸ Paused until {time}"
+msgstr "⏸ На паузе до {time}"
+
+msgid "⏸ Paused (indefinite)"
+msgstr "⏸ На паузе (бессрочно)"
+
+msgid "▶️ Active"
+msgstr "▶️ Активен"
+
+msgid "📅 Queue: {count} (next: {time})"
+msgstr "📅 В очереди: {count} (следующий: {time})"
+
+msgid "📅 Queue: 0"
+msgstr "📅 В очереди: 0"
+
+msgid "Autoposting: {state}"
+msgstr "Автопостинг: {state}"
+
+msgid "📦 Batch: {count}"
+msgstr "📦 В пакете: {count}"
+
+msgid "🗑 Trash: {count}"
+msgstr "🗑 В корзине: {count}"
+
+msgid "🔄 Updated"
+msgstr "🔄 Обновлено"
+
+msgid "⏸ Autoposting paused"
+msgstr "⏸ Автопостинг на паузе"
+
+msgid "▶️ Autoposting resumed"
+msgstr "▶️ Автопостинг возобновлён"
+
+msgid "No posts scheduled."
+msgstr "В очереди нет постов."
+
+msgid "No items in batch."
+msgstr "В пакете нет файлов."
+
+msgid "🚀 Sending batch..."
+msgstr "🚀 Отправляю пакет..."
+
+msgid "Batch deletion cancelled."
+msgstr "Очистка пакета отменена."
+
+msgid "🗑 Deleting batch..."
+msgstr "🗑 Очищаю пакет..."
+
+msgid "No files in batch to delete!"
+msgstr "В пакете нет файлов для удаления."
+
+msgid "Batch deleted! ({count} files removed)"
+msgstr "Пакет очищен! Удалено файлов: {count}"
+
+msgid "Statistics reset cancelled."
+msgstr "Сброс статистики отменён."
+
+msgid "Resetting..."
+msgstr "Сбрасываю..."
+
+msgid "Sorry, there was an error retrieving the bot status."
+msgstr "Извините, произошла ошибка при получении статуса бота."
+
+msgid "Invalid pause duration. Examples: /pause, /pause 2h, /pause 30m, /pause 18:30"
+msgstr "Неверный формат паузы. Примеры: /pause, /pause 2h, /pause 30m, /pause 18:30"
+
+msgid "⏸ Autoposting paused until {time}."
+msgstr "⏸ Автопостинг поставлен на паузу до {time}."
+
+msgid "⏸ Autoposting paused until resumed."
+msgstr "⏸ Автопостинг поставлен на паузу до возобновления."
+
+msgid "▶️ Autoposting resumed."
+msgstr "▶️ Автопостинг возобновлён."
+
+msgid "Reset daily statistics? This cannot be undone."
+msgstr "Сбросить дневную статистику? Это действие нельзя отменить."
+
+msgid "✅ Reset stats"
+msgstr "✅ Сбросить"
+
+msgid "Delete all {count} file(s) from the batch?"
+msgstr "Удалить все файлы из пакета ({count} шт.)?"
+
+msgid "✅ Delete ({count})"
+msgstr "✅ Удалить ({count})"
+
+msgid ""
+"Usage: /schedule <time>\n"
+"Examples: /schedule 18:30, /schedule +2h, /schedule tomorrow 10:00, "
+"/schedule YYYY-MM-DD HH:MM"
+msgstr ""
+"Использование: /schedule <время>\n"
+"Примеры: /schedule 18:30, /schedule +2h, /schedule завтра 10:00, "
+"/schedule YYYY-MM-DD HH:MM"
+
+msgid ""
+"Invalid datetime format. Try: 18:30, +2h, tomorrow 10:00, or YYYY-MM-DD HH:MM"
+msgstr ""
+"Неверный формат времени. Попробуйте: 18:30, +2h, завтра 10:00 или "
+"YYYY-MM-DD HH:MM"
+
+
