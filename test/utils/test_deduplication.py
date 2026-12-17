@@ -1,3 +1,4 @@
+import hashlib
 import os
 
 import pytest
@@ -6,11 +7,14 @@ from loguru import logger
 from PIL import Image
 from telegram_auto_poster.config import CONFIG
 from telegram_auto_poster.utils.deduplication import (
+    _clear_parsed_hash_cache,
     add_approved_hash,
     calculate_image_hash,
     calculate_video_hash,
     check_and_add_hash,
     deduplication_set_key,
+    find_near_duplicate,
+    hamming_distance,
     is_duplicate_hash,
 )
 
@@ -180,3 +184,104 @@ def test_calculate_image_hash_closes_file_handle(tmp_path):
     assert calculate_image_hash(str(path)) is not None
     os.unlink(path)
     assert not path.exists()
+
+
+def test_calculate_video_hash_matches_sha256_multi_chunk(tmp_path):
+    """calculate_video_hash via file_digest matches exact SHA-256 across large payloads."""
+    payload = os.urandom(128 * 1024 + 137)
+    path = tmp_path / "large.mp4"
+    path.write_bytes(payload)
+
+    expected = hashlib.sha256(payload).hexdigest()
+    assert calculate_video_hash(str(path)) == expected
+
+
+def test_hex_validation_rejects_signs_prefixes_underscores_and_non_ascii():
+    """hamming_distance and find_near_duplicate reject non-canonical int(x, 16) forms."""
+    target = "0000000000000000"
+    for invalid in (
+        "+000000000000001",
+        "-000000000000001",
+        "0x00000000000001",
+        "0X00000000000001",
+        "0000_0000_0000_1",
+        "000000000000000\u0660",  # Arabic-Indic digit zero
+    ):
+        assert hamming_distance(target, invalid) is None
+        assert find_near_duplicate(target, [invalid], threshold=64) is None
+        assert find_near_duplicate(invalid, [target], threshold=64) is None
+
+    # Bytes candidates and mixed case still match cleanly
+    assert find_near_duplicate(
+        "ABCDEF0000000000", [b"abcdef0000000001"], threshold=2
+    ) == ("abcdef0000000001", 1)
+
+
+def test_is_duplicate_hash_skips_near_scan_for_sha256_video_hashes(fake_redis, mocker):
+    """64-char SHA-256 hashes use exact sismember only and skip smembers/scard scans."""
+    sha_stored = "a" * 64
+    sha_near = "a" * 63 + "b"  # 1 bit away in hex, meaningless for SHA-256
+    fake_redis.sadd(deduplication_set_key(), sha_stored)
+
+    smembers_spy = mocker.spy(fake_redis, "smembers")
+    scard_spy = mocker.spy(fake_redis, "scard")
+
+    assert is_duplicate_hash(sha_stored, redis_client=fake_redis, threshold=5) is True
+    assert is_duplicate_hash(sha_near, redis_client=fake_redis, threshold=5) is False
+    assert smembers_spy.call_count == 0
+    assert scard_spy.call_count == 0
+
+
+def test_is_duplicate_hash_caches_parsed_perceptual_hashes_and_invalidates(
+    fake_redis, mocker
+):
+    """Repeated near-duplicate checks reuse cached parsed hashes and refresh on changes."""
+    _clear_parsed_hash_cache()
+    key = deduplication_set_key()
+    fake_redis.sadd(key, "0000000000000000", "f" * 64)
+
+    smembers_spy = mocker.spy(fake_redis, "smembers")
+
+    # First lookup populates the cache (1 smembers call)
+    assert (
+        is_duplicate_hash("0000000000000001", redis_client=fake_redis, threshold=5)
+        is True
+    )
+    assert smembers_spy.call_count == 1
+
+    # Second lookup with unchanged scard hits the cache (no additional smembers)
+    assert (
+        is_duplicate_hash("ffffffffffffffff", redis_client=fake_redis, threshold=5)
+        is False
+    )
+    assert smembers_spy.call_count == 1
+
+    # Adding via add_approved_hash invalidates the cache so the new hash is seen
+    assert add_approved_hash("fffffffffffffffe", redis_client=fake_redis) is True
+    assert (
+        is_duplicate_hash("ffffffffffffffff", redis_client=fake_redis, threshold=5)
+        is True
+    )
+    assert smembers_spy.call_count == 2
+
+    # Direct external Redis sadd changes scard and auto-refreshes cache
+    fake_redis.sadd(key, "1234567890abcdef")
+    assert (
+        is_duplicate_hash("1234567890abcdee", redis_client=fake_redis, threshold=2)
+        is True
+    )
+    assert smembers_spy.call_count == 3
+
+
+def test_is_duplicate_hash_falls_back_when_mock_lacks_integer_scard(mocker):
+    """Mocks without integer scard() fall back cleanly to smembers()."""
+    mock_redis = mocker.MagicMock()
+    mock_redis.exists.return_value = 0
+    mock_redis.sismember.return_value = False
+    mock_redis.smembers.return_value = {"0000000000000000"}
+
+    assert (
+        is_duplicate_hash("0000000000000001", redis_client=mock_redis, threshold=5)
+        is True
+    )
+    mock_redis.smembers.assert_called_once()

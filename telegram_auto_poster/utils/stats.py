@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import datetime
 import heapq
-from typing import Optional
+from collections.abc import Sequence
+from typing import Any, Optional
 
 from telegram_auto_poster.utils import db as db_module
 from telegram_auto_poster.utils.db import (
@@ -112,12 +113,51 @@ class MediaStats:
         await self._init()
         self._initialized = True
 
+    def _make_pipeline(self) -> Any | None:
+        """Return a non-transactional Valkey pipeline, or ``None`` if unsupported."""
+        pipeline_fn = getattr(self.r, "pipeline", None)
+        if not callable(pipeline_fn):
+            return None
+        try:
+            pipe = pipeline_fn(transaction=False)
+        except TypeError:
+            pipe = pipeline_fn()
+        if not callable(getattr(pipe, "execute", None)):
+            return None
+        return pipe
+
+    async def _execute_write_batch(
+        self, commands: Sequence[tuple[str, tuple[Any, ...]]]
+    ) -> None:
+        """Execute multiple Valkey write commands in a single pipeline RTT.
+
+        Falls back to sequential ``await`` calls when the underlying client
+        (e.g., a lightweight test double) does not expose ``pipeline()`` or
+        does not implement one of the queued pipeline commands.
+        """
+        if not commands:
+            return
+        pipe = self._make_pipeline()
+        if pipe is not None and all(
+            callable(getattr(pipe, cmd_name, None)) for cmd_name, _ in commands
+        ):
+            for cmd_name, args in commands:
+                getattr(pipe, cmd_name)(*args)
+            await pipe.execute()
+            return
+
+        for cmd_name, args in commands:
+            await getattr(self.r, cmd_name)(*args)
+
     async def _init(self) -> None:
         """Initialise counters in Valkey if they do not exist."""
-        for scope in ("daily", "total"):
-            for name in self.names:
-                await self.r.setnx(_redis_key(scope, name), 0)
-        await self.r.setnx(_redis_meta_key(), now_utc().isoformat())
+        commands: list[tuple[str, tuple[Any, ...]]] = [
+            ("setnx", (_redis_key(scope, name), 0))
+            for scope in ("daily", "total")
+            for name in self.names
+        ]
+        commands.append(("setnx", (_redis_meta_key(), now_utc().isoformat())))
+        await self._execute_write_batch(commands)
 
     async def _increment(self, name: str, scope: str = "daily", count: int = 1) -> None:
         """Increase a counter for ``name`` by ``count`` within ``scope``."""
@@ -125,8 +165,12 @@ class MediaStats:
 
     async def _record_duration(self, base: str, duration: float) -> None:
         """Record a timing metric for ``base`` measured in seconds."""
-        await self.r.incrbyfloat(_redis_key("perf", f"{base}_total"), duration)
-        await self.r.incrby(_redis_key("perf", f"{base}_count"), 1)
+        await self._execute_write_batch(
+            [
+                ("incrbyfloat", (_redis_key("perf", f"{base}_total"), duration)),
+                ("incrby", (_redis_key("perf", f"{base}_count"), 1)),
+            ]
+        )
 
     async def _record_activity(
         self, when: datetime.datetime, field: str, count: int
@@ -169,36 +213,70 @@ class MediaStats:
         """Increase the submission count for ``source``."""
         if source:
             key = _redis_key("leaderboard", "submissions")
-            pipe = self.r.pipeline(transaction=False)
-            pipe.zincrby(key, 1, source)
-            pipe.persist(key)
-            await pipe.execute()
+            await self._execute_write_batch(
+                [
+                    ("zincrby", (key, 1, source)),
+                    ("persist", (key,)),
+                ]
+            )
 
     async def record_received(self, media_type: str) -> None:
         """Record that a piece of media of ``media_type`` was received."""
-        await self._increment("media_received")
-        await self._increment("media_received", scope="total")
-        await self._record_activity(now_utc(), "received", 1)
+        day_key = now_utc().strftime("%Y-%m-%d")
+        commands: list[tuple[str, tuple[Any, ...]]] = [
+            ("incrby", (_redis_key("daily", "media_received"), 1)),
+            ("incrby", (_redis_key("total", "media_received"), 1)),
+            ("hincrby", (_redis_key("activity", day_key), "received", 1)),
+        ]
         if media_type == "photo":
-            await self._increment("photos_received")
-            await self._increment("photos_received", scope="total")
+            commands.extend(
+                [
+                    ("incrby", (_redis_key("daily", "photos_received"), 1)),
+                    ("incrby", (_redis_key("total", "photos_received"), 1)),
+                ]
+            )
         elif media_type == "video":
-            await self._increment("videos_received")
-            await self._increment("videos_received", scope="total")
+            commands.extend(
+                [
+                    ("incrby", (_redis_key("daily", "videos_received"), 1)),
+                    ("incrby", (_redis_key("total", "videos_received"), 1)),
+                ]
+            )
+        await self._execute_write_batch(commands)
 
     async def record_processed(self, media_type: str, processing_time: float) -> None:
         """Record that media was processed and log its duration."""
-        await self._increment("media_processed")
-        await self._increment("media_processed", scope="total")
-        await self._record_activity(now_utc(), "processed", 1)
-        await self._record_duration(f"{media_type}_processing", processing_time)
-        await self._record_processing_histogram(media_type, processing_time)
+        day_key = now_utc().strftime("%Y-%m-%d")
+        bucket = self._processing_histogram_bucket(processing_time)
+        commands: list[tuple[str, tuple[Any, ...]]] = [
+            ("incrby", (_redis_key("daily", "media_processed"), 1)),
+            ("incrby", (_redis_key("total", "media_processed"), 1)),
+            ("hincrby", (_redis_key("activity", day_key), "processed", 1)),
+            (
+                "incrbyfloat",
+                (_redis_key("perf", f"{media_type}_processing_total"), processing_time),
+            ),
+            ("incrby", (_redis_key("perf", f"{media_type}_processing_count"), 1)),
+            (
+                "hincrby",
+                (_redis_key("hist", f"{media_type}_processing"), bucket, 1),
+            ),
+        ]
         if media_type == "photo":
-            await self._increment("photos_processed")
-            await self._increment("photos_processed", scope="total")
+            commands.extend(
+                [
+                    ("incrby", (_redis_key("daily", "photos_processed"), 1)),
+                    ("incrby", (_redis_key("total", "photos_processed"), 1)),
+                ]
+            )
         elif media_type == "video":
-            await self._increment("videos_processed")
-            await self._increment("videos_processed", scope="total")
+            commands.extend(
+                [
+                    ("incrby", (_redis_key("daily", "videos_processed"), 1)),
+                    ("incrby", (_redis_key("total", "videos_processed"), 1)),
+                ]
+            )
+        await self._execute_write_batch(commands)
 
     async def record_approved(
         self,
@@ -209,20 +287,29 @@ class MediaStats:
     ) -> None:
         """Record that an item was approved for publication."""
         name = "photos_approved" if media_type == "photo" else "videos_approved"
-        await self._increment(name, count=count)
-        await self._increment(name, scope="total", count=count)
         ts = now_utc()
         hour_key = _redis_key("hourly", str(ts.hour))
-        await self.r.incrby(hour_key, count)
-        await self.r.persist(hour_key)
-        await self._record_hourly_activity(ts.hour, "approved", count)
-        await self._record_activity(ts, "approved", count)
+        day_key = ts.strftime("%Y-%m-%d")
+        commands: list[tuple[str, tuple[Any, ...]]] = [
+            ("incrby", (_redis_key("daily", name), count)),
+            ("incrby", (_redis_key("total", name), count)),
+            ("incrby", (hour_key, count)),
+            ("persist", (hour_key,)),
+            (
+                "hincrby",
+                (_redis_key("hourly_activity", str(ts.hour)), "approved", count),
+            ),
+            ("hincrby", (_redis_key("activity", day_key), "approved", count)),
+        ]
         if source:
             appr_key = _redis_key("leaderboard", "approved")
-            pipe = self.r.pipeline(transaction=False)
-            pipe.zincrby(appr_key, count, source)
-            pipe.persist(appr_key)
-            await pipe.execute()
+            commands.extend(
+                [
+                    ("zincrby", (appr_key, count, source)),
+                    ("persist", (appr_key,)),
+                ]
+            )
+        await self._execute_write_batch(commands)
 
     async def record_post_published(
         self,
@@ -235,39 +322,63 @@ class MediaStats:
 
         ts = self._coerce_datetime(timestamp) or now_utc()
         day_key = ts.strftime("%Y-%m-%d")
-        await self.r.incrby(_redis_key("posts", day_key), 1)
-        await self._increment("publish_events")
-        await self._increment("publish_events", scope="total")
-        await self._increment("channel_deliveries", count=count)
-        await self._increment("channel_deliveries", scope="total", count=count)
-        await self._record_hourly_activity(ts.hour, "published", 1)
-        await self._record_activity(ts, "published", 1)
-        await self._record_activity(ts, "deliveries", count)
+        commands: list[tuple[str, tuple[Any, ...]]] = [
+            ("incrby", (_redis_key("posts", day_key), 1)),
+            ("incrby", (_redis_key("daily", "publish_events"), 1)),
+            ("incrby", (_redis_key("total", "publish_events"), 1)),
+            ("incrby", (_redis_key("daily", "channel_deliveries"), count)),
+            ("incrby", (_redis_key("total", "channel_deliveries"), count)),
+            ("hincrby", (_redis_key("hourly_activity", str(ts.hour)), "published", 1)),
+            ("hincrby", (_redis_key("activity", day_key), "published", 1)),
+            ("hincrby", (_redis_key("activity", day_key), "deliveries", count)),
+        ]
         scheduled_dt = self._coerce_datetime(scheduled_for)
         if scheduled_dt is not None:
             delay_seconds = max(0.0, (ts - scheduled_dt).total_seconds())
-            await self._record_duration("schedule_delay", delay_seconds)
-            await self._record_schedule_delay_histogram(delay_seconds)
+            commands.extend(
+                [
+                    (
+                        "incrbyfloat",
+                        (_redis_key("perf", "schedule_delay_total"), delay_seconds),
+                    ),
+                    ("incrby", (_redis_key("perf", "schedule_delay_count"), 1)),
+                    (
+                        "hincrby",
+                        (
+                            _redis_key("hist", "schedule_delay"),
+                            self._schedule_delay_bucket(delay_seconds),
+                            1,
+                        ),
+                    ),
+                ]
+            )
+        await self._execute_write_batch(commands)
 
     async def record_rejected(
         self, media_type: str, filename: str | None = None, source: str | None = None
     ) -> None:
         """Record that an item was rejected."""
         name = "photos_rejected" if media_type == "photo" else "videos_rejected"
-        await self._increment(name)
-        await self._increment(name, scope="total")
         ts = now_utc()
         hour_key = _redis_key("hourly", str(ts.hour))
-        await self.r.incrby(hour_key, 1)
-        await self.r.persist(hour_key)
-        await self._record_hourly_activity(ts.hour, "rejected", 1)
-        await self._record_activity(ts, "rejected", 1)
+        day_key = ts.strftime("%Y-%m-%d")
+        commands: list[tuple[str, tuple[Any, ...]]] = [
+            ("incrby", (_redis_key("daily", name), 1)),
+            ("incrby", (_redis_key("total", name), 1)),
+            ("incrby", (hour_key, 1)),
+            ("persist", (hour_key,)),
+            ("hincrby", (_redis_key("hourly_activity", str(ts.hour)), "rejected", 1)),
+            ("hincrby", (_redis_key("activity", day_key), "rejected", 1)),
+        ]
         if source:
             rej_key = _redis_key("leaderboard", "rejected")
-            pipe = self.r.pipeline(transaction=False)
-            pipe.zincrby(rej_key, 1, source)
-            pipe.persist(rej_key)
-            await pipe.execute()
+            commands.extend(
+                [
+                    ("zincrby", (rej_key, 1, source)),
+                    ("persist", (rej_key,)),
+                ]
+            )
+        await self._execute_write_batch(commands)
 
     async def record_scheduled(
         self,
@@ -282,19 +393,34 @@ class MediaStats:
         created_dt = self._coerce_datetime(created_at) or now_utc()
         name = "rescheduled_posts" if is_reschedule else "scheduled_posts"
         field = "rescheduled" if is_reschedule else "scheduled"
-        await self._increment(name)
-        await self._increment(name, scope="total")
-        await self._record_activity(created_dt, field, 1)
         lead_seconds = max(0.0, (scheduled_dt - created_dt).total_seconds())
-        await self._record_duration("schedule_lead", lead_seconds)
+        await self._execute_write_batch(
+            [
+                ("incrby", (_redis_key("daily", name), 1)),
+                ("incrby", (_redis_key("total", name), 1)),
+                (
+                    "hincrby",
+                    (_redis_key("activity", created_dt.strftime("%Y-%m-%d")), field, 1),
+                ),
+                (
+                    "incrbyfloat",
+                    (_redis_key("perf", "schedule_lead_total"), lead_seconds),
+                ),
+                ("incrby", (_redis_key("perf", "schedule_lead_count"), 1)),
+            ]
+        )
 
     async def record_unscheduled(self) -> None:
         """Record that a scheduled item was removed from the queue."""
 
-        ts = now_utc()
-        await self._increment("unscheduled_posts")
-        await self._increment("unscheduled_posts", scope="total")
-        await self._record_activity(ts, "unscheduled", 1)
+        day_key = now_utc().strftime("%Y-%m-%d")
+        await self._execute_write_batch(
+            [
+                ("incrby", (_redis_key("daily", "unscheduled_posts"), 1)),
+                ("incrby", (_redis_key("total", "unscheduled_posts"), 1)),
+                ("hincrby", (_redis_key("activity", day_key), "unscheduled", 1)),
+            ]
+        )
 
     async def record_added_to_batch(self, media_type: str) -> None:
         """Record that media was added to the batch queue."""
@@ -303,29 +429,49 @@ class MediaStats:
             if media_type == "photo"
             else "videos_added_to_batch"
         )
-        await self._increment(name)
-        await self._increment(name, scope="total")
+        await self._execute_write_batch(
+            [
+                ("incrby", (_redis_key("daily", name), 1)),
+                ("incrby", (_redis_key("total", name), 1)),
+            ]
+        )
 
     async def record_batch_sent(self, count: int) -> None:
         """Record that a batch of ``count`` items was sent."""
-        await self._increment("batch_sent", count=count)
-        await self._increment("batch_sent", scope="total", count=count)
+        await self._execute_write_batch(
+            [
+                ("incrby", (_redis_key("daily", "batch_sent"), count)),
+                ("incrby", (_redis_key("total", "batch_sent"), count)),
+            ]
+        )
 
     async def record_client_reconnect(self) -> None:
         """Record that the Telegram client reconnected."""
-        await self._increment("client_reconnects")
-        await self._increment("client_reconnects", scope="total")
+        await self._execute_write_batch(
+            [
+                ("incrby", (_redis_key("daily", "client_reconnects"), 1)),
+                ("incrby", (_redis_key("total", "client_reconnects"), 1)),
+            ]
+        )
 
     async def record_rate_limit_drop(self) -> None:
         """Record that an update was dropped due to rate limiting."""
-        await self._increment("rate_limit_drops")
-        await self._increment("rate_limit_drops", scope="total")
+        await self._execute_write_batch(
+            [
+                ("incrby", (_redis_key("daily", "rate_limit_drops"), 1)),
+                ("incrby", (_redis_key("total", "rate_limit_drops"), 1)),
+            ]
+        )
 
     async def record_filtered_ad(self, *, source: str | None = None) -> None:
         """Record that an incoming post was skipped by the anti-ad content filter."""
         del source
-        await self._increment("filtered_ads")
-        await self._increment("filtered_ads", scope="total")
+        await self._execute_write_batch(
+            [
+                ("incrby", (_redis_key("daily", "filtered_ads"), 1)),
+                ("incrby", (_redis_key("total", "filtered_ads"), 1)),
+            ]
+        )
 
     async def record_error(self, error_type: str, error_message: str) -> None:
         """Record an error occurrence by ``error_type``."""
@@ -335,9 +481,14 @@ class MediaStats:
             name = "storage_errors"
         else:
             name = "telegram_errors"
-        await self._increment(name)
-        await self._increment(name, scope="total")
-        await self._record_activity(now_utc(), "errors", 1)
+        day_key = now_utc().strftime("%Y-%m-%d")
+        await self._execute_write_batch(
+            [
+                ("incrby", (_redis_key("daily", name), 1)),
+                ("incrby", (_redis_key("total", name), 1)),
+                ("hincrby", (_redis_key("activity", day_key), "errors", 1)),
+            ]
+        )
 
     async def record_storage_operation(
         self, operation_type: str, duration: float
@@ -345,10 +496,18 @@ class MediaStats:
         """Record timing and counts for storage operations."""
         if operation_type not in ("upload", "download", "list"):
             return
-        await self._record_duration(operation_type, duration)
+        commands: list[tuple[str, tuple[Any, ...]]] = [
+            ("incrbyfloat", (_redis_key("perf", f"{operation_type}_total"), duration)),
+            ("incrby", (_redis_key("perf", f"{operation_type}_count"), 1)),
+        ]
         if operation_type == "list":
-            await self._increment("list_operations")
-            await self._increment("list_operations", scope="total")
+            commands.extend(
+                [
+                    ("incrby", (_redis_key("daily", "list_operations"), 1)),
+                    ("incrby", (_redis_key("total", "list_operations"), 1)),
+                ]
+            )
+        await self._execute_write_batch(commands)
 
     async def get_daily_stats(
         self, reset_if_new_day: bool = True
@@ -746,13 +905,15 @@ class MediaStats:
 
     async def reset_daily_stats(self) -> str:
         """Reset daily statistics and hourly counters."""
-        for name in self.names:
-            await self.r.set(_redis_key("daily", name), 0)
         now = now_utc().isoformat()
-        await self.r.set(_redis_meta_key(), now)
+        commands: list[tuple[str, tuple[Any, ...]]] = [
+            ("set", (_redis_key("daily", name), 0)) for name in self.names
+        ]
+        commands.append(("set", (_redis_meta_key(), now)))
         for hour in range(24):
-            await self.r.delete(_redis_key("hourly", str(hour)))
-            await self.r.delete(_redis_key("hourly_activity", str(hour)))
+            commands.append(("delete", (_redis_key("hourly", str(hour)),)))
+            commands.append(("delete", (_redis_key("hourly_activity", str(hour)),)))
+        await self._execute_write_batch(commands)
         return "Daily statistics have been reset."
 
     async def reset_leaderboard(self) -> str:

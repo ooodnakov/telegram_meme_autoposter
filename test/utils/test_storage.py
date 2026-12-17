@@ -491,10 +491,13 @@ async def test_get_object_data(storage, mock_minio_client, mocker: MockerFixture
     mock_response.close = mocker.AsyncMock()
     mock_response.release_conn = mocker.AsyncMock()
     mock_minio_client.get_object.return_value = mock_response
-    data = await storage.get_object_data("obj1", BUCKET_MAIN)
-    assert data == b"data"
-    mock_response.close.assert_awaited_once()
-    mock_response.release_conn.assert_awaited_once()
+    try:
+        data = await storage.get_object_data("obj1", BUCKET_MAIN)
+        assert data == b"data"
+        mock_response.close.assert_awaited_once()
+        mock_response.release_conn.assert_awaited_once()
+    finally:
+        await storage.close()
 
 
 @pytest.mark.asyncio
@@ -508,19 +511,25 @@ async def test_get_object_data_closes_response_on_read_error(
     mock_response.release_conn = mocker.AsyncMock()
     mock_minio_client.get_object.return_value = mock_response
 
-    with pytest.raises(RuntimeError, match="read failed"):
-        await storage.get_object_data("obj1", BUCKET_MAIN)
+    try:
+        with pytest.raises(RuntimeError, match="read failed"):
+            await storage.get_object_data("obj1", BUCKET_MAIN)
 
-    mock_response.close.assert_awaited_once()
-    mock_response.release_conn.assert_awaited_once()
+        mock_response.close.assert_awaited_once()
+        mock_response.release_conn.assert_awaited_once()
+    finally:
+        await storage.close()
 
 
 @pytest.mark.asyncio
 async def test_get_object_data_minio_error(storage, mock_minio_client):
     """Test MinioException is raised when getting object data fails."""
     mock_minio_client.get_object.side_effect = MinioException("Failed to get object")
-    with pytest.raises(MinioException):
-        await storage.get_object_data("obj1", BUCKET_MAIN)
+    try:
+        with pytest.raises(MinioException):
+            await storage.get_object_data("obj1", BUCKET_MAIN)
+    finally:
+        await storage.close()
 
 
 @pytest.mark.asyncio
@@ -813,3 +822,194 @@ async def test_get_submission_metadata_bulk_pipelines_single_roundtrip(
     assert results[1]["include_attribution"] is False
     assert results[2] is None
     assert "stale.jpg" not in storage.submission_metadata
+
+
+@pytest.mark.asyncio
+async def test_metadata_read_and_write_paths_pipeline_single_scan(
+    storage, mock_redis_client, mocker: MockerFixture
+):
+    """Single-object metadata lookups and mutations should pipeline candidates in 1 scan."""
+    prefixed = f"{PHOTOS_PATH}/piped.jpg"
+    mock_redis_client.hash_store[_redis_key("submissions", prefixed)] = {
+        "user_id": "42",
+        "caption": "hello",
+        "source": "@chan",
+        "notified": "0",
+    }
+
+    read_pipeline_executes = 0
+    write_pipeline_executes = 0
+    original_pipeline = mock_redis_client.pipeline
+
+    def full_pipeline(*, transaction: bool = True):
+        base = original_pipeline()
+        queued: list[tuple[str, tuple]] = []
+
+        def hgetall(key: str):
+            queued.append(("hgetall", (key,)))
+            return base
+
+        def exists(key: str):
+            queued.append(("exists", (key,)))
+            return base
+
+        def hset(key: str, mapping):
+            queued.append(("hset", (key, mapping)))
+            return base
+
+        def hdel(key: str, field: str):
+            queued.append(("hdel", (key, field)))
+            return base
+
+        async def execute():
+            nonlocal read_pipeline_executes, write_pipeline_executes
+            is_read = bool(queued) and all(
+                op in {"hgetall", "exists"} for op, _ in queued
+            )
+            if is_read:
+                read_pipeline_executes += 1
+            elif queued:
+                write_pipeline_executes += 1
+            results = []
+            for op, args in queued:
+                if op == "hgetall":
+                    results.append(dict(mock_redis_client.hash_store.get(args[0], {})))
+                elif op == "exists":
+                    key = args[0]
+                    results.append(
+                        int(
+                            key in mock_redis_client.zset_store
+                            or key in mock_redis_client.hash_store
+                            or key in mock_redis_client.kv_store
+                        )
+                    )
+                elif op == "hset":
+                    mock_redis_client.hash_store.setdefault(args[0], {}).update(args[1])
+                    results.append(1)
+                elif op == "hdel":
+                    if args[0] in mock_redis_client.hash_store:
+                        mock_redis_client.hash_store[args[0]].pop(args[1], None)
+                    results.append(1)
+            queued.clear()
+            return results
+
+        base.hgetall = hgetall
+        base.exists = exists
+        base.hset = hset
+        base.hdel = hdel
+        base.execute = execute
+        return base
+
+    mock_redis_client.pipeline = full_pipeline
+    direct_exists = mocker.spy(mock_redis_client, "exists")
+    direct_hgetall = mocker.spy(mock_redis_client, "hgetall")
+
+    # 1. get_submission_metadata -> 1 pipelined read
+    meta = await storage.get_submission_metadata("piped.jpg")
+    assert meta is not None and meta["user_id"] == 42
+    assert read_pipeline_executes == 1
+
+    # 2. resolve_submission_metadata_key -> 1 pipelined read
+    resolved = await storage.resolve_submission_metadata_key("piped.jpg")
+    assert resolved == prefixed
+    assert read_pipeline_executes == 2
+
+    # 3. update_submission_metadata -> 1 pipelined read + 1 pipelined write (no double scan)
+    updated = await storage.update_submission_metadata(
+        "piped.jpg", ocr_text="meme text"
+    )
+    assert updated["ocr_text"] == "meme text"
+    assert read_pipeline_executes == 3
+    assert write_pipeline_executes == 1
+
+    # 4. refresh_submission_search_text -> 1 pipelined read + 1 pipelined write
+    refreshed = await storage.refresh_submission_search_text("piped.jpg")
+    assert refreshed is not None and "meme text" in str(refreshed["search_text"])
+    assert read_pipeline_executes == 4
+    assert write_pipeline_executes == 2
+
+    # 5. mark_notified -> 1 pipelined read
+    assert await storage.mark_notified("piped.jpg") is True
+    assert read_pipeline_executes == 5
+
+    # 6. store_review_message -> 1 pipelined read
+    await storage.store_review_message("piped.jpg", 123, 456)
+    assert read_pipeline_executes == 6
+    assert direct_exists.call_count == 0
+    assert direct_hgetall.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_get_object_data_reuses_http_session_and_recreates_after_close(
+    storage, mock_minio_client, mocker: MockerFixture
+):
+    """get_object_data should reuse one ClientSession per event loop and recreate when closed."""
+    created_sessions: list[SimpleNamespace] = []
+
+    def fake_session_factory():
+        session = SimpleNamespace(closed=False)
+
+        async def close():
+            session.closed = True
+
+        session.close = close
+        created_sessions.append(session)
+        return session
+
+    mocker.patch(
+        "telegram_auto_poster.utils.storage.aiohttp.ClientSession",
+        side_effect=fake_session_factory,
+    )
+
+    def make_response(payload: bytes):
+        resp = mocker.MagicMock()
+        resp.read = mocker.AsyncMock(return_value=payload)
+        resp.close = mocker.AsyncMock()
+        resp.release_conn = mocker.AsyncMock()
+        return resp
+
+    mock_minio_client.get_object.side_effect = [
+        make_response(b"first"),
+        make_response(b"second"),
+        make_response(b"third"),
+        make_response(b"fourth"),
+    ]
+
+    assert await storage.get_object_data("a.jpg", BUCKET_MAIN) == b"first"
+    assert await storage.get_object_data("b.jpg", BUCKET_MAIN) == b"second"
+    assert len(created_sessions) == 1
+    first_session = created_sessions[0]
+    assert (
+        mock_minio_client.get_object.await_args_list[0].kwargs["session"]
+        is first_session
+    )
+    assert (
+        mock_minio_client.get_object.await_args_list[1].kwargs["session"]
+        is first_session
+    )
+
+    await storage.close()
+    assert first_session.closed is True
+
+    assert await storage.get_object_data("c.jpg", BUCKET_MAIN) == b"third"
+    assert len(created_sessions) == 2
+    second_session = created_sessions[1]
+    assert second_session is not first_session
+    assert (
+        mock_minio_client.get_object.await_args_list[2].kwargs["session"]
+        is second_session
+    )
+
+    # Simulate event loop change -> recreates session
+    storage._http_session_loop = object()
+    assert await storage.get_object_data("d.jpg", BUCKET_MAIN) == b"fourth"
+    assert len(created_sessions) == 3
+    third_session = created_sessions[2]
+    assert third_session is not second_session
+    assert (
+        mock_minio_client.get_object.await_args_list[3].kwargs["session"]
+        is third_session
+    )
+
+    await storage.close()
+    assert third_session.closed is True

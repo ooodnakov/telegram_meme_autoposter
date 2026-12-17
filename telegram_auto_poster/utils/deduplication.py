@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import re
+import threading
+import time
 import weakref
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import cast
 
 import imagehash
@@ -13,12 +15,147 @@ from loguru import logger
 from PIL import Image
 from telegram_auto_poster.utils.db import ValkeyClient, _redis_key, get_redis_client
 
-_HEX_HASH_RE = re.compile(r"^[0-9a-f]+$")
+_SHA256_HEX_LENGTH = 64
+_PARSED_HASH_CACHE_TTL_SECONDS = 30.0
 
 LEGACY_DEDUPLICATION_SET_KEY = "telegram_auto_poster:media_hashes"
 _migrated_clients: weakref.WeakKeyDictionary[object, set[str]] = (
     weakref.WeakKeyDictionary()
 )
+
+
+@dataclass
+class _ParsedHashCacheEntry:
+    """In-process cache of parsed perceptual hashes for one Valkey set."""
+
+    client_ref: weakref.ReferenceType[object]
+    scard: int
+    loaded_at: float
+    entries_by_len: dict[int, list[tuple[str, int]]]
+
+
+_parsed_hash_cache_lock = threading.Lock()
+_parsed_hash_cache: dict[tuple[int, str], _ParsedHashCacheEntry] = {}
+
+
+def _clear_parsed_hash_cache() -> None:
+    """Clear the in-process parsed perceptual hash cache."""
+    with _parsed_hash_cache_lock:
+        _parsed_hash_cache.clear()
+
+
+def _invalidate_parsed_hash_cache(redis_client: object, key: str) -> None:
+    """Invalidate the cached perceptual hashes for ``(redis_client, key)``."""
+    cache_key = (id(redis_client), key)
+    with _parsed_hash_cache_lock:
+        _parsed_hash_cache.pop(cache_key, None)
+
+
+def _parse_hex_hash(value: object) -> tuple[int, int] | None:
+    """Validate and parse a plain hexadecimal hash string into ``(length, int_value)``.
+
+    Rejects signs (``+``/``-``), hex prefixes (``0x``/``0X``), underscores, and
+    non-ASCII characters so behavior matches strict ``^[0-9a-fA-F]+$`` validation
+    without regex overhead.
+    """
+    if not isinstance(value, str):
+        return None
+    norm = value.strip()
+    if not norm or not norm.isascii():
+        return None
+    if norm[0] in "+-" or "_" in norm or (len(norm) >= 2 and norm[1] in "xX"):
+        return None
+    try:
+        return len(norm), int(norm, 16)
+    except ValueError:
+        return None
+
+
+def _parse_perceptual_corpus(
+    existing_hashes: Iterable[str],
+) -> dict[int, list[tuple[str, int]]]:
+    """Parse perceptual hashes from ``existing_hashes`` grouped by hex length.
+
+    64-character SHA-256 video hashes are skipped because Hamming distance is
+    meaningless for cryptographic digests.
+    """
+    entries_by_len: dict[int, list[tuple[str, int]]] = {}
+    for candidate in existing_hashes:
+        if isinstance(candidate, bytes):
+            candidate_str = candidate.decode("utf-8", errors="ignore")
+        elif isinstance(candidate, str):
+            candidate_str = candidate
+        else:
+            continue
+
+        parsed = _parse_hex_hash(candidate_str)
+        if parsed is None:
+            continue
+        cand_len, cand_int = parsed
+        if cand_len == _SHA256_HEX_LENGTH:
+            continue
+        entries_by_len.setdefault(cand_len, []).append((candidate_str, cand_int))
+    return entries_by_len
+
+
+def _get_cached_perceptual_entries(
+    redis_client: ValkeyClient,
+    key: str,
+    target_len: int,
+) -> list[tuple[str, int]] | None:
+    """Return cached parsed ``(hash_str, int_val)`` entries for ``target_len``.
+
+    Returns ``None`` when ``scard`` is unavailable or does not return a plain
+    integer, signalling the caller to fall back to a direct ``smembers`` scan.
+    """
+    scard_fn = getattr(redis_client, "scard", None)
+    if not callable(scard_fn):
+        return None
+
+    current_scard = scard_fn(key)
+    if not isinstance(current_scard, int) or isinstance(current_scard, bool):
+        return None
+    if current_scard <= 0:
+        _invalidate_parsed_hash_cache(redis_client, key)
+        return []
+
+    cache_key = (id(redis_client), key)
+    now = time.monotonic()
+    with _parsed_hash_cache_lock:
+        entry = _parsed_hash_cache.get(cache_key)
+        if (
+            entry is not None
+            and entry.client_ref() is redis_client
+            and entry.scard == current_scard
+            and (now - entry.loaded_at) < _PARSED_HASH_CACHE_TTL_SECONDS
+        ):
+            return entry.entries_by_len.get(target_len, [])
+
+    existing = cast(Iterable[str], redis_client.smembers(key))
+    entries_by_len = _parse_perceptual_corpus(existing)
+
+    try:
+
+        def _evict_cache_key(
+            ref: object, _cache_key: tuple[int, str] = cache_key
+        ) -> None:
+            with _parsed_hash_cache_lock:
+                cached = _parsed_hash_cache.get(_cache_key)
+                if cached is not None and cached.client_ref is ref:
+                    _parsed_hash_cache.pop(_cache_key, None)
+
+        client_ref = weakref.ref(redis_client, _evict_cache_key)
+    except TypeError:
+        return entries_by_len.get(target_len, [])
+
+    with _parsed_hash_cache_lock:
+        _parsed_hash_cache[cache_key] = _ParsedHashCacheEntry(
+            client_ref=client_ref,
+            scard=current_scard,
+            loaded_at=time.monotonic(),
+            entries_by_len=entries_by_len,
+        )
+    return entries_by_len.get(target_len, [])
 
 
 def deduplication_set_key() -> str:
@@ -86,12 +223,9 @@ def calculate_video_hash(file_path: str) -> str | None:
         if the hash calculation fails.
 
     """
-    hash_sha256 = hashlib.sha256()
     try:
         with open(file_path, "rb") as f:
-            for chunk in iter(lambda: f.read(4096), b""):
-                hash_sha256.update(chunk)
-        return hash_sha256.hexdigest()
+            return hashlib.file_digest(f, "sha256").hexdigest()
     except Exception as e:
         logger.error(f"Could not calculate hash for video {file_path}: {e}")
         return None
@@ -103,15 +237,13 @@ def hamming_distance(hash_a: str, hash_b: str) -> int | None:
     Returns ``None`` if either input is invalid or the two hashes have
     incompatible lengths or non-hexadecimal formats.
     """
-    if not isinstance(hash_a, str) or not isinstance(hash_b, str):
+    parsed_a = _parse_hex_hash(hash_a)
+    if parsed_a is None:
         return None
-    norm_a = hash_a.strip().lower()
-    norm_b = hash_b.strip().lower()
-    if not norm_a or not norm_b or len(norm_a) != len(norm_b):
+    parsed_b = _parse_hex_hash(hash_b)
+    if parsed_b is None or parsed_a[0] != parsed_b[0]:
         return None
-    if not _HEX_HASH_RE.match(norm_a) or not _HEX_HASH_RE.match(norm_b):
-        return None
-    return (int(norm_a, 16) ^ int(norm_b, 16)).bit_count()
+    return (parsed_a[1] ^ parsed_b[1]).bit_count()
 
 
 def find_near_duplicate(
@@ -135,6 +267,11 @@ def find_near_duplicate(
     if not media_hash or threshold < 0:
         return None
 
+    parsed_target = _parse_hex_hash(media_hash)
+    if parsed_target is None:
+        return None
+    target_len, target_int = parsed_target
+
     best: tuple[str, int] | None = None
     for candidate in existing_hashes:
         if isinstance(candidate, bytes):
@@ -144,8 +281,22 @@ def find_near_duplicate(
         else:
             continue
 
-        dist = hamming_distance(media_hash, candidate_str)
-        if dist is None or dist > threshold:
+        norm_cand = candidate_str.strip()
+        if len(norm_cand) != target_len or not norm_cand.isascii():
+            continue
+        if (
+            norm_cand[0] in "+-"
+            or "_" in norm_cand
+            or (target_len >= 2 and norm_cand[1] in "xX")
+        ):
+            continue
+        try:
+            cand_int = int(norm_cand, 16)
+        except ValueError:
+            continue
+
+        dist = (target_int ^ cand_int).bit_count()
+        if dist > threshold:
             continue
         if dist == 0:
             return candidate_str, 0
@@ -211,6 +362,24 @@ def is_duplicate_hash(
         if redis_client.sismember(key, media_hash):
             return True
         if threshold > 0:
+            parsed_target = _parse_hex_hash(media_hash)
+            if parsed_target is None:
+                return False
+            target_len, target_int = parsed_target
+            # Cryptographic SHA-256 digests have no meaningful Hamming distance;
+            # exact SISMEMBER above already handles video duplicates.
+            if target_len == _SHA256_HEX_LENGTH:
+                return False
+
+            cached_entries = _get_cached_perceptual_entries(
+                redis_client, key, target_len
+            )
+            if cached_entries is not None:
+                for _, cand_int in cached_entries:
+                    if (target_int ^ cand_int).bit_count() <= threshold:
+                        return True
+                return False
+
             existing = cast(Iterable[str], redis_client.smembers(key))
             return (
                 find_near_duplicate(media_hash, existing, threshold=threshold)
@@ -243,7 +412,11 @@ def add_approved_hash(
         redis_client = get_redis_client()
     try:
         _migrate_legacy_deduplication_key(redis_client)
-        return redis_client.sadd(deduplication_set_key(), media_hash) == 1
+        key = deduplication_set_key()
+        added = redis_client.sadd(key, media_hash) == 1
+        if added:
+            _invalidate_parsed_hash_cache(redis_client, key)
+        return added
     except Exception as e:
         logger.error(f"Could not add hash to deduplication set: {e}")
         # Treat as not added on failure

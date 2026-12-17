@@ -249,6 +249,12 @@ def build_submission_search_text(
     return " ".join(parts)
 
 
+def _is_session_closed(session: object) -> bool:
+    """Return ``True`` only when ``session.closed`` is explicitly boolean ``True``."""
+    closed = getattr(session, "closed", False)
+    return isinstance(closed, bool) and closed
+
+
 class MinioStorage:
     """Wrapper around :class:`minio.Minio` providing convenience helpers.
 
@@ -264,18 +270,25 @@ class MinioStorage:
 
     _instance: "MinioStorage | None" = None
     _initialized: bool
+    _http_session: aiohttp.ClientSession | None
+    _http_session_loop: asyncio.AbstractEventLoop | None
 
     def __new__(cls, *args: object, **kwargs: object) -> "MinioStorage":
         """Implement the singleton pattern for the storage client."""
         if cls._instance is None:
             cls._instance = super(MinioStorage, cls).__new__(cls)
             cls._instance._initialized = False
+            cls._instance._http_session = None
+            cls._instance._http_session_loop = None
         return cls._instance
 
     def __init__(self, client: Minio | None = None) -> None:
         """Connect to MinIO and prepare buckets on first instantiation."""
         if self._initialized:
             return
+
+        self._http_session = None
+        self._http_session_loop = None
 
         try:
             endpoint, secure, self.internal_base_url, access_key, secret_key = (
@@ -443,6 +456,59 @@ class MinioStorage:
             )
         )
 
+    async def _resolve_and_get_submission_metadata(
+        self, object_name: str
+    ) -> tuple[str, dict[str, object] | None]:
+        """Resolve the storage metadata key and return its metadata in one scan.
+
+        Pipelines candidate ``HGETALL`` lookups into a single Valkey RTT when
+        supported by the async client, falling back to sequential reads when a
+        test double does not expose a compatible pipeline.
+        """
+        candidates = _metadata_candidates(object_name)
+
+        try:
+            r = get_async_redis_client()
+            raw_rows: Sequence[Mapping[str, str]] | None = None
+            pipeline_fn = getattr(r, "pipeline", None)
+            if len(candidates) > 1 and callable(pipeline_fn):
+                try:
+                    pipe = pipeline_fn(transaction=False)
+                except TypeError:
+                    pipe = pipeline_fn()
+                hgetall_fn = getattr(pipe, "hgetall", None)
+                execute_fn = getattr(pipe, "execute", None)
+                if callable(hgetall_fn) and callable(execute_fn):
+                    for name in candidates:
+                        hgetall_fn(_redis_key("submissions", name))
+                    raw_rows = await execute_fn()
+
+            if raw_rows is not None:
+                for name, data in zip(candidates, raw_rows):
+                    if data:
+                        meta = _deserialize_submission_metadata(data)
+                        self.submission_metadata[name] = meta
+                        return name, meta
+            else:
+                for name in candidates:
+                    data = await r.hgetall(_redis_key("submissions", name))
+                    if data:
+                        meta = _deserialize_submission_metadata(data)
+                        self.submission_metadata[name] = meta
+                        return name, meta
+
+            for name in candidates:
+                self.submission_metadata.pop(name, None)
+            return object_name, None
+        except Exception as e:
+            logger.error(f"Failed to get submission metadata from Redis: {e}")
+
+        for name in candidates:
+            meta = self.submission_metadata.get(name)
+            if meta:
+                return name, meta
+        return object_name, None
+
     async def get_submission_metadata(
         self, object_name: str
     ) -> dict[str, object] | None:
@@ -459,27 +525,8 @@ class MinioStorage:
             dict | None: Metadata dictionary or ``None`` if not found.
 
         """
-        candidates = _metadata_candidates(object_name)
-
-        try:
-            r = get_async_redis_client()
-            for name in candidates:
-                data = await r.hgetall(_redis_key("submissions", name))
-                if data:
-                    meta = _deserialize_submission_metadata(data)
-                    self.submission_metadata[name] = meta
-                    return meta
-            for name in candidates:
-                self.submission_metadata.pop(name, None)
-            return None
-        except Exception as e:
-            logger.error(f"Failed to get submission metadata from Redis: {e}")
-
-        for name in candidates:
-            meta = self.submission_metadata.get(name)
-            if meta:
-                return meta
-        return None
+        _, meta = await self._resolve_and_get_submission_metadata(object_name)
+        return meta
 
     async def get_submission_metadata_bulk(
         self,
@@ -555,6 +602,23 @@ class MinioStorage:
         candidates = _metadata_candidates(object_name)
         try:
             r = get_async_redis_client()
+            pipeline_fn = getattr(r, "pipeline", None)
+            if len(candidates) > 1 and callable(pipeline_fn):
+                try:
+                    pipe = pipeline_fn(transaction=False)
+                except TypeError:
+                    pipe = pipeline_fn()
+                exists_fn = getattr(pipe, "exists", None)
+                execute_fn = getattr(pipe, "execute", None)
+                if callable(exists_fn) and callable(execute_fn):
+                    for name in candidates:
+                        exists_fn(_redis_key("submissions", name))
+                    raw_exists = await execute_fn()
+                    for name, found in zip(candidates, raw_exists):
+                        if found:
+                            return name
+                    return object_name
+
             for name in candidates:
                 if await r.exists(_redis_key("submissions", name)):
                     return name
@@ -581,17 +645,14 @@ class MinioStorage:
         except Exception as e:
             logger.error(f"Failed to delete submission metadata from Redis: {e}")
 
-    async def update_submission_metadata(
-        self, object_name: str, **fields: object | None
+    async def _apply_submission_metadata_update(
+        self,
+        storage_key: str,
+        meta: dict[str, object],
+        fields: Mapping[str, object | None],
     ) -> dict[str, object]:
-        """Update cached and persisted metadata for ``object_name``.
+        """Apply field updates to already-resolved metadata and persist to Valkey."""
 
-        ``None`` values remove the corresponding keys from the stored
-        metadata.
-        """
-
-        storage_key = await self.resolve_submission_metadata_key(object_name)
-        meta = await self.get_submission_metadata(storage_key) or {}
         normalized_fields: dict[str, object | None] = {}
         for key, value in fields.items():
             if key == "include_attribution" and value is not None:
@@ -621,7 +682,10 @@ class MinioStorage:
         try:
             r = get_async_redis_client()
             redis_key = _redis_key("submissions", storage_key)
-            pipe = r.pipeline()
+            try:
+                pipe = r.pipeline(transaction=False)
+            except TypeError:
+                pipe = r.pipeline()
             has_commands = False
             if to_set:
                 pipe.hset(
@@ -641,18 +705,33 @@ class MinioStorage:
 
         return meta
 
+    async def update_submission_metadata(
+        self, object_name: str, **fields: object | None
+    ) -> dict[str, object]:
+        """Update cached and persisted metadata for ``object_name``.
+
+        ``None`` values remove the corresponding keys from the stored
+        metadata.
+        """
+
+        storage_key, existing_meta = await self._resolve_and_get_submission_metadata(
+            object_name
+        )
+        meta = dict(existing_meta) if existing_meta is not None else {}
+        return await self._apply_submission_metadata_update(storage_key, meta, fields)
+
     async def refresh_submission_search_text(
         self, object_name: str
     ) -> dict[str, object] | None:
         """Rebuild the cached search text for ``object_name`` in memory and Redis."""
 
-        storage_key = await self.resolve_submission_metadata_key(object_name)
-        meta = await self.get_submission_metadata(storage_key)
+        storage_key, meta = await self._resolve_and_get_submission_metadata(object_name)
         if meta is None:
             return None
-        return await self.update_submission_metadata(
+        return await self._apply_submission_metadata_update(
             storage_key,
-            search_text=meta.get("search_text"),
+            dict(meta),
+            {"search_text": meta.get("search_text")},
         )
 
     async def mark_notified(self, object_name: str) -> bool:
@@ -666,10 +745,12 @@ class MinioStorage:
             otherwise.
 
         """
-        storage_key = await self.resolve_submission_metadata_key(object_name)
-        meta = await self.get_submission_metadata(storage_key)
-        if not meta:
+        storage_key, existing_meta = await self._resolve_and_get_submission_metadata(
+            object_name
+        )
+        if not existing_meta:
             return False
+        meta = dict(existing_meta)
         meta["notified"] = True
         self.submission_metadata[storage_key] = meta
         try:
@@ -683,8 +764,10 @@ class MinioStorage:
         self, object_name: str, chat_id: int, message_id: int
     ) -> None:
         """Store Telegram review message identifiers for later editing."""
-        storage_key = await self.resolve_submission_metadata_key(object_name)
-        meta = await self.get_submission_metadata(storage_key) or {}
+        storage_key, existing_meta = await self._resolve_and_get_submission_metadata(
+            object_name
+        )
+        meta = dict(existing_meta) if existing_meta is not None else {}
         meta["review_chat_id"] = chat_id
         meta["review_message_id"] = message_id
         self.submission_metadata[storage_key] = meta
@@ -935,6 +1018,46 @@ class MinioStorage:
             )
             return False
 
+    async def _get_http_session(self) -> aiohttp.ClientSession:
+        """Return a reusable ``aiohttp.ClientSession`` bound to the active loop."""
+        loop = asyncio.get_running_loop()
+        session = getattr(self, "_http_session", None)
+        session_loop = getattr(self, "_http_session_loop", None)
+        if (
+            session is not None
+            and not _is_session_closed(session)
+            and session_loop is loop
+        ):
+            return session
+
+        if session is not None and not _is_session_closed(session):
+            if session_loop is loop:
+                close_fn = getattr(session, "close", None)
+                if callable(close_fn):
+                    await close_fn()
+
+        session = aiohttp.ClientSession()
+        self._http_session = session
+        self._http_session_loop = loop
+        return session
+
+    async def close(self) -> None:
+        """Close the reusable HTTP client session if open."""
+        session = getattr(self, "_http_session", None)
+        session_loop = getattr(self, "_http_session_loop", None)
+        self._http_session = None
+        self._http_session_loop = None
+        if session is None or _is_session_closed(session):
+            return
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        if session_loop is None or session_loop is current_loop:
+            close_fn = getattr(session, "close", None)
+            if callable(close_fn):
+                await close_fn()
+
     async def get_object_data(self, object_name: str, bucket: str) -> bytes:
         """Return raw object data as bytes.
 
@@ -947,29 +1070,29 @@ class MinioStorage:
 
         """
         response = None
-        async with aiohttp.ClientSession() as session:
-            try:
-                response = await self.client.get_object(
-                    bucket_name=bucket,
-                    object_name=object_name,
-                    session=session,
-                )
-                return await response.read()
-            except S3Error as err:
-                logger.error(f"Error getting object {bucket}/{object_name}: {err}")
-                raise
-            finally:
-                if response is not None:
-                    if iscoroutinefunction(response.close):
-                        await response.close()
+        session = await self._get_http_session()
+        try:
+            response = await self.client.get_object(
+                bucket_name=bucket,
+                object_name=object_name,
+                session=session,
+            )
+            return await response.read()
+        except S3Error as err:
+            logger.error(f"Error getting object {bucket}/{object_name}: {err}")
+            raise
+        finally:
+            if response is not None:
+                if iscoroutinefunction(response.close):
+                    await response.close()
+                else:
+                    response.close()
+                if hasattr(response, "release_conn"):
+                    release = response.release_conn
+                    if iscoroutinefunction(release):
+                        await release()
                     else:
-                        response.close()
-                    if hasattr(response, "release_conn"):
-                        release = response.release_conn
-                        if iscoroutinefunction(release):
-                            await release()
-                        else:
-                            release()
+                        release()
 
     async def delete_file(
         self,

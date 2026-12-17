@@ -350,3 +350,130 @@ async def test_record_filtered_ad_updates_daily_total_and_report(stats_instance)
     total_after_reset = await stats_instance.get_total_stats()
     assert daily_after_reset["filtered_ads"] == 0
     assert total_after_reset["filtered_ads"] == 2
+
+
+@pytest.mark.asyncio
+async def test_write_methods_batch_into_single_pipeline_rtt(stats_instance, mocker):
+    """Multi-command stats writes should each execute via a single pipeline RTT."""
+    fixed_now = datetime.datetime(2026, 3, 9, 14, 30, tzinfo=datetime.UTC)
+    mocker.patch("telegram_auto_poster.utils.stats.now_utc", return_value=fixed_now)
+    scheduled_for = fixed_now + datetime.timedelta(hours=1)
+
+    orig_pipeline = stats_instance.r.pipeline
+    pipeline_executes = 0
+    pipeline_calls = 0
+
+    def tracked_pipeline(*args, **kwargs):
+        nonlocal pipeline_calls
+        pipeline_calls += 1
+        pipe = orig_pipeline(*args, **kwargs)
+        orig_execute = pipe.execute
+
+        async def wrapped_execute(*e_args, **e_kwargs):
+            nonlocal pipeline_executes
+            pipeline_executes += 1
+            return await orig_execute(*e_args, **e_kwargs)
+
+        pipe.execute = wrapped_execute
+        return pipe
+
+    mocker.patch.object(stats_instance.r, "pipeline", side_effect=tracked_pipeline)
+    direct_incrby = mocker.spy(stats_instance.r, "incrby")
+    direct_hincrby = mocker.spy(stats_instance.r, "hincrby")
+    direct_setnx = mocker.spy(stats_instance.r, "setnx")
+
+    operations = [
+        stats_instance._init(),
+        stats_instance.record_received("photo"),
+        stats_instance.record_processed("video", 2.5),
+        stats_instance.record_approved("photo", source="alice", count=2),
+        stats_instance.record_post_published(3, scheduled_for=scheduled_for),
+        stats_instance.record_rejected("video", source="bob"),
+        stats_instance.record_scheduled(scheduled_for),
+        stats_instance.record_added_to_batch("photo"),
+        stats_instance.record_error("storage", "disk full"),
+        stats_instance.record_storage_operation("list", 0.25),
+    ]
+    for idx, coro in enumerate(operations, start=1):
+        await coro
+        assert pipeline_calls == idx
+        assert pipeline_executes == idx
+
+    assert direct_incrby.call_count == 0
+    assert direct_hincrby.call_count == 0
+    assert direct_setnx.call_count == 0
+
+    daily = await stats_instance.get_daily_stats(reset_if_new_day=False)
+    assert daily["photos_received"] == 1
+    assert daily["videos_processed"] == 1
+    assert daily["photos_approved"] == 2
+    assert daily["videos_rejected"] == 1
+    assert daily["publish_events"] == 1
+    assert daily["channel_deliveries"] == 3
+    assert daily["scheduled_posts"] == 1
+    assert daily["photos_added_to_batch"] == 1
+    assert daily["storage_errors"] == 1
+    assert daily["list_operations"] == 1
+
+
+@pytest.mark.asyncio
+async def test_write_methods_fallback_without_pipeline(mocker):
+    """Stats writes gracefully fall back to sequential awaits when client lacks pipeline()."""
+
+    class MinimalAsyncRedis:
+        def __init__(self) -> None:
+            self.kv: dict[str, str] = {}
+            self.hashes: dict[str, dict[str, int]] = {}
+            self.zsets: dict[str, dict[str, float]] = {}
+
+        async def setnx(self, key: str, value: object) -> int:
+            if key not in self.kv:
+                self.kv[key] = str(value)
+                return 1
+            return 0
+
+        async def incrby(self, key: str, amount: int = 1) -> int:
+            val = int(self.kv.get(key, "0")) + int(amount)
+            self.kv[key] = str(val)
+            return val
+
+        async def incrbyfloat(self, key: str, amount: float = 1.0) -> float:
+            val = float(self.kv.get(key, "0")) + float(amount)
+            self.kv[key] = str(val)
+            return val
+
+        async def hincrby(self, key: str, field: str, amount: int = 1) -> int:
+            bucket = self.hashes.setdefault(key, {})
+            bucket[field] = bucket.get(field, 0) + int(amount)
+            return bucket[field]
+
+        async def zincrby(self, key: str, amount: float, member: str) -> float:
+            zset = self.zsets.setdefault(key, {})
+            zset[member] = zset.get(member, 0.0) + float(amount)
+            return zset[member]
+
+        async def persist(self, key: str) -> int:
+            return 1
+
+    minimal = MinimalAsyncRedis()
+    orig_inst = MediaStats._instance
+    try:
+        MediaStats._instance = None
+        inst = MediaStats()
+        inst.r = minimal  # type: ignore[assignment]
+
+        await inst.initialize()
+        await inst.record_received("photo")
+        await inst.record_processed("photo", 0.5)
+        await inst.record_approved("photo", source="alice")
+        await inst.record_error("processing", "oops")
+        await inst.record_storage_operation("list", 0.1)
+
+        assert int(minimal.kv[_redis_key("daily", "photos_received")]) == 1
+        assert int(minimal.kv[_redis_key("total", "photos_processed")]) == 1
+        assert int(minimal.kv[_redis_key("daily", "photos_approved")]) == 1
+        assert int(minimal.kv[_redis_key("daily", "processing_errors")]) == 1
+        assert int(minimal.kv[_redis_key("daily", "list_operations")]) == 1
+        assert minimal.zsets[_redis_key("leaderboard", "approved")]["alice"] == 1.0
+    finally:
+        MediaStats._instance = orig_inst
