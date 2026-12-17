@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -119,3 +120,133 @@ async def test_process_media_group_single_item_uses_send_photo(mocker, tmp_path)
     application.bot.send_media_group.assert_not_awaited()
     application.bot.send_photo.assert_awaited_once()
     store_review.assert_awaited_once_with(f"{PHOTOS_PATH}/processed_single.jpg", 1, 50)
+
+
+@pytest.mark.asyncio
+async def test_process_media_group_parallel_direct_local_preserves_order(
+    mocker, tmp_path
+):
+    """Items watermark concurrently, preserve original order, skip MinIO download, and clean up temp files."""
+    application = SimpleNamespace(bot=mocker.AsyncMock(), bot_data={})
+    application.bot.send_media_group.return_value = []
+    application.bot.send_message.return_value = SimpleNamespace(
+        chat_id=1, message_id=77
+    )
+
+    out_files = {
+        "a.jpg": tmp_path / "out_a.jpg",
+        "b.jpg": tmp_path / "out_b.jpg",
+        "c.mp4": tmp_path / "out_c.mp4",
+    }
+    for name, path in out_files.items():
+        path.write_bytes(name.encode("utf-8"))
+
+    active = 0
+    max_active = 0
+    second_started = asyncio.Event()
+
+    async def fake_wm_photo(input_path, processed_name, **kwargs):
+        nonlocal active, max_active
+        assert kwargs.get("keep_output") is True
+        active += 1
+        max_active = max(max_active, active)
+        if input_path == "a.jpg":
+            # Wait for another item to run concurrently so a.jpg finishes AFTER b.jpg
+            await asyncio.wait_for(second_started.wait(), timeout=1.0)
+            await asyncio.sleep(0.01)
+        else:
+            second_started.set()
+        active -= 1
+        return str(out_files[input_path])
+
+    async def fake_wm_video(input_path, processed_name, **kwargs):
+        nonlocal active, max_active
+        assert kwargs.get("keep_output") is True
+        active += 1
+        max_active = max(max_active, active)
+        second_started.set()
+        active -= 1
+        return str(out_files[input_path])
+
+    mocker.patch(
+        "telegram_auto_poster.bot.handlers.add_watermark_to_image",
+        side_effect=fake_wm_photo,
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.handlers.add_watermark_to_video",
+        side_effect=fake_wm_video,
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.handlers._upload_video_poster",
+        new_callable=mocker.AsyncMock,
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.handlers.stats.record_processed",
+        new_callable=mocker.AsyncMock,
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.handlers.storage.store_review_message",
+        new_callable=mocker.AsyncMock,
+    )
+    download_mock = mocker.patch(
+        "telegram_auto_poster.bot.handlers.download_from_minio",
+        new_callable=mocker.AsyncMock,
+    )
+
+    files = [
+        ("a.jpg", "a.jpg", "photo"),
+        ("b.jpg", "b.jpg", "photo"),
+        ("c.mp4", "c.mp4", "video"),
+    ]
+    ok = await process_media_group("album", files, "chat", application)
+
+    assert ok is True
+    assert max_active >= 2
+    download_mock.assert_not_awaited()
+
+    summary_text = application.bot.send_message.await_args.kwargs["text"]
+    lines = summary_text.splitlines()
+    assert lines[-3:] == [
+        f"{PHOTOS_PATH}/processed_a.jpg",
+        f"{PHOTOS_PATH}/processed_b.jpg",
+        f"{VIDEOS_PATH}/processed_c.mp4",
+    ]
+    for path in out_files.values():
+        assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_process_media_group_cleans_up_local_files_on_partial_failure(
+    mocker, tmp_path
+):
+    """Local output files created by succeeded items are cleaned up when another item fails."""
+    application = SimpleNamespace(bot=mocker.AsyncMock(), bot_data={})
+    good_out = tmp_path / "good.jpg"
+    good_out.write_bytes(b"ok")
+
+    async def fake_wm_photo(input_path, processed_name, **kwargs):
+        if input_path == "bad.jpg":
+            raise RuntimeError("corrupt image")
+        return str(good_out)
+
+    mocker.patch(
+        "telegram_auto_poster.bot.handlers.add_watermark_to_image",
+        side_effect=fake_wm_photo,
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.handlers.stats.record_processed",
+        new_callable=mocker.AsyncMock,
+    )
+    mocker.patch(
+        "telegram_auto_poster.bot.handlers.stats.record_error",
+        new_callable=mocker.AsyncMock,
+    )
+
+    ok = await process_media_group(
+        "album",
+        [("good.jpg", "good.jpg", "photo"), ("bad.jpg", "bad.jpg", "photo")],
+        "chat",
+        application,
+    )
+    assert ok is False
+    assert not good_out.exists()

@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import uuid
+import weakref
 from typing import IO, Any, Awaitable, Callable, Protocol, TypedDict
 
 from loguru import logger
@@ -54,6 +55,115 @@ HANDLE_MEDIA_ERROR_MESSAGE = (
 MAX_RETRIES = 5
 RETRY_DELAY = 1
 TELEGRAM_CAPTION_LIMIT = 1024
+OCR_MAX_CONCURRENCY = max(1, min(2, os.cpu_count() or 1))
+MEDIA_GROUP_MAX_CONCURRENCY = 4
+
+_ocr_semaphores: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]
+] = weakref.WeakKeyDictionary()
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _get_ocr_semaphore() -> asyncio.Semaphore:
+    """Return the bounded OCR semaphore for the active event loop."""
+    loop = asyncio.get_running_loop()
+    limit = max(1, int(OCR_MAX_CONCURRENCY))
+    cached = _ocr_semaphores.get(loop)
+    if cached is None or cached[0] != limit:
+        sem = asyncio.Semaphore(limit)
+        _ocr_semaphores[loop] = (limit, sem)
+        return sem
+    return cached[1]
+
+
+def _track_background_task(coro: Any) -> asyncio.Task[Any]:
+    """Spawn and track a background task so callers/tests can drain it cleanly."""
+    task: asyncio.Task[Any] = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
+
+
+async def drain_background_tasks() -> None:
+    """Await all tracked background tasks belonging to the current event loop."""
+    loop = asyncio.get_running_loop()
+    while True:
+        pending = [
+            task
+            for task in list(_BACKGROUND_TASKS)
+            if not task.done() and task.get_loop() is loop
+        ]
+        if not pending:
+            return
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+def _extract_local_path(value: Any) -> str | None:
+    """Return ``value`` if it is a path to an existing local file, else ``None``."""
+    if isinstance(value, str) and value and os.path.isfile(value):
+        return value
+    return None
+
+
+def _metadata_stored_by_upload(
+    user_metadata: dict[str, Any] | None,
+    media_hash: str | None,
+    group_id: str | None = None,
+) -> bool:
+    """Return True when upload_processed_media already persisted submission metadata."""
+    meta = user_metadata or {}
+    return any(
+        (
+            isinstance(meta.get("user_id"), int),
+            isinstance(meta.get("chat_id"), int),
+            isinstance(meta.get("message_id"), int),
+            isinstance(meta.get("source"), str),
+            isinstance(meta.get("group_id"), str),
+            media_hash is not None,
+            group_id is not None,
+        )
+    )
+
+
+async def _run_background_ocr(
+    object_path: str,
+    image_path: str,
+    languages: str,
+) -> None:
+    """Run OCR without blocking review delivery and persist results to Valkey."""
+    try:
+        async with _get_ocr_semaphore():
+            ocr_result = await asyncio.to_thread(
+                extract_ocr_text, image_path, languages
+            )
+        await storage.update_submission_metadata(
+            object_path,
+            ocr_text=ocr_result.text,
+            ocr_status=ocr_result.status,
+            ocr_error=ocr_result.error,
+            ocr_checked_at=now_utc().isoformat(),
+            ocr_duration_seconds=ocr_result.duration_seconds,
+            ocr_languages=languages,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning(f"Background OCR failed for {object_path}: {exc}")
+        try:
+            await storage.update_submission_metadata(
+                object_path,
+                ocr_text="",
+                ocr_status="failed",
+                ocr_error=str(exc),
+                ocr_checked_at=now_utc().isoformat(),
+                ocr_languages=languages,
+            )
+        except Exception as meta_exc:
+            logger.warning(
+                f"Failed to persist OCR error metadata for {object_path}: {meta_exc}"
+            )
+    finally:
+        cleanup_temp_file(image_path)
 
 
 def _build_review_caption(
@@ -337,6 +447,9 @@ async def _send_to_review(
     media_hash: str | None,
     media_type: str,
     application: Application,
+    *,
+    local_path: str | None = None,
+    metadata_already_stored: bool = False,
 ) -> bool:
     """Send processed media to the review channel.
 
@@ -348,6 +461,10 @@ async def _send_to_review(
         user_metadata: Optional metadata about the original submitter.
         media_hash: Optional deduplication hash.
         media_type: Type of media being handled.
+        local_path: Optional path to the locally processed media file. When
+            provided, avoids re-downloading the object from MinIO.
+        metadata_already_stored: When ``True``, skips redundant
+            ``store_submission_metadata`` already persisted during upload.
 
     Returns:
         ``True`` if the media was sent successfully.
@@ -361,32 +478,19 @@ async def _send_to_review(
     )
 
     object_path = f"{path_prefix}/{processed_name}"
-    temp_path: str | None = None
+    temp_path: str | None = local_path
+    cleanup_in_finally = True
     try:
-        temp_path, _ = await download_from_minio(object_path, BUCKET_MAIN, extension)
         if temp_path is None:
-            raise MinioError(f"Failed to download {object_path} from MinIO")
+            temp_path, _ = await download_from_minio(
+                object_path, BUCKET_MAIN, extension
+            )
+            if temp_path is None:
+                raise MinioError(f"Failed to download {object_path} from MinIO")
 
         caption = ""
-        ocr_text = ""
-        ocr_status: str | None = None
-        ocr_error: str | None = None
-        ocr_checked_at: str | None = None
-        ocr_duration_seconds: float | None = None
-        ocr_languages: str | None = None
 
-        if media_type == "photo" and CONFIG.ocr.enabled:
-            ocr_result = await asyncio.to_thread(
-                extract_ocr_text, temp_path, CONFIG.ocr.languages
-            )
-            ocr_text = ocr_result.text
-            ocr_status = ocr_result.status
-            ocr_error = ocr_result.error
-            ocr_checked_at = now_utc().isoformat()
-            ocr_duration_seconds = ocr_result.duration_seconds
-            ocr_languages = CONFIG.ocr.languages
-
-        if user_metadata:
+        if user_metadata and not metadata_already_stored:
             await storage.store_submission_metadata(
                 object_path,
                 user_metadata.get("user_id"),
@@ -397,23 +501,6 @@ async def _send_to_review(
                 group_id=user_metadata.get("group_id"),
                 caption=caption,
                 source=user_metadata.get("source"),
-                ocr_text=ocr_text,
-                ocr_status=ocr_status,
-                ocr_error=ocr_error,
-                ocr_checked_at=ocr_checked_at,
-                ocr_duration_seconds=ocr_duration_seconds,
-                ocr_languages=ocr_languages,
-            )
-        elif media_type == "photo":
-            await storage.update_submission_metadata(
-                object_path,
-                caption=caption,
-                ocr_text=ocr_text,
-                ocr_status=ocr_status,
-                ocr_error=ocr_error,
-                ocr_checked_at=ocr_checked_at,
-                ocr_duration_seconds=ocr_duration_seconds,
-                ocr_languages=ocr_languages,
             )
 
         try:
@@ -429,8 +516,15 @@ async def _send_to_review(
             raise TelegramMediaError(
                 f"Failed to send {media_type} to review: {str(e)}"
             ) from e
+
+        if media_type == "photo" and CONFIG.ocr.enabled:
+            _track_background_task(
+                _run_background_ocr(object_path, temp_path, CONFIG.ocr.languages)
+            )
+            cleanup_in_finally = False
     finally:
-        cleanup_temp_file(temp_path)
+        if cleanup_in_finally:
+            cleanup_temp_file(temp_path)
     return True
 
 
@@ -445,42 +539,49 @@ async def process_photo(
 ) -> bool:
     """Process a photo by adding watermark and sending to review bot."""
     start_time = time.time()
+    local_path: str | None = None
+    handed_to_review = False
     try:
-        # Add watermark and upload to MinIO
+        # Add watermark and upload to MinIO, retaining local file for direct send
         processed_name = f"processed_{os.path.basename(original_name)}"
 
-        await add_watermark_to_image(
+        processed_result = await add_watermark_to_image(
             input_path,
             processed_name,
             user_metadata=user_metadata,
             media_hash=media_hash,
+            keep_output=True,
         )
+        local_path = _extract_local_path(processed_result)
 
         # Record processing time
         processing_time = time.time() - start_time
         await stats.record_processed("photo", processing_time)
 
-        # Check if processed file exists in MinIO, with retries for eventual consistency
-        file_found = False
-        for i in range(MAX_RETRIES):
-            if await storage.file_exists(
-                PHOTOS_PATH + "/" + processed_name, BUCKET_MAIN
-            ):
-                file_found = True
-                break
-            logger.warning(
-                f"Attempt {i + 1}/{MAX_RETRIES}: Processed photo not yet found in MinIO: {processed_name}. Retrying in {RETRY_DELAY}s..."
-            )
-            await asyncio.sleep(RETRY_DELAY)
+        if local_path is None:
+            # Fallback check when a mocked/custom watermark helper didn't return a local path
+            file_found = False
+            for i in range(MAX_RETRIES):
+                if await storage.file_exists(
+                    PHOTOS_PATH + "/" + processed_name, BUCKET_MAIN
+                ):
+                    file_found = True
+                    break
+                logger.warning(
+                    f"Attempt {i + 1}/{MAX_RETRIES}: Processed photo not yet found in MinIO: {processed_name}. Retrying in {RETRY_DELAY}s..."
+                )
+                await asyncio.sleep(RETRY_DELAY)
 
-        if not file_found:
-            logger.error(
-                f"Processed photo not found in MinIO after {MAX_RETRIES} retries: {processed_name}"
-            )
-            await stats.record_error(
-                "processing", f"Processed photo not found: {processed_name}"
-            )
-            raise MinioError(f"Processed photo not found in MinIO: {processed_name}")
+            if not file_found:
+                logger.error(
+                    f"Processed photo not found in MinIO after {MAX_RETRIES} retries: {processed_name}"
+                )
+                await stats.record_error(
+                    "processing", f"Processed photo not found: {processed_name}"
+                )
+                raise MinioError(
+                    f"Processed photo not found in MinIO: {processed_name}"
+                )
 
         async def _send(
             media_file: IO[bytes], caption: str, keyboard: object
@@ -500,6 +601,10 @@ async def process_photo(
                 pool_timeout=60,
             )
 
+        metadata_stored = local_path is not None and _metadata_stored_by_upload(
+            user_metadata, media_hash
+        )
+        handed_to_review = True
         await _send_to_review(
             processed_name,
             PHOTOS_PATH,
@@ -509,6 +614,8 @@ async def process_photo(
             media_hash,
             "photo",
             application,
+            local_path=local_path,
+            metadata_already_stored=metadata_stored,
         )
         return True
     except MinioError as e:
@@ -520,6 +627,9 @@ async def process_photo(
     except Exception as e:
         logger.error(f"Unexpected error in process_photo: {e}")
         await stats.record_error("processing", f"Unexpected error: {str(e)}")
+    finally:
+        if local_path and not handed_to_review:
+            cleanup_temp_file(local_path)
     return False
 
 
@@ -553,45 +663,49 @@ async def process_video(
 ) -> bool:
     """Process a video and send to review bot."""
     start_time = time.time()
+    local_path: str | None = None
+    handed_to_review = False
     try:
-        # Add watermark and upload to MinIO
+        # Add watermark and upload to MinIO, retaining local file for direct send
         processed_name = f"processed_{os.path.basename(original_name)}"
 
-        # Add watermark to video and upload to MinIO
-        await add_watermark_to_video(
+        processed_result = await add_watermark_to_video(
             input_path,
             processed_name,
             user_metadata=user_metadata,
             media_hash=media_hash,
+            keep_output=True,
         )
+        local_path = _extract_local_path(processed_result)
 
         # Record processing time
         processing_time = time.time() - start_time
         await stats.record_processed("video", processing_time)
 
-        # Check if processed file exists in MinIO, with retries for eventual consistency
-        file_found = False
-        for i in range(MAX_RETRIES):
-            if await storage.file_exists(
-                VIDEOS_PATH + "/" + processed_name, BUCKET_MAIN
-            ):
-                file_found = True
-                break
-            logger.warning(
-                f"Attempt {i + 1}/{MAX_RETRIES}: Processed video not yet found in MinIO: {processed_name}. Retrying in {RETRY_DELAY}s..."
-            )
-            await asyncio.sleep(RETRY_DELAY)
+        if local_path is None:
+            # Fallback check when a mocked/custom watermark helper didn't return a local path
+            file_found = False
+            for i in range(MAX_RETRIES):
+                if await storage.file_exists(
+                    VIDEOS_PATH + "/" + processed_name, BUCKET_MAIN
+                ):
+                    file_found = True
+                    break
+                logger.warning(
+                    f"Attempt {i + 1}/{MAX_RETRIES}: Processed video not yet found in MinIO: {processed_name}. Retrying in {RETRY_DELAY}s..."
+                )
+                await asyncio.sleep(RETRY_DELAY)
 
-        if not file_found:
-            logger.error(
-                f"Processed video not found in MinIO after {MAX_RETRIES} retries: {processed_name}"
-            )
-            await stats.record_error(
-                "processing", f"Processed video not found: {processed_name}"
-            )
-            raise MinioError(f"Processed video not found in MinIO: {processed_name}")
-
-        await _upload_video_poster(input_path, f"{VIDEOS_PATH}/{processed_name}")
+            if not file_found:
+                logger.error(
+                    f"Processed video not found in MinIO after {MAX_RETRIES} retries: {processed_name}"
+                )
+                await stats.record_error(
+                    "processing", f"Processed video not found: {processed_name}"
+                )
+                raise MinioError(
+                    f"Processed video not found in MinIO: {processed_name}"
+                )
 
         async def _send(
             media_file: IO[bytes], caption: str, keyboard: object
@@ -612,16 +726,30 @@ async def process_video(
                 pool_timeout=60,
             )
 
-        await _send_to_review(
-            processed_name,
-            VIDEOS_PATH,
-            ".mp4",
-            _send,
-            user_metadata,
-            media_hash,
-            "video",
-            application,
+        metadata_stored = local_path is not None and _metadata_stored_by_upload(
+            user_metadata, media_hash
         )
+        handed_to_review = True
+        review_result, poster_result = await asyncio.gather(
+            _send_to_review(
+                processed_name,
+                VIDEOS_PATH,
+                ".mp4",
+                _send,
+                user_metadata,
+                media_hash,
+                "video",
+                application,
+                local_path=local_path,
+                metadata_already_stored=metadata_stored,
+            ),
+            _upload_video_poster(input_path, f"{VIDEOS_PATH}/{processed_name}"),
+            return_exceptions=True,
+        )
+        if isinstance(poster_result, asyncio.CancelledError):
+            raise poster_result
+        if isinstance(review_result, BaseException):
+            raise review_result
         return True
     except MinioError as e:
         logger.error(f"MinIO error in process_video: {e}")
@@ -632,6 +760,9 @@ async def process_video(
     except Exception as e:
         logger.error(f"Unexpected error in process_video: {e}")
         await stats.record_error("processing", f"Unexpected error: {str(e)}")
+    finally:
+        if local_path and not handed_to_review:
+            cleanup_temp_file(local_path)
     return False
 
 
@@ -662,8 +793,11 @@ async def process_media_group(
     user_metadata: dict[str, Any] | None = None,
     media_hashes: dict[str, str | None] | None = None,
 ) -> bool:
-    """Process a list of media files and send as a media group."""
-    processed: list[tuple[str, str]] = []
+    """Process a list of media files concurrently and send as a media group."""
+    processed: list[tuple[str, str, str | None]] = []
+    pending_local_paths: set[str] = set()
+    poster_tasks: list[asyncio.Task[None]] = []
+    completed_ok = False
     group_id = uuid.uuid4().hex
     media_config = {
         "photo": (add_watermark_to_image, PHOTOS_PATH, ".jpg", InputMediaPhoto),
@@ -671,46 +805,75 @@ async def process_media_group(
     }
 
     try:
-        for input_path, original_name, media_type in media_files:
-            processed_name = f"processed_{os.path.basename(original_name)}"
-            watermark_func, _, _, _ = media_config[media_type]
-            start_time = time.time()
-            item_hash = (media_hashes or {}).get(original_name) or (
-                media_hashes or {}
-            ).get(os.path.basename(original_name))
-            await watermark_func(
-                input_path,
-                processed_name,
-                user_metadata=user_metadata,
-                media_hash=item_hash,
-                group_id=group_id,
-            )
-            if media_type == "video":
-                await _upload_video_poster(
-                    input_path, f"{VIDEOS_PATH}/{processed_name}"
+        sem = asyncio.Semaphore(max(1, int(MEDIA_GROUP_MAX_CONCURRENCY)))
+
+        async def _process_item(
+            input_path: str, original_name: str, media_type: str
+        ) -> tuple[str, str, str | None]:
+            async with sem:
+                processed_name = f"processed_{os.path.basename(original_name)}"
+                watermark_func, _, _, _ = media_config[media_type]
+                start_time = time.time()
+                item_hash = (media_hashes or {}).get(original_name) or (
+                    media_hashes or {}
+                ).get(os.path.basename(original_name))
+                wm_result = await watermark_func(
+                    input_path,
+                    processed_name,
+                    user_metadata=user_metadata,
+                    media_hash=item_hash,
+                    group_id=group_id,
+                    keep_output=True,
                 )
-            processing_time = time.time() - start_time
-            await stats.record_processed(media_type, processing_time)
-            processed.append((processed_name, media_type))
+                local_path = _extract_local_path(wm_result)
+                if local_path is not None:
+                    pending_local_paths.add(local_path)
+                if media_type == "video":
+                    poster_tasks.append(
+                        asyncio.create_task(
+                            _upload_video_poster(
+                                input_path, f"{VIDEOS_PATH}/{processed_name}"
+                            )
+                        )
+                    )
+                processing_time = time.time() - start_time
+                await stats.record_processed(media_type, processing_time)
+                return processed_name, media_type, local_path
+
+        results = await asyncio.gather(
+            *(
+                _process_item(input_path, original_name, media_type)
+                for input_path, original_name, media_type in media_files
+            ),
+            return_exceptions=True,
+        )
+        for item in results:
+            if isinstance(item, BaseException):
+                raise item
+            processed.append(item)
 
         sent_paths: list[str] = []
         if processed:
-            # Download and send per chunk (max 10 items; single-item chunks use send_photo/send_video)
+            # Send per chunk (max 10 items; single-item chunks use send_photo/send_video)
             for i in range(0, len(processed), 10):
                 chunk_specs = processed[i : i + 10]
                 chunk_temp_files: list[tuple[str, IO[bytes]]] = []
                 chunk_items: list[tuple[str, str, str, object, IO[bytes]]] = []
                 try:
-                    for processed_name, media_type in chunk_specs:
+                    for processed_name, media_type, local_path in chunk_specs:
                         _, path_prefix, extension, _media_cls = media_config[media_type]
                         object_path = f"{path_prefix}/{processed_name}"
-                        temp_path, _ = await download_from_minio(
-                            object_path, BUCKET_MAIN, extension
-                        )
-                        if temp_path is None:
-                            raise MinioError(
-                                f"Failed to download {object_path} from MinIO"
+                        if local_path is not None:
+                            temp_path: str | None = local_path
+                            pending_local_paths.discard(local_path)
+                        else:
+                            temp_path, _ = await download_from_minio(
+                                object_path, BUCKET_MAIN, extension
                             )
+                            if temp_path is None:
+                                raise MinioError(
+                                    f"Failed to download {object_path} from MinIO"
+                                )
                         try:
                             fh = open(temp_path, "rb")
                         except Exception:
@@ -807,10 +970,20 @@ async def process_media_group(
                     ", ".join(sent_paths)
                 )
             )
+        completed_ok = True
         return True
     except Exception as e:
         logger.error(f"Failed to process media group: {e}")
         await stats.record_error("processing", f"Media group error: {str(e)}")
+    finally:
+        if poster_tasks:
+            if not completed_ok:
+                for task in poster_tasks:
+                    if not task.done():
+                        task.cancel()
+            await asyncio.gather(*poster_tasks, return_exceptions=True)
+        for leftover_path in list(pending_local_paths):
+            cleanup_temp_file(leftover_path)
     return False
 
 

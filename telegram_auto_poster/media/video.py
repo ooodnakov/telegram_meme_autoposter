@@ -5,6 +5,7 @@ import json
 import os
 import random
 import tempfile
+import weakref
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -17,6 +18,23 @@ FFPROBE_TIMEOUT_SECONDS = 30.0
 FFMPEG_TIMEOUT_SECONDS = 600.0
 POSTER_FFMPEG_TIMEOUT_SECONDS = 20.0
 POSTERS_PATH = "posters"
+FFMPEG_MAX_CONCURRENCY = max(1, min(2, os.cpu_count() or 1))
+
+_ffmpeg_semaphores: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]
+] = weakref.WeakKeyDictionary()
+
+
+def _get_ffmpeg_semaphore() -> asyncio.Semaphore:
+    """Return the bounded ffmpeg encoding semaphore for the active event loop."""
+    loop = asyncio.get_running_loop()
+    limit = max(1, int(FFMPEG_MAX_CONCURRENCY))
+    cached = _ffmpeg_semaphores.get(loop)
+    if cached is None or cached[0] != limit:
+        sem = asyncio.Semaphore(limit)
+        _ffmpeg_semaphores[loop] = (limit, sem)
+        return sem
+    return cached[1]
 
 
 async def _terminate_subprocess(proc: asyncio.subprocess.Process) -> None:
@@ -75,20 +93,18 @@ def _extract_stream_rotation(stream: dict[str, Any]) -> int:
     return 0
 
 
-async def _probe_video_size(
+async def _probe_video_info(
     path: str,
     *,
     timeout: float = FFPROBE_TIMEOUT_SECONDS,
-) -> tuple[int, int]:
-    """Return the display width and height of the first video stream."""
+) -> tuple[int, int, str | None]:
+    """Return ``(width, height, first_audio_codec)`` via a single ``ffprobe`` call."""
     cmd = [
         "ffprobe",
         "-v",
         "error",
-        "-select_streams",
-        "v:0",
         "-show_entries",
-        "stream=width,height:stream_tags=rotate:stream_side_data=rotation",
+        "stream=codec_type,codec_name,width,height:stream_tags=rotate:stream_side_data=rotation",
         "-of",
         "json",
         path,
@@ -109,10 +125,28 @@ async def _probe_video_size(
     if not isinstance(streams, list) or not streams:
         raise RuntimeError(f"ffprobe returned no video streams for {path}")
 
-    stream = streams[0]
+    video_stream: dict[str, Any] | None = None
+    audio_codec: str | None = None
+    for entry in streams:
+        if not isinstance(entry, dict):
+            continue
+        codec_type = entry.get("codec_type")
+        if video_stream is None and (
+            codec_type == "video"
+            or (codec_type is None and "width" in entry and "height" in entry)
+        ):
+            video_stream = entry
+        elif audio_codec is None and codec_type == "audio":
+            codec_name = entry.get("codec_name")
+            if isinstance(codec_name, str) and codec_name.strip():
+                audio_codec = codec_name.strip().lower()
+
+    if video_stream is None:
+        raise RuntimeError(f"ffprobe returned no video streams for {path}")
+
     try:
-        w = int(stream["width"])
-        h = int(stream["height"])
+        w = int(video_stream["width"])
+        h = int(video_stream["height"])
     except (KeyError, TypeError, ValueError) as exc:
         raise RuntimeError(f"ffprobe returned invalid dimensions for {path}") from exc
 
@@ -121,11 +155,24 @@ async def _probe_video_size(
             f"ffprobe returned non-positive dimensions ({w}x{h}) for {path}"
         )
 
-    rotation = _extract_stream_rotation(stream)
+    rotation = _extract_stream_rotation(video_stream)
     if abs(rotation) % 180 == 90:
         w, h = h, w
 
+    return w, h, audio_codec
+
+
+async def _probe_video_size(
+    path: str,
+    *,
+    timeout: float = FFPROBE_TIMEOUT_SECONDS,
+) -> tuple[int, int]:
+    """Return the display width and height of the first video stream."""
+    w, h, _ = await _probe_video_info(path, timeout=timeout)
     return w, h
+
+
+_ORIGINAL_PROBE_VIDEO_SIZE = _probe_video_size
 
 
 async def add_watermark_to_video(
@@ -134,6 +181,8 @@ async def add_watermark_to_video(
     user_metadata: dict | None = None,
     media_hash: str | None = None,
     group_id: str | None = None,
+    *,
+    keep_output: bool = False,
 ) -> str:
     """Add watermark to a video with bouncing animation.
 
@@ -143,12 +192,17 @@ async def add_watermark_to_video(
         user_metadata: Optional submission metadata.
         media_hash: Optional hash used for deduplication.
         group_id: Optional identifier for media groups/albums.
+        keep_output: When ``True``, retain and return the local processed file
+            path so callers can send it directly without re-downloading from
+            MinIO. The caller becomes responsible for deleting the file.
 
     Returns:
-        output_filename: Name of the processed video in MinIO.
+        Local path to the processed video when ``keep_output`` is ``True``,
+        otherwise ``output_filename``.
 
     """
     temp_output = None
+    should_cleanup = True
 
     try:
         temp_output = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
@@ -159,8 +213,12 @@ async def add_watermark_to_video(
         branding = CONFIG.branding
         watermark_path = str(Path(video_cfg.path).expanduser())
 
-        # 1. Get post-rotation video dimensions
-        v_w, v_h = await _probe_video_size(input_path)
+        # 1. Get post-rotation video dimensions and first audio codec in one probe
+        if _probe_video_size is not _ORIGINAL_PROBE_VIDEO_SIZE:
+            v_w, v_h = await _probe_video_size(input_path)
+            audio_codec: str | None = None
+        else:
+            v_w, v_h, audio_codec = await _probe_video_info(input_path)
 
         # 2. Calculate final watermark width, guaranteed < min(v_w, v_h) when possible
         wm_percent = random.randint(
@@ -195,6 +253,8 @@ async def add_watermark_to_video(
             for tag in ("title", "comment", "copyright", "description"):
                 metadata_args.extend(["-metadata", f"{tag}={branding.attribution}"])
 
+        audio_encoder = "copy" if audio_codec == "aac" else "aac"
+
         cmd = [
             "ffmpeg",
             "-y",
@@ -213,11 +273,11 @@ async def add_watermark_to_video(
                 "-pix_fmt",
                 "yuv420p",
                 "-preset",
-                "slow",
+                "faster",
                 "-crf",
-                "18",
+                "22",
                 "-c:a",
-                "aac",
+                audio_encoder,
                 "-movflags",
                 "+faststart",
                 output_path,
@@ -225,9 +285,10 @@ async def add_watermark_to_video(
         )
 
         logger.info(f"Running ffmpeg command on video {input_path}")
-        returncode, _, err = await _run_subprocess(
-            cmd, timeout=FFMPEG_TIMEOUT_SECONDS, tool_name="ffmpeg"
-        )
+        async with _get_ffmpeg_semaphore():
+            returncode, _, err = await _run_subprocess(
+                cmd, timeout=FFMPEG_TIMEOUT_SECONDS, tool_name="ffmpeg"
+            )
 
         if returncode != 0:
             err_text = err.decode("utf-8", errors="replace")
@@ -248,10 +309,13 @@ async def add_watermark_to_video(
         logger.info(
             f"Processed video and saved to MinIO: {BUCKET_MAIN}/{VIDEOS_PATH}/{output_object}"
         )
+        if keep_output:
+            should_cleanup = False
+            return output_path
         return output_filename
 
     finally:
-        if temp_output and os.path.exists(temp_output.name):
+        if should_cleanup and temp_output and os.path.exists(temp_output.name):
             os.unlink(temp_output.name)
 
 

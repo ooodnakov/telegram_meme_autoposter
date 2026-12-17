@@ -51,6 +51,12 @@ async def upload_processed_media(
     raw_chat_id = meta_dict.get("chat_id")
     raw_message_id = meta_dict.get("message_id")
     raw_source = meta_dict.get("source")
+    raw_group_id = meta_dict.get("group_id")
+    effective_group_id = (
+        group_id
+        if group_id is not None
+        else (raw_group_id if isinstance(raw_group_id, str) else None)
+    )
     uploaded = await storage.upload_file(
         file_path,
         bucket,
@@ -59,7 +65,7 @@ async def upload_processed_media(
         chat_id=raw_chat_id if isinstance(raw_chat_id, int) else None,
         message_id=raw_message_id if isinstance(raw_message_id, int) else None,
         media_hash=media_hash,
-        group_id=group_id,
+        group_id=effective_group_id,
         source=raw_source if isinstance(raw_source, str) else None,
     )
 

@@ -141,7 +141,7 @@ async def test_handle_media_type_reports_error_when_process_func_returns_false(
 async def test_send_to_review_cleans_temp_file_on_ocr_failure_and_hides_comment_for_channel(
     tmp_path, mocker: MockerFixture, mock_config
 ):
-    """BOT-14 & BOT-28: temp_path is cleaned if OCR raises; channel posts hide comment button."""
+    """BOT-14 & BOT-28: non-blocking OCR cleans temp_path on failure; channel posts hide comment button."""
     temp_file = tmp_path / "processed_x.jpg"
     temp_file.write_bytes(b"img")
     mocker.patch.object(
@@ -155,21 +155,34 @@ async def test_send_to_review_cleans_temp_file_on_ocr_failure_and_hides_comment_
         side_effect=RuntimeError("tesseract crashed"),
     )
     cleanup = mocker.patch.object(handlers, "cleanup_temp_file")
+    send_mock = mocker.AsyncMock(return_value=SimpleNamespace(chat_id=1, message_id=42))
     application = SimpleNamespace(bot_data={"target_channel_ids": ["@ch"]})
 
-    with pytest.raises(RuntimeError, match="tesseract crashed"):
-        await handlers._send_to_review(
-            "processed_x.jpg",
-            PHOTOS_PATH,
-            ".jpg",
-            mocker.AsyncMock(),
-            {"source": "@chan"},
-            "hash1",
-            "photo",
-            application,
-        )
+    ok = await handlers._send_to_review(
+        "processed_x.jpg",
+        PHOTOS_PATH,
+        ".jpg",
+        send_mock,
+        {"source": "@chan"},
+        "hash1",
+        "photo",
+        application,
+    )
+    assert ok is True
+    send_mock.assert_awaited_once()
+    keyboard = send_mock.await_args.args[2]
+    all_callbacks = [b.callback_data for row in keyboard.inline_keyboard for b in row]
+    assert not any(cb.startswith("/comment") for cb in all_callbacks)
+
+    await handlers.drain_background_tasks()
 
     cleanup.assert_called_once_with(str(temp_file))
+    meta = await handlers.storage.get_submission_metadata(
+        f"{PHOTOS_PATH}/processed_x.jpg"
+    )
+    assert meta is not None
+    assert meta["ocr_status"] == "failed"
+    assert "tesseract crashed" in str(meta["ocr_error"])
 
 
 def test_build_review_caption_caps_at_telegram_limit():
@@ -299,3 +312,156 @@ async def test_process_video_uploads_poster_and_handles_none_gracefully(
     )
     assert ok_no_poster is True
     upload_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_process_photo_skips_minio_roundtrip_and_runs_ocr_in_background(
+    tmp_path, mocker: MockerFixture, mock_config
+):
+    """process_photo sends local watermarked file without stat/redownload and runs OCR asynchronously."""
+    local_out = tmp_path / "watermarked.jpg"
+    local_out.write_bytes(b"jpeg-bytes")
+
+    wm_mock = mocker.patch.object(
+        handlers,
+        "add_watermark_to_image",
+        new=mocker.AsyncMock(return_value=str(local_out)),
+    )
+    file_exists_mock = mocker.patch.object(
+        handlers.storage, "file_exists", new=mocker.AsyncMock(return_value=True)
+    )
+    download_mock = mocker.patch.object(
+        handlers, "download_from_minio", new=mocker.AsyncMock()
+    )
+    store_meta_mock = mocker.patch.object(
+        handlers.storage, "store_submission_metadata", new=mocker.AsyncMock()
+    )
+    update_meta_mock = mocker.patch.object(
+        handlers.storage, "update_submission_metadata", new=mocker.AsyncMock()
+    )
+    mocker.patch.object(handlers.stats, "record_processed", new=mocker.AsyncMock())
+    mocker.patch.object(
+        handlers.storage, "store_review_message", new=mocker.AsyncMock()
+    )
+
+    from telegram_auto_poster.utils.caption import OCRResult
+
+    ocr_started = asyncio.Event()
+    ocr_release = asyncio.Event()
+
+    def _slow_ocr(path: str, languages: str | None = None) -> OCRResult:
+        assert path == str(local_out)
+        # File must still exist while background OCR reads it
+        assert local_out.exists()
+        ocr_started.set()
+        # Simulate slow OCR work without blocking send_photo
+        return OCRResult(text="meme caption", status="completed", duration_seconds=0.05)
+
+    mocker.patch.object(handlers, "extract_ocr_text", side_effect=_slow_ocr)
+
+    sent_bytes: list[bytes] = []
+
+    async def _fake_send_photo(chat_id, photo_file, caption, **kwargs):
+        sent_bytes.append(photo_file.read())
+        # OCR must not have blocked delivery
+        assert not ocr_release.is_set()
+        return SimpleNamespace(chat_id=chat_id, message_id=77)
+
+    app = SimpleNamespace(
+        bot=SimpleNamespace(send_photo=mocker.AsyncMock(side_effect=_fake_send_photo)),
+        bot_data={},
+    )
+    ok = await handlers.process_photo(
+        "New suggestion",
+        "/tmp/in.jpg",
+        "meme.jpg",
+        1,
+        app,
+        user_metadata={"user_id": 10, "chat_id": 20, "message_id": 30, "source": "u"},
+        media_hash="abc123",
+    )
+    assert ok is True
+    assert wm_mock.await_args.kwargs["keep_output"] is True
+    assert sent_bytes == [b"jpeg-bytes"]
+    file_exists_mock.assert_not_awaited()
+    download_mock.assert_not_awaited()
+    store_meta_mock.assert_not_awaited()
+
+    await handlers.drain_background_tasks()
+
+    assert ocr_started.is_set()
+    update_meta_mock.assert_awaited_once()
+    assert update_meta_mock.await_args.args[0] == f"{PHOTOS_PATH}/processed_meme.jpg"
+    assert update_meta_mock.await_args.kwargs["ocr_text"] == "meme caption"
+    assert update_meta_mock.await_args.kwargs["ocr_status"] == "completed"
+    assert not local_out.exists()
+
+
+@pytest.mark.asyncio
+async def test_process_video_skips_minio_roundtrip_and_runs_poster_concurrently(
+    tmp_path, mocker: MockerFixture, mock_config
+):
+    """process_video reuses local output without stat/redownload and overlaps poster upload with review send."""
+    local_out = tmp_path / "watermarked.mp4"
+    local_out.write_bytes(b"mp4-bytes")
+
+    mocker.patch.object(
+        handlers,
+        "add_watermark_to_video",
+        new=mocker.AsyncMock(return_value=str(local_out)),
+    )
+    file_exists_mock = mocker.patch.object(
+        handlers.storage, "file_exists", new=mocker.AsyncMock(return_value=True)
+    )
+    download_mock = mocker.patch.object(
+        handlers, "download_from_minio", new=mocker.AsyncMock()
+    )
+    mocker.patch.object(handlers.stats, "record_processed", new=mocker.AsyncMock())
+    mocker.patch.object(
+        handlers.storage, "store_review_message", new=mocker.AsyncMock()
+    )
+
+    both_started = asyncio.Event()
+    active = 0
+    max_active = 0
+
+    async def _fake_poster(video_path: str, object_name: str) -> None:
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        if active == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=1.0)
+        active -= 1
+
+    async def _fake_send_video(**kwargs):
+        nonlocal active, max_active
+        assert kwargs["video"].read() == b"mp4-bytes"
+        active += 1
+        max_active = max(max_active, active)
+        if active == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=1.0)
+        active -= 1
+        return SimpleNamespace(chat_id=1, message_id=88)
+
+    mocker.patch.object(handlers, "_upload_video_poster", side_effect=_fake_poster)
+    app = SimpleNamespace(
+        bot=SimpleNamespace(send_video=mocker.AsyncMock(side_effect=_fake_send_video)),
+        bot_data={},
+    )
+
+    ok = await handlers.process_video(
+        "New video",
+        "/tmp/in.mp4",
+        "clip.mp4",
+        1,
+        app,
+        user_metadata={"user_id": 10, "chat_id": 20, "message_id": 30, "source": "u"},
+        media_hash="vidhash",
+    )
+    assert ok is True
+    assert max_active == 2
+    file_exists_mock.assert_not_awaited()
+    download_mock.assert_not_awaited()
+    assert not local_out.exists()
